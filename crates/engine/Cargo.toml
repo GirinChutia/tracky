@@ -1,0 +1,12 @@
+[package]
+name = "tracky-engine"
+description = "Config compiler, match stages and track lifecycle for tracky"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,102 @@
+# Builds and checks wheels. It does not publish them.
+name: Wheels
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/wheels.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/**"
+      - "python/**"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MATURIN_VERSION: "1.17.2"
+
+jobs:
+  wheel:
+    name: ${{ matrix.platform.name }} py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { name: linux-x86_64, os: ubuntu-24.04, linux: true }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, linux: true }
+          - { name: macos-arm64, os: macos-15, linux: false }
+          - { name: windows-x86_64, os: windows-2025, linux: false }
+        # One wheel per job. maturin picks one stable ABI for each run, so
+        # passing several interpreters at once would not give an abi3 wheel.
+        # See docs/decisions/0001-wheels.md.
+        python: ["3.11", "3.14t", "3.15t"]
+    runs-on: ${{ matrix.platform.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Build in a manylinux container
+        if: matrix.platform.linux
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v${{ env.MATURIN_VERSION }}
+          manylinux: "2_28"
+          command: build
+          args: --release --locked --out dist --interpreter python${{ matrix.python }}
+
+      - name: Build on the runner
+        if: ${{ !matrix.platform.linux }}
+        env:
+          PYTHON: ${{ matrix.python }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          uv python install "$PYTHON"
+          uvx "maturin@$MATURIN_VERSION" build --release --locked --out dist \
+            --interpreter "$(uv python find "$PYTHON")"
+
+      - name: Test the wheel in a clean environment
+        env:
+          PYTHON: ${{ matrix.python }}
+        run: |
+          # The abi3 wheel is also checked on the newest GIL-enabled release.
+          versions=("$PYTHON")
+          if [[ "$PYTHON" == "3.11" ]]; then versions+=("3.14"); fi
+          wheels=(dist/*.whl)
+          wheel="$PWD/${wheels[0]}"
+          # Run away from the checkout, so only the wheel can provide tracky.
+          work="$(mktemp -d)"
+          cp tests/unit/test_package.py "$work/"
+          cd "$work"
+          for version in "${versions[@]}"; do
+            uv venv --python "$version" "venv-$version"
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              python="venv-$version/Scripts/python.exe"
+            else
+              python="venv-$version/bin/python"
+            fi
+            uv pip install --python "$python" pytest "$wheel"
+            "$python" -m pytest -W error -p no:cacheprovider test_package.py
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.platform.name }}-py${{ matrix.python }}
+          path: dist/*.whl
+          if-no-files-found: error

@@ -1,0 +1,88 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "tracky"
+dynamic = ["version"]
+description = "Fast, configurable object tracking for Python"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "The tracky authors" }]
+keywords = ["object-tracking", "multi-object-tracking", "computer-vision"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.24"]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.17,<2",
+    "pytest>=9",
+    "hypothesis>=6",
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "ruff>=0.17,<0.18",
+    "mypy>=2",
+]
+
+[tool.maturin]
+manifest-path = "crates/py/Cargo.toml"
+python-source = "python"
+module-name = "tracky._core"
+locked = true
+exclude = ["**/__pycache__/**", "**/*.so", "**/*.pyd"]
+
+# The generated SBOM records the absolute path of the build directory, so it is
+# off. THIRD_PARTY_NOTICES.md lists what the wheel contains.
+[tool.maturin.sbom]
+rust = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# Code blocks in Markdown are prose examples, not code to format.
+extend-exclude = ["*.md"]
+src = ["python", "tests", "."]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RET", "PTH",
+    "PT", "PL", "PERF", "NPY", "TID", "RUF", "ANN", "D",
+]
+ignore = [
+    "PLR0913", # tracking functions take many numeric arguments
+    "PLR2004", # small literal numbers are clearer than named constants here
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Test names say what is tested, so they need no docstring.
+"tests/unit/**" = ["D103"]
+"tests/property/**" = ["D103"]
+"benchmarks/tests/**" = ["D103"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+mypy_path = ["python", "tests", "."]
+files = ["python/tracky", "tests/reference", "benchmarks"]
+explicit_package_bases = true
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests", "benchmarks/tests"]
+pythonpath = [".", "tests"]
+strict = true
+addopts = ["--import-mode=importlib"]
+filterwarnings = ["error"]
+markers = ["slow: takes more than a few seconds; deselect with -m 'not slow'"]

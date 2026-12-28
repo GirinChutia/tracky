@@ -1,0 +1,26 @@
+# Rust
+/target/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.egg-info/
+/build/
+/dist/
+/wheelhouse/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Benchmark data and results are never committed (see CONTRIBUTING.md).
+/data/
+/datasets/
+/benchmarks/results/
+
+.DS_Store
