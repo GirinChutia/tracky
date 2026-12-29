@@ -96,45 +96,84 @@ def noise(low: float) -> st.SearchStrategy[float]:
     return st.sampled_from([low, 1e-3, 0.05, 1.0, 100.0, 1e6]) | st.floats(low, 1e6)
 
 
+steps_per_tenfold = st.sampled_from([0.0, 0.0, 0.1, -0.1, 1.0, -1.0])
+
+
+def motions() -> st.SearchStrategy[Any]:
+    """Any motion model."""
+    return st.one_of(
+        st.builds(
+            tracky.ConstantVelocity,
+            position_noise=noise(0.0),
+            velocity_noise=noise(0.0),
+            detection_noise=noise(1e-6),
+            start_position_noise=noise(1e-6),
+            start_velocity_noise=noise(0.0),
+            replay_gaps=st.booleans(),
+        ),
+        st.builds(tracky.AverageVelocity, steps=st.sampled_from([1, 2, 5, 30])),
+        st.just(tracky.Stationary()),
+    )
+
+
+@st.composite
+def stages(draw: st.DrawFn) -> tracky.Match:
+    """Any valid Match."""
+    box: tracky.config.Similarity = draw(
+        st.builds(
+            tracky.IoU,
+            buffer=st.sampled_from([0.0, 0.1, 1.0, 100.0]),
+            track_box=st.sampled_from(["predicted", "last_seen"]),
+        )
+        | st.just(tracky.BBSI())
+    )
+    low = 1 / 3 if isinstance(box, tracky.BBSI) else 0.0
+    prefer = st.builds(
+        tracky.Direction,
+        per_radian=st.sampled_from([0.0, 0.2, 10.0]),
+        steps=st.sampled_from([1, 3, 30]),
+        min_shift=st.sampled_from([0.0, 0.3, 100.0]),
+    )
+    states = st.lists(
+        st.sampled_from(["tentative", "confirmed", "lost"]), min_size=1, max_size=3, unique=True
+    )
+    return tracky.Match(
+        dets=draw(st.sampled_from(["strong", "weak", "any"])),
+        tracks=draw(states),
+        similarity=math.prod(draw(st.lists(st.just(tracky.Score()), max_size=2)), start=box),
+        min_similarity=draw(
+            st.sampled_from([low, 0.5, 1 - 2**-53]) | st.floats(low, 1, exclude_max=True)
+        ),
+        min_similarity_per_tenfold=draw(steps_per_tenfold),
+        prefer=draw(st.lists(prefer, max_size=1)),
+    )
+
+
 @st.composite
 def configs(draw: st.DrawFn) -> Config:
     """Any valid Config."""
     strong = draw(unit)
     weak = draw(st.just(strong) | st.floats(0, strong))
-    new_track = draw(st.none() | st.floats(strong, 1))
-    similarity = draw(
-        st.builds(
-            lambda buffer, scores: math.prod(scores, start=tracky.IoU(buffer=buffer)),
-            st.sampled_from([0.0, 0.1, 1.0, 100.0]),
-            st.lists(st.just(tracky.Score()), max_size=2),
-        )
-    )
-    states = st.lists(
-        st.sampled_from(["tentative", "confirmed", "lost"]), min_size=1, max_size=3, unique=True
-    )
-    stage = st.builds(
-        tracky.Match,
-        dets=st.sampled_from(["strong", "weak", "any"]),
-        tracks=states,
-        similarity=st.just(similarity),
-        min_similarity=st.sampled_from([0.0, 0.2, 0.5, 1 - 2**-53])
-        | st.floats(0, 1, exclude_max=True),
-    )
+    strong_step, new_track_step = draw(steps_per_tenfold), draw(steps_per_tenfold)
+    lowest = 0.0 if strong_step or new_track_step else strong
+    new_track = draw(st.none() | st.floats(lowest, 1))
     try:
         return Config(
-            scores=tracky.ScoreLevels(strong=strong, weak=weak, new_track=new_track),
-            stages=draw(st.lists(stage, min_size=1, max_size=4)),
-            motion=tracky.ConstantVelocity(
-                position_noise=draw(noise(0.0)),
-                velocity_noise=draw(noise(0.0)),
-                detection_noise=draw(noise(1e-6)),
-                start_position_noise=draw(noise(1e-6)),
-                start_velocity_noise=draw(noise(0.0)),
+            scores=tracky.ScoreLevels(
+                strong=strong,
+                weak=weak,
+                new_track=new_track,
+                strong_per_tenfold=strong_step,
+                new_track_per_tenfold=new_track_step,
             ),
+            stages=draw(st.lists(stages(), min_size=1, max_size=4)),
+            motion=draw(motions()),
             lifecycle=tracky.Lifecycle(
                 confirm_hits=draw(st.sampled_from([1, 2, 3, 1_000_000])),
                 max_unseen_s=draw(st.sampled_from([0.0, 1e-9, 0.1, 1.0, 1e9, 1e308])),
                 max_tracks=draw(st.sampled_from([1, 2, 5, 1000])),
+                edge_margin=draw(st.sampled_from([0.0, 0.0, 0.1, 0.49])),
+                edge_unseen_s=draw(st.sampled_from([0.0, 0.1, 1.0, 1e308])),
             ),
             same_class=draw(st.booleans()),
         )
@@ -207,6 +246,7 @@ def as_dets(frame: list[list[float]]) -> NDArray[np.float32]:
     invalid=st.sampled_from(["raise", "drop"]),
     on_bad_time=st.sampled_from(["raise", "skip"]),
     include=st.sampled_from([(), ("tentative",), ("lost",), ("tentative", "lost")]),
+    image_size=st.sampled_from([(1920, 1080), (1e-9, 1e-9), (1e308, 1e308)]),
 )
 def test_streams(  # noqa: PLR0917 (hypothesis passes them by name)
     config: Config,
@@ -216,6 +256,7 @@ def test_streams(  # noqa: PLR0917 (hypothesis passes them by name)
     invalid: Any,
     on_bad_time: Any,
     include: tuple[Any, ...],
+    image_size: tuple[float, float],
 ) -> None:
     """Valid output or a clean error, and a refused frame leaves no trace.
 
@@ -226,6 +267,7 @@ def test_streams(  # noqa: PLR0917 (hypothesis passes them by name)
         "invalid": invalid,
         "on_bad_time": on_bad_time,
         "include": include,
+        "image_size": image_size,
     }
     tracker, twin = Tracker(config, **options), Tracker(config, **options)
     time = accepted = start
@@ -308,11 +350,11 @@ def test_writing_into_results_does_not_reach_the_tracker() -> None:
             getattr(tracks, name)[...] = 1
 
 
-@pytest.mark.parametrize("name", ["bytetrack", "sort"])
+@pytest.mark.parametrize("name", list(tracky.presets.PRESETS))
 def test_crowds(name: str) -> None:
     """Thousands of boxes, all different, all identical, or one repeated."""
     rng = np.random.default_rng(0)
-    tracker = Tracker(name, fps=30, include=("tentative", "lost"))
+    tracker = Tracker(name, fps=30, include=("tentative", "lost"), image_size=(2000, 2000))
     spread = rng.uniform(-1000, 1000, (1500, 2))
     dense = rng.uniform(0, 100, (1200, 2))
     for corner in (spread, spread + 1, dense, np.zeros((500, 2)), np.zeros((1500, 2))):
@@ -321,7 +363,8 @@ def test_crowds(name: str) -> None:
             tracks = tracker.update(frame.astype(np.float32))
             check(tracks, len(frame), ("tentative", "lost"))
             assert len(tracks) <= 1000
-    assert tracker.stats.tracks_started > 1000
+    # In a crowd sfsort raises new_track_score to nearly 1.
+    assert tracker.stats.tracks_started > (0 if name == "sfsort" else 1000)
 
 
 def test_the_largest_capacity() -> None:
@@ -515,13 +558,23 @@ OPTIONS = [
     "confirm_hits",
     "max_unseen_s",
     "same_class",
+    "image_size",
+    "direction_weight",
+    "direction_steps",
+    "direction_min_shift",
+    "buffers",
+    "motion_steps",
+    "min_similarity",
+    "adapt_to_crowd",
+    "edge_margin",
+    "edge_unseen_s",
     "x",
 ]
 
 
 @fuzz(EXAMPLES)
 @given(
-    name=st.sampled_from(["bytetrack", "sort", "nope", 3, None]),
+    name=st.sampled_from([*tracky.presets.PRESETS, "nope", 3, None]),
     options=st.dictionaries(st.sampled_from(OPTIONS), st.sampled_from(ODD), max_size=3),
 )
 def test_odd_options(name: Any, options: dict[str, Any]) -> None:

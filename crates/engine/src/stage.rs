@@ -5,19 +5,37 @@ use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
 use tracky_core::candidates::Candidates;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
+use tracky_core::pairs::{DirectionScratch, add_direction, bbsi};
+use tracky_core::tracks::Tracks;
 
-use crate::plan::{CompiledStage, Factor};
+use crate::plan::{CompiledStage, Factor, Measure};
 
 /// What the stages of one frame read.
 #[derive(Clone, Copy)]
 pub(crate) struct Sides<'a> {
+    pub(crate) tracks: &'a Tracks,
+    /// Predicted box of each track.
     pub(crate) track_boxes: BoxesRef<'a>,
+    /// Last observed box of each track, only filled if some stage reads it.
+    pub(crate) last_boxes: BoxesRef<'a>,
     pub(crate) track_class: &'a [i32],
     pub(crate) det_boxes: BoxesRef<'a>,
     pub(crate) det_score: &'a [f32],
     pub(crate) det_class: &'a [i32],
     /// Whether any pair could differ in class, under `same_class`.
     pub(crate) check_class: bool,
+}
+
+impl<'a> Sides<'a> {
+    /// The box of each track that `measure` compares detections with.
+    fn track_side(&self, measure: Measure) -> BoxesRef<'a> {
+        match measure {
+            Measure::Iou {
+                last_seen: true, ..
+            } => self.last_boxes,
+            _ => self.track_boxes,
+        }
+    }
 }
 
 /// Buffers of the match stages.
@@ -27,6 +45,7 @@ pub(crate) struct Matcher {
     dets: Subset,
     overlap: OverlapScratch,
     candidates: Candidates,
+    direction: DirectionScratch,
     assigner: Assigner,
     pairs: Vec<(u32, u32)>,
 }
@@ -81,19 +100,21 @@ fn gather<T: Copy>(from: &[T], index: &[u32], to: &mut Vec<T>) {
 impl Matcher {
     /// Run one stage over the tracks and detections that still have a bit of
     /// the stage set. Each match is appended to `rows` and `cols`, and both of
-    /// its bits are cleared, so later stages do not see it.
+    /// its bits are cleared, so later stages do not see it. `min` is the
+    /// stage's minimum similarity for this frame.
+    #[allow(clippy::too_many_arguments)] // Each is a different buffer.
     pub(crate) fn run(
         &mut self,
         stage: &CompiledStage,
+        min: f32,
         sides: Sides<'_>,
         track_bits: &mut [u8],
         det_bits: &mut [u8],
         rows: &mut Vec<u32>,
         cols: &mut Vec<u32>,
     ) {
-        let take_tracks = self
-            .tracks
-            .select(track_bits, stage.tracks, sides.track_boxes);
+        let source = sides.track_side(stage.measure);
+        let take_tracks = self.tracks.select(track_bits, stage.tracks, source);
         if take_tracks == Take::None {
             return;
         }
@@ -104,7 +125,7 @@ impl Matcher {
         let all_tracks = take_tracks == Take::All;
         let all_dets = take_dets == Take::All;
         let track_boxes = if all_tracks {
-            sides.track_boxes
+            source
         } else {
             self.tracks.boxes.as_ref()
         };
@@ -113,12 +134,11 @@ impl Matcher {
         } else {
             self.dets.boxes.as_ref()
         };
-        iou_candidates(
+        let replaced = find_pairs(
+            stage.measure,
+            min,
             track_boxes,
             det_boxes,
-            stage.min_similarity,
-            stage.buffer,
-            Gating::Auto,
             &mut self.overlap,
             &mut self.candidates,
         );
@@ -140,30 +160,43 @@ impl Matcher {
             }
         }
 
-        // The candidates are already above the minimum unless a factor has
-        // lowered them.
-        let min = stage.min_similarity;
-        let lowered = !stage.factors.is_empty();
+        // The candidates are already above the minimum unless their value was
+        // replaced or a factor has lowered it.
+        let lowered = replaced || !stage.factors.is_empty();
         if sides.check_class {
             let track_class = if all_tracks {
                 sides.track_class
             } else {
-                let t = &mut self.tracks;
-                gather(sides.track_class, &t.index, &mut t.class_id);
-                &t.class_id
+                gather(
+                    sides.track_class,
+                    &self.tracks.index,
+                    &mut self.tracks.class_id,
+                );
+                &self.tracks.class_id
             };
             let det_class = if all_dets {
                 sides.det_class
             } else {
-                let d = &mut self.dets;
-                gather(sides.det_class, &d.index, &mut d.class_id);
-                &d.class_id
+                gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
+                &self.dets.class_id
             };
             prune(&mut self.candidates, |row, col, gain| {
                 track_class[row] == det_class[col] && gain > min
             });
         } else if lowered {
             prune(&mut self.candidates, |_, _, gain| gain > min);
+        }
+
+        // Only now: the penalty changes the values of the allowed pairs, never which pairs are allowed.
+        if let Some(direction) = stage.prefer {
+            add_direction(
+                sides.tracks,
+                (!all_tracks).then_some(&self.tracks.index[..]),
+                det_boxes,
+                direction,
+                &mut self.direction,
+                &mut self.candidates,
+            );
         }
 
         self.assigner.solve(&self.candidates, &mut self.pairs);
@@ -182,6 +215,31 @@ impl Matcher {
             det_bits[col as usize] = 0;
             rows.push(row);
             cols.push(col);
+        }
+    }
+}
+
+/// Fill `out` with the pairs worth looking at and their `IoU` or `BBSI`. An
+/// `IoU` below `min` is already left out; `true` means that the values were
+/// replaced and still have to be compared with it.
+fn find_pairs(
+    measure: Measure,
+    min: f32,
+    tracks: BoxesRef<'_>,
+    dets: BoxesRef<'_>,
+    scratch: &mut OverlapScratch,
+    out: &mut Candidates,
+) -> bool {
+    match measure {
+        Measure::Iou { buffer, .. } => {
+            iou_candidates(tracks, dets, min, buffer, Gating::Auto, scratch, out);
+            false
+        }
+        // `BBSI` looks at every overlapping pair.
+        Measure::Bbsi => {
+            iou_candidates(tracks, dets, 0.0, 0.0, Gating::Auto, scratch, out);
+            bbsi(tracks, dets, out);
+            true
         }
     }
 }

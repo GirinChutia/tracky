@@ -14,9 +14,12 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from tracky.config import (
+    BBSI,
+    AverageVelocity,
     Config,
     ConfigError,
     ConstantVelocity,
+    Direction,
     IoU,
     Lifecycle,
     Match,
@@ -24,18 +27,23 @@ from tracky.config import (
     Score,
     ScoreLevels,
     Similarity,
+    Stationary,
 )
 
 SCHEMA = 1
 
 _Built = TypeVar("_Built")
 
-_TABLES: dict[str, type] = {
-    "scores": ScoreLevels,
-    "motion": ConstantVelocity,
-    "lifecycle": Lifecycle,
+_TABLES = ("scores", "motion", "lifecycle")
+_PLAIN_TABLES: dict[str, type] = {"scores": ScoreLevels, "lifecycle": Lifecycle}
+# Blocks of which there are several kinds are tables with a "type".
+_MOTIONS: dict[str, type] = {
+    "constant_velocity": ConstantVelocity,
+    "average_velocity": AverageVelocity,
+    "stationary": Stationary,
 }
-_TERMS: dict[str, type[IoU] | type[Score]] = {"iou": IoU, "score": Score}
+_TERMS: dict[str, type] = {"iou": IoU, "bbsi": BBSI, "score": Score}
+_PREFERENCES: dict[str, type] = {"direction": Direction}
 _LATER = ("per_class", "class_groups")
 
 
@@ -48,13 +56,17 @@ def to_dict(config: Config) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
         "same_class": config.same_class,
-        **{name: dataclasses.asdict(getattr(config, name)) for name in _TABLES},
+        "scores": dataclasses.asdict(config.scores),
+        "motion": _typed_dict(config.motion, _MOTIONS),
+        "lifecycle": dataclasses.asdict(config.lifecycle),
         "stages": [
             {
                 "dets": stage.dets,
                 "tracks": list(stage.tracks),
                 "similarity": _similarity_to_list(stage.similarity),
                 "min_similarity": stage.min_similarity,
+                "min_similarity_per_tenfold": stage.min_similarity_per_tenfold,
+                "prefer": [_typed_dict(p, _PREFERENCES) for p in stage.prefer],
             }
             for stage in config.stages
         ],
@@ -63,10 +75,12 @@ def to_dict(config: Config) -> dict[str, Any]:
 
 def _similarity_to_list(similarity: Similarity) -> list[dict[str, Any]]:
     terms = similarity.terms if isinstance(similarity, Product) else (similarity,)
-    return [
-        {"type": "iou", "buffer": term.buffer} if isinstance(term, IoU) else {"type": "score"}
-        for term in terms
-    ]
+    return [_typed_dict(term, _TERMS) for term in terms]
+
+
+def _typed_dict(block: Any, kinds: Mapping[str, type]) -> dict[str, Any]:  # noqa: ANN401
+    kind = next(name for name, cls in kinds.items() if isinstance(block, cls))
+    return {"type": kind, **dataclasses.asdict(block)}
 
 
 def _table(data: object, path: str, names: list[str]) -> Mapping[str, Any]:
@@ -103,16 +117,18 @@ def _array(data: object, path: str) -> list[Any]:
     return list(data)
 
 
-def _term(data: object, path: str) -> Similarity:
+def _typed(data: object, path: str, kinds: Mapping[str, type]) -> Any:  # noqa: ANN401
     # The type decides which other keys are allowed, so it is read first.
     if not isinstance(data, Mapping):
         raise ConfigError(f"{path} must be a table, got {data!r}")
     if "type" not in data:
         raise ConfigError(f"{path}.type is missing")
     kind = data["type"]
-    cls = _TERMS.get(kind) if isinstance(kind, str) else None
+    cls = kinds.get(kind) if isinstance(kind, str) else None
     if cls is None:
-        raise ConfigError(f"{path}.type must be 'iou' or 'score', got {kind!r}")
+        *others, last = map(repr, kinds)
+        allowed = f"{', '.join(others)} or {last}" if others else last
+        raise ConfigError(f"{path}.type must be {allowed}, got {kind!r}")
     values = dict(_table(data, path, ["type", *_fields(cls)]))
     del values["type"]
     return _build(cls, path, values)
@@ -121,12 +137,16 @@ def _term(data: object, path: str) -> Similarity:
 def _stage(data: object, path: str) -> Match:
     values = dict(_table(data, path, _fields(Match)))
     terms = [
-        _term(term, f"{path}.similarity[{i}]")
+        _typed(term, f"{path}.similarity[{i}]", _TERMS)
         for i, term in enumerate(_array(values["similarity"], f"{path}.similarity"))
     ]
     if not terms:
-        raise ConfigError(f"{path}.similarity needs exactly one IoU, got []")
+        raise ConfigError(f"{path}.similarity needs exactly one IoU or BBSI, got []")
     values["similarity"] = terms[0] if len(terms) == 1 else Product(tuple(terms))
+    values["prefer"] = [
+        _typed(preference, f"{path}.prefer[{i}]", _PREFERENCES)
+        for i, preference in enumerate(_array(values["prefer"], f"{path}.prefer"))
+    ]
     return _build(Match, path, values)
 
 
@@ -146,8 +166,9 @@ def from_dict(data: Mapping[str, Any]) -> Config:
         )
     values = dict(_table(data, "", ["schema", *_fields(Config)]))
     del values["schema"]
-    for name, cls in _TABLES.items():
+    for name, cls in _PLAIN_TABLES.items():
         values[name] = _build(cls, name, _table(values[name], name, _fields(cls)))
+    values["motion"] = _typed(values["motion"], "motion", _MOTIONS)
     values["stages"] = [
         _stage(stage, f"stages[{i}]") for i, stage in enumerate(_array(values["stages"], "stages"))
     ]

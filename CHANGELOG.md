@@ -7,7 +7,8 @@ changes are listed here.
 
 First release.
 
-- `Tracker` with the `sort` and `bytetrack` presets, for `x1, y1, x2, y2` boxes.
+- `Tracker` with the `sort`, `bytetrack`, `ocsort`, `cbiou` and `sfsort` presets, for
+  `x1, y1, x2, y2` boxes.
 - Trackers are configurations of one engine: change single settings, or put your own
   match stages together. Configurations can be saved as TOML or JSON.
 - `explain()` shows every setting in use and where it came from.

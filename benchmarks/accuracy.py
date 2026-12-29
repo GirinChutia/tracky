@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-TRACKERS = ("bytetrack", "sort")
+TRACKERS = ("bytetrack", "cbiou", "ocsort", "sfsort", "sort")
 COLUMNS = ("HOTA", "DetA", "AssA", "MOTA", "IDF1", "IDSW", "FP", "FN")
 
 
@@ -44,7 +44,8 @@ def track_sequence(folder: Path, preset: str) -> str:
     table: NDArray[np.float64] = np.loadtxt(
         folder / "det" / "det.txt", delimiter=",", usecols=range(7), ndmin=2
     )
-    tracker = tracky.Tracker(preset, fps=float(info["frameRate"]))
+    size = (float(info["imWidth"]), float(info["imHeight"]))
+    tracker = tracky.Tracker(preset, fps=float(info["frameRate"]), image_size=size)
     lines = []
     for frame in range(1, int(info["seqLength"]) + 1):
         rows = table[table[:, 0] == frame]

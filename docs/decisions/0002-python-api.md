@@ -174,7 +174,7 @@ A bad config raises `ConfigError`, which is a `ValueError`. Bad input raises
 ```text
 ConfigError: unknown option 'max_age' for preset 'bytetrack'. Allowed: strong_score, weak_score, new_track_score, min_iou, confirm_hits, max_unseen_s, same_class
 ConfigError: ScoreLevels.strong must be between 0 and 1, got 1.5
-ConfigError: Config.scores has a weak level, but no stage matches weak detections. Add Match(dets='weak') or set ScoreLevels.weak equal to strong
+ConfigError: Config.scores can give weak detections, but no stage matches weak detections. Add Match(dets='weak') or set ScoreLevels.weak equal to strong and strong_per_tenfold to 0
 ValueError: dets[0] is not a valid box: [5.0, 5.0, 1.0, 9.0]. Use Tracker(..., invalid='drop') to ignore such boxes
 ```
 

@@ -42,8 +42,12 @@ tracks = tracker.update(dets)
 Call `update` once for each frame, in order. It returns the tracks seen in that
 frame. A track is one object followed over time.
 
-`"bytetrack"` is a preset, a ready-made set of settings. The other preset is
-`"sort"`. [Configuration](config.md) explains both.
+`"bytetrack"` is a preset, a ready-made set of settings. The other presets are
+`"sort"`, `"ocsort"`, `"cbiou"` and `"sfsort"`.
+[Configuration](config.md#presets) explains them.
+
+`"sfsort"` also needs the size of your frames in pixels, as in
+`tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))`.
 
 ## Read the results
 

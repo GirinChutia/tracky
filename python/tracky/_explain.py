@@ -5,10 +5,20 @@ from collections.abc import Mapping
 from tracky.config import Config, Match
 from tracky.presets import PRESETS
 
+# Settings that add something only when they are not this value.
+_OFF: dict[str, object] = {
+    "strong_per_tenfold": 0.0,
+    "new_track_per_tenfold": 0.0,
+    "min_similarity_per_tenfold": 0.0,
+    "prefer": (),
+    "replay_gaps": False,
+    "edge_margin": 0.0,
+}
+
 
 def _text(value: object) -> str:
     if isinstance(value, tuple):
-        return ", ".join(value)
+        return ", ".join(v if isinstance(v, str) else repr(v) for v in value) or "none"
     return value if isinstance(value, str) else repr(value)
 
 
@@ -18,6 +28,8 @@ def _stage(stage: Match) -> dict[str, object]:
         "tracks": tuple(stage.tracks),
         "similarity": stage.similarity,
         "min_similarity": stage.min_similarity,
+        "min_similarity_per_tenfold": stage.min_similarity_per_tenfold,
+        "prefer": tuple(stage.prefer),
     }
 
 
@@ -27,6 +39,7 @@ def _sections(config: Config) -> dict[str, dict[str, object]]:
         name: {field: getattr(part, field) for field in part.__dataclass_fields__}
         for name, part in (("scores", scores), ("motion", motion), ("lifecycle", lifecycle))
     }
+    sections["motion"] = {"type": type(motion).__name__, **sections["motion"]}
     sections["classes"] = {"same_class": config.same_class}
     for i, stage in enumerate(config.stages):
         sections[f"stages[{i}]"] = _stage(stage)
@@ -43,13 +56,17 @@ def explain(config: Config, preset: str | None, options: Mapping[str, str]) -> s
     lines = [f"preset {preset}" if preset else "custom config"]
     for section, values in sections.items():
         lines += ["", section]
+        theirs = None if base is None else base.get(section)
         for name, value in values.items():
+            if _is_off(name, values) and (theirs is None or _is_off(name, theirs)):
+                continue
             mark = ""
             if base is not None:
-                if section not in base:
+                if theirs is None:
                     mark = f"(you; {preset} has no {section})"
-                elif base[section][name] != value:
-                    mark = f"(you; {preset} uses {_text(base[section][name])})"
+                # Another motion type has other fields; its "type" line carries the mark.
+                elif name in theirs and theirs[name] != value:
+                    mark = f"(you; {preset} uses {_text(theirs[name])})"
             lines.append(_line(name, _text(value), mark))
     for section in base or {}:
         if section not in sections:
@@ -59,6 +76,13 @@ def explain(config: Config, preset: str | None, options: Mapping[str, str]) -> s
     return "\n".join(lines)
 
 
+def _is_off(name: str, values: Mapping[str, object]) -> bool:
+    # The time near the edge means nothing without a margin.
+    if name == "edge_unseen_s":
+        name = "edge_margin"
+    return name in _OFF and values.get(name, _OFF[name]) == _OFF[name]
+
+
 def _line(name: str, value: str, mark: str) -> str:
-    # At least one space before a mark, even after a long value.
-    return f"  {name:<22}{value:<6} {mark}".rstrip()
+    # At least one space after a long name, and before a mark after a long value.
+    return f"  {name:<21} {value:<6} {mark}".rstrip()

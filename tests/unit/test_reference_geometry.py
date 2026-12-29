@@ -1,10 +1,12 @@
 """Tests for the reference overlap."""
 
+import math
+
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from reference.geometry import iou, iou_matrix
+from reference.geometry import angle, bbsi, bbsi_matrix, centre, iou, iou_matrix
 
 
 def box(*values: float) -> NDArray[np.float64]:
@@ -82,3 +84,52 @@ def test_inputs_are_not_modified() -> None:
 def test_empty(n: int, m: int) -> None:
     rng = np.random.default_rng(2)
     assert iou_matrix(random_boxes(rng, n), random_boxes(rng, m)).shape == (n, m)
+
+
+def test_centre() -> None:
+    np.testing.assert_array_equal(centre(box(2, 3, 10, 5)), [6, 4])
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        # IoU 8 / 32. Overlap 2 x 4, widths 4 and 6, heights 4 and 4, so sw = 2 / (2 + 2)
+        # and sh = 4 / (4 + 0). Centres (2, 2) and (5, 2), around 8 x 4: sc = 3 / 12.
+        ((0, 0, 4, 4), (2, 0, 8, 4), (0.25 - 0.25 + 1 + 0.5) / 3),
+        # The same turned by 90 degrees: width and height swap roles.
+        ((0, 0, 4, 4), (0, 2, 4, 8), (0.25 - 0.25 + 0.5 + 1) / 3),
+        # Contained and centred: IoU 4 / 16, sc 0, overlap 2 x 2, sw = sh = 2 / 4.
+        ((0, 0, 4, 4), (1, 1, 3, 3), (0.25 + 0.5 + 0.5) / 3),
+        ((0, 0, 4, 4), (0, 0, 4, 4), 1.0),
+        ((0, 0, 4, 4), (4, 0, 8, 4), 0.0),  # shared edge
+        ((0, 0, 4, 4), (9, 9, 12, 12), 0.0),
+    ],
+)
+def test_bbsi_by_hand(a: tuple[float, ...], b: tuple[float, ...], expected: float) -> None:
+    assert bbsi(box(*a), box(*b)) == pytest.approx(expected, abs=1e-15)
+    assert bbsi(box(*b), box(*a)) == pytest.approx(expected, abs=1e-15)
+
+
+def test_bbsi_matrix_layout() -> None:
+    rng = np.random.default_rng(3)
+    a, b = random_boxes(rng, 6), random_boxes(rng, 4)
+    result = bbsi_matrix(a, b)
+    assert result.shape == (6, 4)
+    assert result[5, 2] == bbsi(a[5], b[2])
+    assert bbsi_matrix(a[:0], b).shape == (0, 4)
+
+
+@pytest.mark.parametrize(
+    ("u", "v", "expected"),
+    [
+        ((1, 0), (5, 0), 0),
+        ((1, 0), (-2, 0), math.pi),
+        ((1, 0), (0, 3), math.pi / 2),
+        ((1, 0), (0, -3), math.pi / 2),
+        ((1, 0), (1, 1), math.pi / 4),
+        ((0, 0), (1, 1), 0),
+        ((1, 1), (0, 0), 0),
+    ],
+)
+def test_angle(u: tuple[float, float], v: tuple[float, float], expected: float) -> None:
+    assert angle(box(*u), box(*v)) == pytest.approx(expected, abs=1e-15)

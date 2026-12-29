@@ -13,6 +13,12 @@ pub enum Error {
     ScoreLevel { name: &'static str, value: f32 },
     /// The weak level is above the strong level.
     ScoreOrder { weak: f32, strong: f32 },
+    /// A score step per tenfold outside -1 to 1.
+    ScoreStep { name: &'static str, value: f32 },
+    /// The new track level is below the strong level, and neither has a step.
+    NewTrackOrder { new_track: f32, strong: f32 },
+    /// `AverageVelocity.steps` outside its range.
+    VelocitySteps { value: u32 },
     /// A motion noise value outside its range.
     Noise {
         name: &'static str,
@@ -25,8 +31,20 @@ pub enum Error {
     StageDets { stage: usize, bits: u8 },
     /// A stage takes no tracks, or unknown states.
     StageTracks { stage: usize, bits: u8 },
-    /// A similarity without exactly one `IoU` term.
-    IouTerms { stage: usize, count: usize },
+    /// A similarity without exactly one `IoU` or `BBSI` term.
+    SimilarityTerms { stage: usize, count: usize },
+    /// A minimum similarity below 1/3 with `BBSI`.
+    BbsiMinimum { stage: usize, value: f32 },
+    /// A step of the minimum similarity outside -1 to 1.
+    MinSimilarityStep { stage: usize, value: f32 },
+    /// More than one `Direction`.
+    Directions { stage: usize, count: usize },
+    /// `Direction.per_radian` outside its range.
+    PerRadian { stage: usize, value: f32 },
+    /// `Direction.steps` outside its range.
+    DirectionSteps { stage: usize, value: u32 },
+    /// `Direction.min_shift` outside its range.
+    DirectionShift { stage: usize, value: f32 },
     /// An `IoU` buffer that is negative, not finite or too large.
     Buffer { stage: usize, value: f32 },
     /// A minimum similarity outside `[0, 1)`.
@@ -37,6 +55,14 @@ pub enum Error {
     MaxUnseen { value: f64 },
     /// `max_tracks` outside its range.
     MaxTracks { value: usize },
+    /// `edge_margin` outside `[0, 0.5)`.
+    EdgeMargin { value: f64 },
+    /// `edge_unseen_s` is negative or not a number.
+    EdgeUnseen { value: f64 },
+    /// A width or height of the image that is not positive and finite.
+    ImageSize { width: f64, height: f64 },
+    /// An edge margin without the size of the image.
+    NoImageSize,
     /// Output states that cannot be asked for.
     Include { bits: u8 },
     /// The input is not a whole number of rows of 6, or has too many rows.
@@ -54,6 +80,7 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
+    #[allow(clippy::too_many_lines)] // One message per variant.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const DROP: &str = "Use Tracker(..., invalid='drop') to ignore such boxes";
         match *self {
@@ -66,6 +93,19 @@ impl fmt::Display for Error {
             Self::ScoreOrder { weak, strong } => write!(
                 f,
                 "ScoreLevels.weak must not be above ScoreLevels.strong, got {weak:?} and {strong:?}"
+            ),
+            Self::ScoreStep { name, value } => write!(
+                f,
+                "ScoreLevels.{name} must be between -1 and 1, got {value:?}"
+            ),
+            Self::NewTrackOrder { new_track, strong } => write!(
+                f,
+                "ScoreLevels.new_track must not be below ScoreLevels.strong unless a \
+                 per_tenfold step is set, got {new_track:?} and {strong:?}"
+            ),
+            Self::VelocitySteps { value } => write!(
+                f,
+                "AverageVelocity.steps must be between 1 and 30, got {value}"
             ),
             Self::Noise { name, value, min } => write!(
                 f,
@@ -81,9 +121,36 @@ impl fmt::Display for Error {
                 "stages[{stage}].tracks must name tentative (1), confirmed (2) or lost (4), \
                  got {bits}"
             ),
-            Self::IouTerms { stage, count } => write!(
+            Self::SimilarityTerms { stage, count } => write!(
                 f,
-                "stages[{stage}].similarity needs exactly one IoU, got {count}"
+                "stages[{stage}].similarity needs exactly one IoU or BBSI, got {count}"
+            ),
+            Self::BbsiMinimum { stage, value } => write!(
+                f,
+                "stages[{stage}].min_similarity must be at least 1/3 with BBSI, got {value:?}"
+            ),
+            Self::MinSimilarityStep { stage, value } => write!(
+                f,
+                "stages[{stage}].min_similarity_per_tenfold must be between -1 and 1, \
+                 got {value:?}"
+            ),
+            Self::Directions { stage, count } => write!(
+                f,
+                "stages[{stage}].prefer may hold at most one Direction, got {count}"
+            ),
+            Self::PerRadian { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Direction.per_radian must be between 0 and 10, \
+                 got {value:?}"
+            ),
+            Self::DirectionSteps { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Direction.steps must be between 1 and 30, got {value}"
+            ),
+            Self::DirectionShift { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Direction.min_shift must be between 0 and 100, \
+                 got {value:?}"
             ),
             Self::Buffer { stage, value } => write!(
                 f,
@@ -100,6 +167,24 @@ impl fmt::Display for Error {
             Self::MaxTracks { value } => write!(
                 f,
                 "Lifecycle.max_tracks must be between 1 and 1000000, got {value}"
+            ),
+            Self::EdgeMargin { value } => write!(
+                f,
+                "Lifecycle.edge_margin must be at least 0 and below 0.5, got {value:?}"
+            ),
+            Self::EdgeUnseen { value } => {
+                write!(
+                    f,
+                    "Lifecycle.edge_unseen_s must be 0 or more, got {value:?}"
+                )
+            }
+            Self::ImageSize { width, height } => write!(
+                f,
+                "image_size must be a positive, finite width and height, got {width:?} and \
+                 {height:?}"
+            ),
+            Self::NoImageSize => f.write_str(
+                "Lifecycle.edge_margin above 0 needs Tracker(..., image_size=(width, height))",
             ),
             Self::Include { bits } => write!(
                 f,

@@ -5,7 +5,7 @@ use tracky_core::tracks::{TrackState, Tracks};
 
 use crate::error::Error;
 use crate::input::{Detections, LARGEST_COORDINATE};
-use crate::plan::{Plan, dets, states};
+use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Plan, dets, states};
 use crate::stage::{Matcher, Sides};
 
 /// Absorbs the rounding of frame times in `f64`, in seconds.
@@ -88,6 +88,11 @@ pub struct Engine {
     matcher: Matcher,
     /// Predicted box of each track.
     boxes: Boxes,
+    /// Last observed box of each track, if some stage compares with it.
+    last_boxes: Boxes,
+    /// Tenfolds of objects in this frame: `log10` of the number of detections
+    /// above the weak level. 0 if no level depends on it.
+    tenfolds: f64,
     /// State bit of each track that no stage has matched yet, else 0.
     track_bits: Vec<u8>,
     /// Kind bit of each detection that is still unused, else 0.
@@ -135,7 +140,7 @@ impl Engine {
                 bits: options.include,
             });
         }
-        let tracks = Tracks::new(plan.lifecycle.max_tracks);
+        let tracks = Tracks::with_history(plan.lifecycle.max_tracks, plan.history, plan.replay);
         Ok(Self {
             plan,
             options,
@@ -145,6 +150,8 @@ impl Engine {
             dets: Detections::default(),
             matcher: Matcher::default(),
             boxes: Boxes::default(),
+            last_boxes: Boxes::default(),
+            tenfolds: 0.0,
             track_bits: Vec::new(),
             det_bits: Vec::new(),
             rows: Vec::new(),
@@ -233,23 +240,35 @@ impl Engine {
         if let Some(previous) = self.time {
             // An enormous gap must not become infinite.
             let dt = ((time - previous) as f32).min(f32::MAX);
-            self.tracks.predict(dt, self.plan.noise);
+            match self.plan.motion {
+                CompiledMotion::Kalman => self.tracks.predict(dt, self.plan.noise),
+                CompiledMotion::Average { .. } => self.tracks.advance(dt),
+                CompiledMotion::Stationary => {}
+            }
         }
         self.tracks.write_boxes(&mut self.boxes);
         if self.time.is_some() && !all_usable(&self.tracks, &self.boxes) {
             self.tracks.retain(usable);
             self.tracks.write_boxes(&mut self.boxes);
         }
+        if self.plan.last_seen {
+            self.tracks.write_last_boxes(&mut self.last_boxes);
+        }
         self.tracks.det_index_mut().fill(-1);
     }
 
     fn split_detections(&mut self) {
-        let scores = self.plan.scores;
+        let weak = self.plan.scores.weak;
+        if self.plan.scaled {
+            let objects = self.dets.score.iter().filter(|&&s| s > weak).count();
+            self.tenfolds = (objects.max(1) as f64).log10();
+        }
+        let strong = self.strong();
         self.det_bits.clear();
         self.det_bits.extend(self.dets.score.iter().map(|&s| {
-            if s > scores.strong {
+            if s > strong {
                 dets::STRONG
-            } else if s > scores.weak {
+            } else if s > weak {
                 dets::WEAK
             } else {
                 0
@@ -257,6 +276,34 @@ impl Engine {
         }));
         let ignored: usize = self.det_bits.iter().map(|&b| usize::from(b == 0)).sum();
         self.stats.ignored_boxes += ignored as u64;
+    }
+
+    /// The strong level for this frame.
+    fn strong(&self) -> f32 {
+        let s = self.plan.scores;
+        self.level(s.strong, s.strong_per_tenfold, s.weak, 1.0)
+    }
+
+    /// The level above which this frame starts tracks.
+    fn new_track(&self) -> f32 {
+        let s = self.plan.scores;
+        self.level(s.new_track, s.new_track_per_tenfold, self.strong(), 1.0)
+    }
+
+    /// The minimum similarity of `stage` for this frame.
+    fn minimum(&self, stage: &CompiledStage) -> f32 {
+        let lowest = stage.lowest_minimum();
+        self.level(stage.min_similarity, stage.per_tenfold, lowest, BELOW_ONE)
+    }
+
+    /// `base`, moved by `step` for every tenfold of objects and kept within
+    /// `low..=high`. Without any step the plan has checked `base` already.
+    fn level(&self, base: f32, step: f32, low: f32, high: f32) -> f32 {
+        if !self.plan.scaled {
+            return base;
+        }
+        (f64::from(base) + f64::from(step) * self.tenfolds).clamp(f64::from(low), f64::from(high))
+            as f32
     }
 
     fn match_stages(&mut self) {
@@ -272,7 +319,9 @@ impl Engine {
                 !(all_equal(&self.dets.class_id, first) && all_equal(self.tracks.class_id(), first))
             });
         let sides = Sides {
+            tracks: &self.tracks,
             track_boxes: self.boxes.as_ref(),
+            last_boxes: self.last_boxes.as_ref(),
             track_class: self.tracks.class_id(),
             det_boxes: self.dets.boxes.as_ref(),
             det_score: &self.dets.score,
@@ -280,8 +329,10 @@ impl Engine {
             check_class,
         };
         for stage in &self.plan.stages {
+            let min = self.minimum(stage);
             self.matcher.run(
                 stage,
+                min,
                 sides,
                 &mut self.track_bits,
                 &mut self.det_bits,
@@ -293,14 +344,24 @@ impl Engine {
 
     /// Correct the matched tracks and move every track to its new state.
     fn apply_matches(&mut self, time: f64) {
-        self.r_scale.resize(self.rows.len(), 1.0);
-        self.tracks.correct(
-            &self.rows,
-            self.dets.boxes.as_ref(),
-            &self.cols,
-            &self.r_scale,
-            self.plan.noise,
-        );
+        let dets = self.dets.boxes.as_ref();
+        if self.plan.replay {
+            // Before the correction and the new observation: it starts from the
+            // previous ones.
+            self.tracks
+                .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
+        }
+        if matches!(self.plan.motion, CompiledMotion::Kalman) {
+            self.r_scale.resize(self.rows.len(), 1.0);
+            self.tracks
+                .correct(&self.rows, dets, &self.cols, &self.r_scale, self.plan.noise);
+        }
+        self.tracks.observe(&self.rows, dets, &self.cols, time);
+        match self.plan.motion {
+            CompiledMotion::Kalman => {}
+            CompiledMotion::Average { steps } => self.tracks.follow(&self.rows, steps),
+            CompiledMotion::Stationary => self.tracks.follow(&self.rows, 0),
+        }
         for (&row, &col) in self.rows.iter().zip(&self.cols) {
             let col = col as usize;
             self.tracks.set_match(
@@ -324,21 +385,27 @@ impl Engine {
             };
             self.tracks.state_mut()[row] = state;
         }
+        self.tracks.remember();
     }
 
     /// Remove unmatched tentative tracks and tracks unseen for too long.
     fn remove_unseen(&mut self, time: f64) {
-        let max = self.plan.lifecycle.max_unseen_s;
+        let max_unseen = self.plan.lifecycle.max_unseen_s;
+        let edge = self.plan.edge;
         self.tracks.retain(|t, row| {
             t.det_index()[row] >= 0
-                || (t.state()[row] == TrackState::Lost
-                    && max > 0.0
-                    && time - t.last_seen()[row] <= max + TIME_MARGIN)
+                || (t.state()[row] == TrackState::Lost && {
+                    let max = match edge {
+                        Some(edge) if edge.near(t.observation(row, 0).bbox) => edge.unseen_s,
+                        _ => max_unseen,
+                    };
+                    max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
+                })
         });
     }
 
     fn start_tracks(&mut self, time: f64) {
-        let above = self.plan.scores.new_track;
+        let above = self.new_track();
         let mut none_lost = false;
         for (i, &bits) in self.det_bits.iter().enumerate() {
             let score = self.dets.score[i];

@@ -45,7 +45,7 @@ The `noop` adapter shows the cost of the harness itself. Times close to it say
 little, and its spread is high because of timer resolution. `greedy-iou` is an example that gives the rig work to do. It is not a
 tracker to compare against.
 
-`tracky-bytetrack` and `tracky-sort` are tracky's presets at their default
+The `tracky-...` adapters are tracky's presets at their default
 settings, fed with each frame's timestamp. They ignore the camera matrix.
 
 `compare` marks a case `slower` only if all of these are true:
@@ -91,6 +91,9 @@ MOT17: its licence is non-commercial, and it would no longer be a test.
 
 `benchmarks.motion_noise` repeats the [choice of the motion
 defaults](../docs/motion-noise.md).
+`benchmarks.direction_shift` counts the ID switches of `ocsort` with and without the
+minimum shift of its direction, on made-up crowds; see
+[decision 0003](../docs/decisions/0003-motion-trackers.md#one-departure-from-a-paper).
 
 ## Plug in a tracker
 

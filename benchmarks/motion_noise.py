@@ -60,10 +60,10 @@ def read_windows(path: Path) -> list[Array]:
     rng = np.random.default_rng(0)
     found: list[Array] = []
     for boxes in tracks.values():
-        keys = np.array(sorted(boxes))
+        keys = np.array(sorted(boxes), dtype=np.int64)
         if len(keys) < 20:
             continue
-        corners = np.array([boxes[k] for k in keys], dtype=np.float64)
+        corners = np.array([boxes[k] for k in sorted(boxes)], dtype=np.float64)
         grid = np.arange(keys[0], keys[-1] + 1)
         dense = np.stack([np.interp(grid, keys, corners[:, c]) for c in range(4)], axis=1)
         gap = np.diff(keys)[np.clip(np.searchsorted(keys, grid, "right") - 1, 0, len(keys) - 2)]

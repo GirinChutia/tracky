@@ -15,10 +15,10 @@ import tracky
 ## How a frame is processed
 
 1. The tracker checks your input and the time. A rejected frame changes nothing.
-2. It predicts where each track is now, assuming it keeps moving and resizing at
-   the same speed.
+2. The [motion model](#motion-models) says where each track is now. By default it
+   keeps moving and resizing at the same speed.
 3. It sorts detections by score into **strong**, **weak** and **ignored**.
-4. It runs the **match stages** in order. A stage compares predicted boxes with
+4. It runs the **match stages** in order. A stage compares the tracks' boxes with
    detections and picks pairs, one detection per track, so that the total
    similarity is as high as possible. The next stage only sees what is left over.
 5. Matched tracks move towards their detections.
@@ -45,6 +45,9 @@ default, results hold only confirmed tracks.
 Change one thing at a time and compare on your own video. These changes were
 tried on small made-up scenes, not on real video, so treat them as things to
 try.
+
+The table below is for `sort` and `bytetrack` and their settings. For the other
+presets and what they add, see [Which preset](#which-preset).
 
 Options such as `min_iou` are passed to a preset:
 `tracky.Tracker("bytetrack", fps=30, min_iou=0.4)`. Settings written with a class
@@ -81,9 +84,30 @@ tracker = tracky.Tracker(config, fps=30)
 
 `tracky.Tracker("bytetrack", fps=30, max_unseen_s=2.0)` does the same.
 
-`sort` follows Bewley et al., "Simple Online and Realtime Tracking", 2016.
-`bytetrack` follows Zhang et al., "ByteTrack: Multi-Object Tracking by
-Associating Every Detection Box", 2022.
+| Preset | Paper |
+|---|---|
+| `sort` | Bewley et al., "Simple Online and Realtime Tracking", 2016 |
+| `bytetrack` | Zhang et al., "ByteTrack: Multi-Object Tracking by Associating Every Detection Box", 2022 |
+| `ocsort` | Cao et al., "Observation-Centric SORT", 2023 |
+| `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
+| `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
+
+All of them need only boxes, scores and classes.
+
+### Which preset
+
+This table says what each preset does differently. It does not say which one is
+more accurate on your video, so compare them there.
+
+| If | Consider | Because | Keep in mind |
+|---|---|---|---|
+| You have no particular problem yet | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
+| You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
+| Objects stop, turn or change speed while hidden | `ocsort` | It also looks where a track was last seen, and it corrects the track's speed when the track is found again | One score level: detections at or below `min_score` are ignored |
+| Objects move irregularly, so predicted and detected boxes barely overlap | `cbiou` | Boxes are enlarged before comparing, a little first and then more | Larger boxes also overlap more wrong detections |
+| The number of objects varies a lot, or you do not want a motion model | `sfsort` | Its score levels and first limit change with the number of objects | A track stays where it was last seen, so a hidden object that moves on may not be matched again |
+
+### `sort` and `bytetrack`
 
 `sort` options:
 
@@ -112,11 +136,85 @@ the paper.
 
 Two stages: strong detections first, then weak ones against the tracks left over.
 
-In both presets the motion settings are [ours](motion-noise.md). Two further things
+In `sort`, `bytetrack` and `ocsort` the motion noise is [ours](motion-noise.md). Two further things
 differ from the papers. The motion model tracks width and height, where the SORT
 paper tracks area and a fixed aspect ratio. Pairs below the minimum IoU are left
 out before matching, not rejected afterwards. The defaults are also not the
 settings released by the ByteTrack authors.
+
+### `ocsort`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `min_score` | 0.6 | 0 to 1 | paper |
+| `min_iou` | 0.3 | 0 to below 1 | paper, both stages |
+| `direction_weight` | 0.2 | 0 to 10, 0 turns it off | paper |
+| `direction_steps` | 3 | 1 to 30 | paper |
+| `direction_min_shift` | 1 | 0 to 100, in box sizes; 0 gives the paper's rule | ours |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours: the paper's Algorithm 1 has no probation, but its KITTI experiments mention SORT's minimum hits |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `same_class` | `True` | `True`, `False` | ours |
+
+The first stage compares predicted boxes and uses [`Direction`](#direction). The
+second compares the detections left over with where each track was
+[last seen](#match). The Kalman filter has [`replay_gaps`](#constantvelocity)
+on.
+
+`direction_min_shift` is ours, not the paper's. Raise it if people who stand still keep
+changing id. On made-up crowds, 0 gave about 3.2 times the id switches of the default 1,
+and `direction_weight=0` gave slightly fewer in total, so compare both on your own video
+(see [`benchmarks.direction_shift`](../benchmarks/README.md)).
+
+### `cbiou`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `min_score` | 0.6 | 0 to 1 | ours |
+| `buffers` | `(0.3, 0.5)` | two numbers from 0 to 100, the small one first | the paper's example values (Fig. 4); it tunes them per dataset |
+| `min_iou` | 0.3 | 0 to below 1, both stages | ours |
+| `motion_steps` | 5 | 1 to 30 | paper: 2 to 5 |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours: the paper names no probation |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `same_class` | `True` | `True`, `False` | ours |
+
+Two stages on IoU of enlarged boxes, first with the small buffer and then with the
+large one. Motion is [`AverageVelocity`](#averagevelocity).
+
+### `sfsort`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.82 | `weak_score` to 1 | paper |
+| `weak_score` | 0.3 | 0 to `strong_score` | paper |
+| `new_track_score` | 0.7 | 0 to 1; raised to `strong_score` if it is below it | paper |
+| `min_similarity` | 0.5 | 1/3 to below 1, first stage | paper |
+| `min_iou` | 0.9 | 0 to below 1, second stage | paper |
+| `adapt_to_crowd` | `True` | `True`, `False` | paper |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | paper |
+| `edge_margin` | 0.1 | 0 to below 0.5, 0 turns it off | paper |
+| `edge_unseen_s` | 0.7 | 0 or more, seconds | paper |
+| `same_class` | `True` | `True`, `False` | ours |
+
+The first stage matches strong detections with [`BBSI`](#match), the second weak
+ones with IoU. There is no motion model ([`Stationary`](#stationary)).
+
+With `adapt_to_crowd`, three limits change with the number of objects in the
+frame. For every tenfold increase, `strong_score` goes down by 0.10,
+`new_track_score` up by 0.10 and `min_similarity` up by 0.05. So with 10
+detections a strong one is above 0.72, and a new track needs a score above 0.8.
+That is why `new_track_score` may be below `strong_score` here: the level in use
+is never below the strong one. With `adapt_to_crowd=False`, a `new_track_score` below
+`strong_score` is raised to it, so the level in use is never below the strong one
+there either.
+
+`sfsort` treats tracks lost near the edge of the picture differently, so it needs
+the size of your frames in pixels. Without it, you get a `ConfigError`. Pass
+`image_size`, or set `edge_margin=0`.
+
+```python
+crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
+```
 
 ## Compose your own stages
 
@@ -187,6 +285,31 @@ print(ids_used(wide_for_lost))
 [1]
 ```
 
+`ocsort` covers this case in another way: its second stage looks where the track
+was last seen.
+
+```python
+print(ids_used(tracky.presets.ocsort()))
+```
+
+```text
+[1]
+```
+
+### Parts of different presets
+
+The parts that the presets are made of can be combined. This is `bytetrack` with
+another motion model, and with less patience near the edge of the picture:
+
+```python
+mixed = dataclasses.replace(
+    base,
+    motion=tracky.AverageVelocity(steps=3),
+    lifecycle=tracky.Lifecycle(edge_margin=0.1, edge_unseen_s=0.5),
+)
+tracker = tracky.Tracker(mixed, fps=30, image_size=(1920, 1080))
+```
+
 ## Every setting
 
 All types take keyword arguments and check them when created. A wrong value raises
@@ -199,13 +322,14 @@ All types take keyword arguments and check them when created. A wrong value rais
 |---|---|---|---|
 | `stages` | at least one `Match` | required | match stages, run in order |
 | `scores` | `ScoreLevels` | `ScoreLevels()` | which scores are strong, weak or ignored |
-| `motion` | `ConstantVelocity` | `ConstantVelocity()` | how tracks move between frames |
+| `motion` | `ConstantVelocity`, `AverageVelocity`, `Stationary` | `ConstantVelocity()` | [how tracks move between frames](#motion-models) |
 | `lifecycle` | `Lifecycle` | `Lifecycle()` | when tracks are confirmed and removed |
 | `same_class` | `True`, `False` | `True` | a track only matches detections of its own class |
 
-If `scores.weak` is below `scores.strong`, at least one stage must take weak
-detections. A stage must also be able to find tracks: `tentative` exists only if
-`confirm_hits` is above 1, and `lost` only if `max_unseen_s` is above 0.
+If `scores.weak` is below `scores.strong`, or `scores.strong_per_tenfold` is above 0,
+at least one stage must take weak detections. A stage must also be able to find tracks: `tentative` exists only if
+`confirm_hits` is above 1, and `lost` only if `max_unseen_s` is above 0, or
+`edge_margin` and `edge_unseen_s` both are.
 
 ### `ScoreLevels`
 
@@ -215,7 +339,15 @@ These depend on your detector. Detectors differ in how high their scores are.
 |---|---|---|---|
 | `strong` | score, 0 to 1 | 0.6 | above this a detection is strong |
 | `weak` | score, 0 to `strong` | 0.1 | above this, and not strong, it is weak; at or below, it is ignored |
-| `new_track` | score, `strong` to 1 | same as `strong` | an unmatched strong detection above this starts a track |
+| `new_track` | score, `strong` to 1 (0 to 1 if a value below is not 0) | same as `strong` | an unmatched strong detection above this starts a track |
+| `strong_per_tenfold` | score, -1 to 1 | 0.0 (off) | added to `strong` for every tenfold increase in objects |
+| `new_track_per_tenfold` | score, -1 to 1 | 0.0 (off) | the same for `new_track` |
+
+The `..._per_tenfold` values help when one set of levels does not suit both empty
+and crowded frames. The number of objects is the number of detections above
+`weak` in the frame. 1 object adds nothing, 10 add the value once and 100 add it
+twice. The adjusted `strong` stays from `weak` to 1, and the adjusted `new_track`
+from the adjusted `strong` to 1.
 
 Weak detections can keep a track going but never start one.
 
@@ -225,16 +357,48 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
 | `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"` | all three | which tracks, by their state when the frame began |
-| `similarity` | `IoU()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
-| `min_similarity` | 0 to below 1 | 0.2 | a pair must be above this to match |
+| `similarity` | `IoU()` or `BBSI()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
+| `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
+| `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
+| `prefer` | nothing, or one `Direction` | `()` | which allowed pairs to prefer, by their direction |
 
 | Term | Field | Unit and range | Default | Effect |
 |---|---|---|---|---|
 | `IoU` | `buffer` | fraction of box width or height, 0 to 100 | 0.0 | grows each side of both boxes before comparing, so near misses still overlap |
+| | `track_box` | `"predicted"`, `"last_seen"` | `"predicted"` | compare with where the motion model puts the track, or with its latest matched detection |
+| `BBSI` | none | | | IoU that also compares widths, heights and centres |
 | `Score` | none | | | multiplies by the detection's score |
 
-Each similarity needs exactly one `IoU`. `min_similarity` applies to the final
+`track_box="last_seen"` helps when an object stopped or turned while it was
+hidden and the prediction went elsewhere. It does not follow an object that kept
+moving, so it is used as a later stage.
+
+`BBSI` separates boxes that have about the same overlap but differ in shape or
+centre. Boxes that do not overlap never match, and `min_similarity` must be at
+least 1/3.
+
+Each similarity needs exactly one `IoU` or `BBSI`. `min_similarity` applies to the final
 product, so with `Score()` a low score also makes a pair harder to match.
+
+### `Direction`
+
+Given as `Match(prefer=[tracky.Direction()])`. It never allows a pair that
+`min_similarity` refuses. It only lowers the value of allowed pairs. Any angle above 0
+lowers a pair, and a larger angle lowers it more: each counts `max(similarity -
+per_radian * angle, similarity / 1000)`, where `angle`, 0 to pi, is between the way the
+track was heading and the way to the detection. With an angle of 0 it changes nothing.
+A track matched only once has no direction, and neither does one that moved less than
+`min_shift`; they count as if the angle were 0.
+
+On our made-up crowds the direction did not help in total. Turning it off gave 3,119 ID
+switches against 3,125 with the default, and no more in any cell. `direction_weight=0` in
+`ocsort` (or no `prefer`) turns it off, so compare the two on your own video.
+
+| Field | Unit and range | Default | A higher value means |
+|---|---|---|---|
+| `per_radian` | similarity per radian, 0 to 10 | 0.2 | direction counts for more against overlap |
+| `steps` | matches, 1 to 30 | 3 | directions span more matches, so they are less noisy and follow turns later |
+| `min_shift` | sizes of the track's latest box, 0 to 100 | 1 | a shorter movement of the track or of the pair has no direction; 0 counts every movement, as the paper does |
 
 ### `Lifecycle`
 
@@ -243,10 +407,30 @@ product, so with `Score()` a low score also makes a pair harder to match.
 | `confirm_hits` | matches in a row, 1 to 1,000,000 | 1 | how often a new track must be matched, counting its first detection, to be confirmed |
 | `max_unseen_s` | seconds, 0 or more | 1.0 | a lost track is removed once unseen for longer; 0 removes it at its first miss |
 | `max_tracks` | tracks, 1 to 1,000,000 | 1000 | the most tracks held at once; when full, the longest unseen lost track makes room, or the new track is refused |
+| `edge_margin` | fraction of the image, 0 to below 0.5 | 0.0 (off) | width of the border in which `edge_unseen_s` applies |
+| `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
+
+The edge settings help when a new object takes the id of one that just left the
+picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge
+if the centre of its last detection is within `edge_margin` of the width from the
+left or right side, or of the height from the top or bottom. An object hidden near
+the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
+`image_size`.
+
+### Motion models
+
+| Model | Between matches a track | Choose it when |
+|---|---|---|
+| `ConstantVelocity` | follows a Kalman filter | detected boxes are noisy and need smoothing |
+| `AverageVelocity` | keeps the average speed of its latest matches | the motion should follow the latest detections directly, with no noise settings |
+| `Stationary` | stays at its latest detection | objects move little between frames, or their motion cannot be predicted |
+
+With `AverageVelocity` and `Stationary`, a matched track's box is the detected box
+itself, without smoothing.
 
 ### `ConstantVelocity`
 
-The motion model assumes that boxes keep moving and resizing at a constant speed.
+This model assumes that boxes keep moving and resizing at a constant speed.
 The values are in **box sizes**: a fraction of the box's width for horizontal
 values and of its height for vertical ones. So the same config works at any image
 resolution. The defaults suit both fixed and moving
@@ -260,6 +444,25 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 | `start_position_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | a new track is less sure of where it is |
 | `start_velocity_noise` | box sizes per second, 0 to 1,000,000 | 1.0 | a new track is less sure of its speed, so it takes it from the first matches more readily |
 
+`replay_gaps` is `True` or `False` (the default). When a track is found again
+after missed frames, its speed may have drifted far from what the object did.
+With `replay_gaps`, the filter goes back to the last detection and is corrected
+along a straight line to the new one, one step per missed frame. This helps the
+prediction after an object was hidden. It assumes the object moved in a straight
+line meanwhile, and it costs extra work each time a track is found again.
+
+### `AverageVelocity`
+
+| Field | Unit and range | Default | A higher value means |
+|---|---|---|---|
+| `steps` | matches, 1 to 30 | 5 | the speed is steadier, and follows changes later |
+
+A track with fewer matches uses those it has; one matched once stands still.
+
+### `Stationary`
+
+It has no settings.
+
 ### `Tracker` options
 
 These change input and output, not tracking, so they are not saved in a config.
@@ -270,6 +473,7 @@ These change input and output, not tracking, so they are not saved in a config.
 | `invalid` | `"raise"`, `"drop"` | `"raise"` | what to do with an invalid detection |
 | `on_bad_time` | `"raise"`, `"skip"` | `"raise"` | what to do with a timestamp that does not advance |
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
+| `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort` |
 
 ## Save and load
 
@@ -321,5 +525,5 @@ Not available yet:
 - `reconfigure()`, to change settings while tracking
 - `calibrate()`, to work out score levels for your detector
 - saving and loading the state of a running tracker
-- more presets: `ocsort`, `cbiou`, `sfsort`
+- more presets, for example `botsort`
 - a pool for many camera streams

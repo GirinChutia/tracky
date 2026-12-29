@@ -3,7 +3,8 @@
 #![allow(dead_code)] // No test crate uses all of it.
 
 use tracky_engine::{
-    Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term, dets, states,
+    ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term,
+    dets, states,
 };
 
 /// Every track, in any state.
@@ -17,8 +18,20 @@ pub fn stage(dets: u8, tracks: u8, min_similarity: f32) -> Stage {
         tracks,
         similarity: vec![IOU],
         min_similarity,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
     }
 }
+
+/// The Kalman filter of [`spec`].
+pub const KALMAN: ConstantVelocity = ConstantVelocity {
+    position_noise: 0.35,
+    velocity_noise: 0.75,
+    detection_noise: 0.05,
+    start_position_noise: 0.05,
+    start_velocity_noise: 1.0,
+    replay_gaps: false,
+};
 
 /// The `ByteTrack` preset.
 pub fn spec() -> Spec {
@@ -27,21 +40,20 @@ pub fn spec() -> Spec {
             strong: 0.6,
             weak: 0.1,
             new_track: 0.6,
+            strong_per_tenfold: 0.0,
+            new_track_per_tenfold: 0.0,
         },
-        motion: Motion {
-            position_noise: 0.35,
-            velocity_noise: 0.75,
-            detection_noise: 0.05,
-            start_position_noise: 0.05,
-            start_velocity_noise: 1.0,
-        },
+        motion: Motion::ConstantVelocity(KALMAN),
         stages: vec![stage(dets::STRONG, ALL, 0.2), stage(dets::WEAK, ALL, 0.2)],
         lifecycle: Lifecycle {
             confirm_hits: 1,
             max_unseen_s: 1.0,
             max_tracks: 1000,
+            edge_margin: 0.0,
+            edge_unseen_s: 1.0,
         },
         same_class: true,
+        image_size: None,
     }
 }
 

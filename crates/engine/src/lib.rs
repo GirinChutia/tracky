@@ -7,6 +7,10 @@
 //! predict, split detections by score, match stage by stage, correct, apply the
 //! life cycle, start new tracks, write the output.
 //!
+//! What a plan does not ask for costs nothing per frame: past observations are
+//! only stored if something reads them, and levels only follow the number of
+//! objects if they have a step.
+//!
 //! A frame is taken in two steps. [`Engine::load`] checks the input and copies
 //! it into the engine; a rejected input changes nothing. [`Frame::run`] then
 //! tracks it. Splitting them lets a caller release its hold on the input
@@ -22,4 +26,7 @@ mod stage;
 
 pub use engine::{Engine, Frame, Options, Output, Stats};
 pub use error::Error;
-pub use plan::{Lifecycle, Motion, Plan, ScoreLevels, Spec, Stage, Term, dets, states};
+pub use plan::{
+    ConstantVelocity, Direction, Lifecycle, Motion, Plan, ScoreLevels, Spec, Stage, Term, dets,
+    states,
+};

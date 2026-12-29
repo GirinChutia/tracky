@@ -4,6 +4,8 @@ Precondition for every function here: each box is finite and has positive width 
 height. Invalid input is rejected earlier in the pipeline.
 """
 
+import math
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -41,3 +43,48 @@ def iou_matrix(a: FloatArray, b: FloatArray, buffer: float = 0.0) -> FloatArray:
         for j in range(len(b)):
             result[i, j] = iou(_enlarge(a[i], buffer), _enlarge(b[j], buffer))
     return result
+
+
+def centre(box: FloatArray) -> FloatArray:
+    """The centre ``[x, y]`` of a ``[4]`` box."""
+    return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], dtype=np.float64)
+
+
+def bbsi(box_a: FloatArray, box_b: FloatArray) -> float:
+    """The bounding box similarity index of two ``[4]`` boxes, 0 if they do not overlap.
+
+    ``(IoU - sc + sh + sw) / 3``, with ``sw`` and ``sh`` how much the widths and heights
+    agree relative to the overlap, and ``sc`` the distance between the centres relative
+    to the box around both.
+    """
+    ax1, ay1, ax2, ay2 = (float(v) for v in box_a)
+    bx1, by1, bx2, by2 = (float(v) for v in box_b)
+    ow = min(ax2, bx2) - max(ax1, bx1)
+    oh = min(ay2, by2) - max(ay1, by1)
+    if ow <= 0 or oh <= 0:
+        return 0.0
+    cw = max(ax2, bx2) - min(ax1, bx1)
+    ch = max(ay2, by2) - min(ay1, by1)
+    sw = ow / (ow + abs((ax2 - ax1) - (bx2 - bx1)))
+    sh = oh / (oh + abs((ay2 - ay1) - (by2 - by1)))
+    dx, dy = np.abs(centre(box_a) - centre(box_b))
+    sc = float(dx + dy) / (cw + ch)
+    return (iou(box_a, box_b) - sc + sh + sw) / 3
+
+
+def bbsi_matrix(a: FloatArray, b: FloatArray) -> FloatArray:
+    """BBSI of every box in ``a [N, 4]`` with every box in ``b [M, 4]``, as ``[N, M]``."""
+    result = np.zeros((len(a), len(b)), dtype=np.float64)
+    for i in range(len(a)):
+        for j in range(len(b)):
+            result[i, j] = bbsi(a[i], b[j])
+    return result
+
+
+def angle(u: FloatArray, v: FloatArray) -> float:
+    """The angle between two directions ``[x, y]``, 0 to pi. 0 if either has length 0."""
+    if not u.any() or not v.any():
+        return 0.0
+    cross = float(u[0] * v[1] - u[1] * v[0])
+    dot = float(u[0] * v[0] + u[1] * v[1])
+    return math.atan2(abs(cross), dot)

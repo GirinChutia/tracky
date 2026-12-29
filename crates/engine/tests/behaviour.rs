@@ -6,7 +6,15 @@
 mod common;
 
 use common::*;
-use tracky_engine::{Error, Options, Plan, Spec, Term, dets, states};
+use tracky_engine::{ConstantVelocity, Error, Motion, Options, Plan, Spec, Term, dets, states};
+
+/// The filter settings of a spec that has one.
+fn kalman(spec: &mut Spec) -> &mut ConstantVelocity {
+    match &mut spec.motion {
+        Motion::ConstantVelocity(c) => c,
+        other => panic!("no filter in {other:?}"),
+    }
+}
 
 /// A config with one strong stage.
 fn single(min_similarity: f32) -> Spec {
@@ -27,9 +35,7 @@ fn scored(mut spec: Spec, score: f32) -> (Spec, [f32; 6]) {
 
 #[test]
 fn every_score_limit_means_above() {
-    // Low enough that only being weak keeps a detection from starting a track.
-    let mut s = spec();
-    s.scores.new_track = 0.3;
+    let s = spec();
     let mut e = engine(&s);
     // Exactly at the strong level: weak, so it starts nothing.
     let rows = [
@@ -66,8 +72,9 @@ fn a_new_track_needs_a_score_above_new_track() {
     // Below new_track it still matches, being strong.
     assert_eq!(ids(&mut e, 0.2, &[det(0.0, 0.0, 10.0, 10.0, 0.7)]), [1]);
 
-    // A low new_track does not let a weak detection start a track.
+    // Even with a step below 0, a weak detection starts no track.
     s.scores.new_track = 0.2;
+    s.scores.new_track_per_tenfold = -0.5;
     let mut e = engine(&s);
     assert!(ids(&mut e, 0.0, &[det(0.0, 0.0, 10.0, 10.0, 0.5)]).is_empty());
 }
@@ -622,18 +629,18 @@ fn a_plan_refuses_values_that_would_break_the_engine() {
             |s| s.scores.weak = 0.7,
             "ScoreLevels.weak must not be above",
         ),
-        (|s| s.motion.position_noise = -1.0, "position_noise"),
+        (|s| kalman(s).position_noise = -1.0, "position_noise"),
         (
-            |s| s.motion.velocity_noise = f32::INFINITY,
+            |s| kalman(s).velocity_noise = f32::INFINITY,
             "velocity_noise",
         ),
-        (|s| s.motion.detection_noise = 0.0, "detection_noise"),
+        (|s| kalman(s).detection_noise = 0.0, "detection_noise"),
         (
-            |s| s.motion.start_position_noise = 2e6,
+            |s| kalman(s).start_position_noise = 2e6,
             "start_position_noise",
         ),
         (
-            |s| s.motion.start_velocity_noise = f32::NAN,
+            |s| kalman(s).start_velocity_noise = f32::NAN,
             "start_velocity_noise",
         ),
         (|s| s.stages.clear(), "at least one Match"),
@@ -643,11 +650,11 @@ fn a_plan_refuses_values_that_would_break_the_engine() {
         (|s| s.stages[0].tracks = 8, "stages[0].tracks"),
         (
             |s| s.stages[0].similarity = vec![Term::Score],
-            "exactly one IoU, got 0",
+            "exactly one IoU or BBSI, got 0",
         ),
         (
             |s| s.stages[0].similarity.push(IOU),
-            "exactly one IoU, got 2",
+            "exactly one IoU or BBSI, got 2",
         ),
         (
             |s| s.stages[0].similarity = vec![Term::Iou { buffer: -0.1 }],

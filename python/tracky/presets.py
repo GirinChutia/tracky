@@ -1,45 +1,60 @@
 """Ready-made configs of published trackers.
 
 Where a paper gives no value, the choice is ours and is marked as such. The motion
-noise of both presets is ours; see `ConstantVelocity`.
+noise of the presets with a Kalman filter is ours; see `ConstantVelocity`.
 """
 
 from collections.abc import Callable
 
 from tracky.config import (
+    BBSI,
+    AverageVelocity,
     Config,
     ConfigError,
+    ConstantVelocity,
+    Direction,
+    IoU,
     Lifecycle,
     Match,
     ScoreLevels,
+    Stationary,
     _count,
     _instance,
     _number,
+    _sequence,
 )
 
-__all__ = ["bytetrack", "sort"]
+__all__ = ["bytetrack", "cbiou", "ocsort", "sfsort", "sort"]
 
 
 def _check_shared(
     min_iou: object, confirm_hits: object, max_unseen_s: object, same_class: object
 ) -> None:
-    """Check the options both presets have, so that errors name the option."""
+    """Check the options all presets have, so that errors name the option."""
     _number("min_iou", min_iou, 0.0, 1.0, below_high=True)
     _count("confirm_hits", confirm_hits)
     _number("max_unseen_s", max_unseen_s, 0.0)
     _instance("same_class", same_class, bool)
 
 
-def _check_order(low: str, low_value: float, high: str, high_value: float) -> None:
-    """Raise if bytetrack's option ``high`` is below its option ``low``."""
+def _check_order(
+    preset: Callable[..., Config],
+    low: str,
+    low_value: float,
+    high: str,
+    high_value: float,
+    *,
+    advice: str = "",
+) -> None:
+    """Raise if the preset's option ``high`` is below its option ``low``."""
     if high_value >= low_value:
         return
-    defaults = bytetrack.__kwdefaults__ or {}
+    defaults = preset.__kwdefaults__ or {}
     shown = [
         f"{name} ({value}{', the default' if value == defaults[name] else ''})"
         for name, value in ((high, high_value), (low, low_value))
     ]
-    raise ConfigError(f"{shown[0]} must not be below {shown[1]}")
+    raise ConfigError(f"{shown[0]} must not be below {shown[1]}{advice}")
 
 
 def sort(
@@ -106,10 +121,10 @@ def bytetrack(
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
-    _check_order("weak_score", weak, "strong_score", strong)
+    _check_order(bytetrack, "weak_score", weak, "strong_score", strong)
     if new_track_score is not None:
         new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
-        _check_order("strong_score", strong, "new_track_score", new_track)
+        _check_order(bytetrack, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
     scores = ScoreLevels(strong=strong_score, weak=weak_score, new_track=new_track_score)
     stages = [Match(dets="strong", min_similarity=min_iou)]
@@ -123,5 +138,212 @@ def bytetrack(
     )
 
 
+def ocsort(
+    *,
+    min_score: float = 0.6,
+    min_iou: float = 0.3,
+    direction_weight: float = 0.2,
+    direction_steps: int = 3,
+    direction_min_shift: float = 1.0,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    same_class: bool = True,
+) -> Config:
+    """OC-SORT: Cao et al., "Observation-Centric SORT", CVPR 2023.
+
+    Two matching stages on IoU. The first uses the predicted box and prefers
+    detections that lie the way the track was heading. The second compares the
+    detections left over with where each track was last seen. A track found again
+    has its filter corrected over the frames it missed.
+
+    Args:
+        min_score: detections at or below this score are ignored, 0 to 1. From the
+            paper.
+        min_iou: a pair must overlap more than this in both stages, at least 0 and
+            below 1. From the paper.
+        direction_weight: how much the direction counts in the first stage, per
+            radian, 0 to 10. 0 turns it off. From the paper.
+        direction_steps: how many earlier matches a direction spans, 1 to 30. From
+            the paper.
+        direction_min_shift: a movement shorter than this, in sizes of the track's
+            latest box, has no direction, 0 to 100. Ours, not the paper's: 0 gives
+            the paper's rule.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
+            probation, is ours: the paper's Algorithm 1 has none, though its KITTI
+            experiments mention SORT's minimum hits.
+        max_unseen_s: seconds a lost track is kept. Ours.
+        same_class: only match detections of the track's class. Ours.
+
+    Any unmatched detection above ``min_score`` starts a track.
+    """
+    _number("min_score", min_score, 0.0, 1.0)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    weight = _number("direction_weight", direction_weight, 0.0, 10.0)
+    steps = _count("direction_steps", direction_steps, 30)
+    shift = _number("direction_min_shift", direction_min_shift, 0.0, 100.0)
+    prefer = [Direction(per_radian=weight, steps=steps, min_shift=shift)] if weight else []
+    return Config(
+        scores=ScoreLevels(strong=min_score, weak=min_score),
+        stages=[
+            Match(min_similarity=min_iou, prefer=prefer),
+            Match(similarity=IoU(track_box="last_seen"), min_similarity=min_iou),
+        ],
+        motion=ConstantVelocity(replay_gaps=True),
+        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        same_class=same_class,
+    )
+
+
+def cbiou(
+    *,
+    min_score: float = 0.6,
+    buffers: tuple[float, float] = (0.3, 0.5),
+    min_iou: float = 0.3,
+    motion_steps: int = 5,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    same_class: bool = True,
+) -> Config:
+    """C-BIoU: Yang et al., WACV 2023.
+
+    The paper is "Hard to Track Objects with Irregular Motions and Similar Appearances?
+    Make It Easier by Buffering the Matching Space".
+
+    Two matching stages on IoU of enlarged boxes, first by a little, then by more.
+    Tracks move at the average speed of their latest matches.
+
+    Args:
+        min_score: detections at or below this score are ignored, 0 to 1. Ours.
+        buffers: how much each side of the boxes grows in the first and the second
+            stage, as a fraction of the box's width or height: two numbers from 0 to
+            100, the small one first. The paper's example values (its Fig. 4), which it
+            tunes per dataset.
+        min_iou: a pair of enlarged boxes must overlap more than this, at least 0 and
+            below 1. Ours.
+        motion_steps: how many of the latest matches the speed is averaged over, 1 to
+            30. The paper uses 2 to 5.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
+            probation, is ours: the paper names none.
+        max_unseen_s: seconds a lost track is kept. Ours.
+        same_class: only match detections of the track's class. Ours.
+
+    Any unmatched detection above ``min_score`` starts a track.
+    """
+    _number("min_score", min_score, 0.0, 1.0)
+    sizes = _sequence("buffers", buffers)
+    if len(sizes) != 2:
+        raise ConfigError(f"buffers must hold two numbers, small then large, got {buffers!r}")
+    small, large = (_number(f"buffers[{i}]", size, 0.0, 100.0) for i, size in enumerate(sizes))
+    if small > large:
+        raise ConfigError(f"buffers must hold the small number first, got {buffers!r}")
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    steps = _count("motion_steps", motion_steps, 30)
+    return Config(
+        scores=ScoreLevels(strong=min_score, weak=min_score),
+        stages=[
+            Match(similarity=IoU(buffer=buffer), min_similarity=min_iou)
+            for buffer in (small, large)
+        ],
+        motion=AverageVelocity(steps=steps),
+        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        same_class=same_class,
+    )
+
+
+def sfsort(
+    *,
+    strong_score: float = 0.82,
+    weak_score: float = 0.3,
+    new_track_score: float = 0.7,
+    min_similarity: float = 0.5,
+    min_iou: float = 0.9,
+    adapt_to_crowd: bool = True,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    edge_margin: float = 0.1,
+    edge_unseen_s: float = 0.7,
+    same_class: bool = True,
+) -> Config:
+    """SFSORT: Morsali et al., 2024.
+
+    The paper is "SFSORT: Scene Features-based Simple Online Real-Time Tracker".
+
+    No motion model. Strong detections are matched on `BBSI`, then weak ones on IoU
+    to the tracks left over. With ``edge_margin`` above 0, as by default, `Tracker`
+    needs ``image_size``.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. From the paper.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. From the paper. Equal to ``strong_score``, there is no
+            second stage.
+        new_track_score: an unmatched strong detection above this starts a track, 0 to
+            1, and never below the strong level in use. From the paper.
+        min_similarity: a pair must have a `BBSI` above this in the first stage, at
+            least 1/3 and below 1. From the paper.
+        min_iou: a pair must overlap more than this in the second stage, at least 0
+            and below 1. From the paper.
+        adapt_to_crowd: for every tenfold increase in the number of objects, lower
+            ``strong_score`` by 0.10 and raise ``new_track_score`` by 0.10 and
+            ``min_similarity`` by 0.05. From the paper. False keeps all three fixed,
+            and raises ``new_track_score`` to ``strong_score`` if it is below it.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
+            probation, is from the paper.
+        max_unseen_s: seconds a lost track is kept. From the paper.
+        edge_margin: the outer part of the image, as a fraction of its width or height,
+            at least 0 and below 0.5, where ``edge_unseen_s`` applies. From the paper.
+        edge_unseen_s: seconds a track lost near the edge is kept. From the paper.
+        same_class: only match detections of the track's class. Ours.
+    """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(sfsort, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _instance("adapt_to_crowd", adapt_to_crowd, bool)
+    if not adapt_to_crowd:
+        # As with adapt_to_crowd, the level in use is never below the strong one.
+        new_track = max(new_track, strong)
+    minimum = _number("min_similarity", min_similarity, 0.0, 1.0, below_high=True)
+    if minimum < 1 / 3:
+        raise ConfigError(f"min_similarity must be at least 1/3, got {minimum}")
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    _number("edge_margin", edge_margin, 0.0, 0.5, below_high=True)
+    _number("edge_unseen_s", edge_unseen_s, 0.0)
+    scores = ScoreLevels(
+        strong=strong,
+        weak=weak,
+        new_track=new_track,
+        strong_per_tenfold=-0.1 if adapt_to_crowd else 0.0,
+        new_track_per_tenfold=0.1 if adapt_to_crowd else 0.0,
+    )
+    stages = [
+        Match(
+            similarity=BBSI(),
+            min_similarity=minimum,
+            min_similarity_per_tenfold=0.05 if adapt_to_crowd else 0.0,
+        )
+    ]
+    if weak < strong:
+        stages.append(Match(dets="weak", min_similarity=min_iou))
+    return Config(
+        scores=scores,
+        stages=stages,
+        motion=Stationary(),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits,
+            max_unseen_s=max_unseen_s,
+            edge_margin=edge_margin,
+            edge_unseen_s=edge_unseen_s,
+        ),
+        same_class=same_class,
+    )
+
+
 # The names `Tracker` accepts.
-PRESETS: dict[str, Callable[..., Config]] = {"bytetrack": bytetrack, "sort": sort}
+PRESETS: dict[str, Callable[..., Config]] = {
+    "bytetrack": bytetrack,
+    "cbiou": cbiou,
+    "ocsort": ocsort,
+    "sfsort": sfsort,
+    "sort": sort,
+}

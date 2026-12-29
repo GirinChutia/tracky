@@ -3,17 +3,31 @@
 # Test helpers pass values of many types through.
 # ruff: noqa: ANN401
 
+import math
 from typing import Any, NamedTuple
 
 import numpy as np
 import pytest
 
-from reference.tracker import ReferenceEngine
+from reference.tracker import Observation, ReferenceEngine, direction_angle
 
 IOU = [(0, 0.0)]
 STRONG, WEAK, ANY = 1, 2, 3
 TENTATIVE, CONFIRMED, LOST, ALL = 1, 2, 4, 7
-MOTION = (0.35, 0.75, 0.05, 0.05, 1.0)
+MOTION = (0, [0.35, 0.75, 0.05, 0.05, 1.0])
+
+
+def match(
+    dets: int,
+    tracks: int,
+    terms: list[tuple[int, float]],
+    minimum: float,
+    *,
+    step: float = 0.0,
+    prefer: tuple[tuple[float, int, float], ...] = (),
+) -> tuple[Any, ...]:
+    """A stage of the native interface."""
+    return (dets, tracks, terms, minimum, step, list(prefer))
 
 
 def engine(**changes: Any) -> ReferenceEngine:
@@ -21,8 +35,13 @@ def engine(**changes: Any) -> ReferenceEngine:
         "strong": 0.6,
         "weak": 0.1,
         "new_track": 0.6,
+        "strong_per_tenfold": 0.0,
+        "new_track_per_tenfold": 0.0,
         "motion": MOTION,
-        "stages": [(STRONG, ALL, IOU, 0.2), (WEAK, ALL, IOU, 0.2)],
+        "replay_gaps": False,
+        "edge_margin": 0.0,
+        "edge_unseen_s": 1.0,
+        "stages": [match(STRONG, ALL, IOU, 0.2), match(WEAK, ALL, IOU, 0.2)],
         "confirm_hits": 1,
         "max_unseen_s": 1.0,
         "max_tracks": 10,
@@ -88,7 +107,7 @@ def test_weak_limit_is_strict(score: float, ignored: int) -> None:
 
 @pytest.mark.parametrize(("score", "state"), [(0.6, 2), (0.61, 1)])
 def test_strong_limit_is_strict(score: float, state: int) -> None:
-    subject = engine(stages=[(STRONG, ALL, IOU, 0.2)])
+    subject = engine(stages=[match(STRONG, ALL, IOU, 0.2)])
     step(subject, 0, box())
     assert step(subject, 0.1, box(score=score)).states == [state]
 
@@ -96,7 +115,7 @@ def test_strong_limit_is_strict(score: float, state: int) -> None:
 @pytest.mark.parametrize(("score", "state"), [(0.75, 2), (0.76, 1)])
 def test_similarity_limit_is_strict(score: float, state: int) -> None:
     # The boxes are identical, so IoU is 1 and the similarity is the score.
-    subject = engine(stages=[(STRONG, ALL, [(0, 0.0), (1, 0.0)], 0.75)])
+    subject = engine(stages=[match(STRONG, ALL, [(0, 0.0), (1, 0.0)], 0.75)])
     step(subject, 0, box())
     assert step(subject, 0.1, box(score=score)).states[0] == state
 
@@ -104,9 +123,9 @@ def test_similarity_limit_is_strict(score: float, state: int) -> None:
 def test_buffer_and_score_terms() -> None:
     apart = box(110)
     for stages, ids in [
-        ([(STRONG, ALL, IOU, 0.0)], [1, 2]),
-        ([(STRONG, ALL, [(0, 0.5)], 0.0)], [1]),
-        ([(STRONG, ALL, [(0, 0.5), (1, 0.0)], 0.99)], [1, 2]),
+        ([match(STRONG, ALL, IOU, 0.0)], [1, 2]),
+        ([match(STRONG, ALL, [(0, 0.5)], 0.0)], [1]),
+        ([match(STRONG, ALL, [(0, 0.5), (1, 0.0)], 0.99)], [1, 2]),
     ]:
         subject = engine(stages=stages)
         step(subject, 0, box())
@@ -131,7 +150,7 @@ def test_stages_run_in_order_on_what_is_left() -> None:
 
 
 def test_stage_sees_only_its_detections_and_states() -> None:
-    subject = engine(stages=[(ANY, CONFIRMED, IOU, 0.2)])
+    subject = engine(stages=[match(ANY, CONFIRMED, IOU, 0.2)])
     step(subject, 0, box())
     assert step(subject, 0.1, box(score=0.5)).states == [1]
     step(subject, 0.2)
@@ -141,7 +160,7 @@ def test_stage_sees_only_its_detections_and_states() -> None:
 
 def test_states_are_those_of_the_start_of_the_frame() -> None:
     # A track that the first stage misses stays confirmed for the second.
-    subject = engine(stages=[(STRONG, ALL, IOU, 0.2), (WEAK, CONFIRMED, IOU, 0.2)])
+    subject = engine(stages=[match(STRONG, ALL, IOU, 0.2), match(WEAK, CONFIRMED, IOU, 0.2)])
     step(subject, 0, box())
     assert step(subject, 0.1, box(score=0.5)).states == [1]
 
@@ -370,3 +389,452 @@ def test_input_is_not_modified_and_output_is_owned() -> None:
         np.float32,
         np.float32,
     ]
+
+
+# The motion trackers' rules. A `box(x)` has its centre at (x + 50, 50).
+
+BUFFERED_LAST_SEEN = [(2, 0.5)]
+LAST_SEEN = [(2, 0.0)]
+BBSI = [(3, 0.0)]
+STATIONARY: tuple[int, list[float]] = (2, [])
+
+
+def average(steps: int) -> tuple[int, list[float]]:
+    return (1, [steps])
+
+
+def one_stage(terms: list[tuple[int, float]] = IOU, minimum: float = 0.2, **kw: Any) -> list[Any]:
+    return [match(STRONG, ALL, terms, minimum, **kw)]
+
+
+def test_observations_are_the_matched_boxes_latest_first() -> None:
+    subject = engine(motion=STATIONARY)
+    step(subject, 0, box(0))
+    step(subject, 1)  # a miss adds none
+    step(subject, 2, box(10))
+    observations = subject.tracks[0].observations
+    assert [(o.box[0], o.time) for o in observations] == [(10, 2), (0, 0)]
+
+
+@pytest.mark.parametrize(
+    ("steps", "x_after_one_second"),
+    [
+        (1, 70),  # from o[1]: (40 - 10) / 1 s = 30 px/s
+        (2, 60),  # from o[2]: (40 - 0) / 2 s = 20 px/s
+        (5, 60),  # only two steps exist
+    ],
+)
+def test_average_velocity(steps: int, x_after_one_second: float) -> None:
+    subject = engine(motion=average(steps), max_unseen_s=100)
+    for time, x in enumerate((0, 10, 40)):
+        out = step(subject, time, box(x))
+        assert out.ids == [1]
+        assert out.boxes[0] == [x, 0, x + 100, 100]  # a match gives the detection
+    assert step(subject, 3).boxes[0] == [x_after_one_second, 0, x_after_one_second + 100, 100]
+
+
+def test_average_velocity_with_one_observation_is_zero() -> None:
+    subject = engine(motion=average(5), max_unseen_s=100)
+    step(subject, 0, box(7))
+    assert step(subject, 10).boxes[0] == [7, 0, 107, 100]
+
+
+def test_average_velocity_divides_by_time_not_by_steps() -> None:
+    subject = engine(motion=average(1), max_unseen_s=100)
+    step(subject, 0, box(0))
+    step(subject, 1)
+    step(subject, 2, box(40))  # 40 px in 2 s
+    assert step(subject, 3).boxes[0][0] == 60
+
+
+def test_average_velocity_of_sizes_stops_at_the_smallest_size() -> None:
+    subject = engine(motion=average(1), max_unseen_s=100, stages=one_stage(minimum=0.0))
+    step(subject, 0, [0, 0, 100, 100, 0.9, 0])
+    step(subject, 1, [30, 40, 70, 60, 0.9, 0])  # centre (50, 50), now 40 x 20
+    # -60 and -80 px/s: 1/8 s later 32.5 x 10.
+    assert step(subject, 1.125).boxes[0] == [33.75, 45, 66.25, 55]
+    x1, y1, x2, y2 = step(subject, 3).boxes[0]
+    assert (x2 - x1, y2 - y1) == pytest.approx((0.01, 0.01), abs=1e-5)
+
+
+def test_stationary() -> None:
+    subject = engine(motion=STATIONARY, max_unseen_s=100)
+    step(subject, 0, box(0))
+    assert step(subject, 1, box(30)).boxes[0] == [30, 0, 130, 100]
+    assert step(subject, 100).boxes[0] == [30, 0, 130, 100]
+
+
+def replayed(replay: bool, frames: list[tuple[float, list[float] | None]]) -> list[float]:
+    subject = engine(replay_gaps=replay, max_unseen_s=100)
+    for time, row in frames:
+        out = step(subject, time, *([] if row is None else [row]))
+        assert out.ids == [1]
+    return out.boxes[0]
+
+
+def square(x: float, size: float) -> list[float]:
+    return [x, 0, x + size, size, 0.9, 0]
+
+
+@pytest.mark.parametrize("missed", [1, 3])
+def test_replay_is_the_filter_fed_the_straight_line(missed: int) -> None:
+    # Centre and size go from those of o[0] to those of the new detection in equal
+    # parts, so feeding those boxes as real frames gives the same filter.
+    # Times are multiples of 1/4, exact in float32.
+    steps = missed + 1
+    start: list[tuple[float, list[float] | None]] = [(0, box(0)), (0.25, box(10))]
+    first, last = (60.0, 50.0, 100.0), (110.0, 70.0, 140.0)  # cx, cy, size
+    end = 0.25 + steps * 0.25
+    new = [40.0, 0.0, 180.0, 140.0, 0.9, 0.0]
+    virtual: list[tuple[float, list[float] | None]] = []
+    for i in range(1, steps):
+        cx, cy, size = (a + (b - a) * i / steps for a, b in zip(first, last, strict=True))
+        row = [cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 0.9, 0]
+        virtual.append((0.25 + i * 0.25, row))
+    gap: list[tuple[float, list[float] | None]] = [(time, None) for time, _ in virtual]
+    got = replayed(True, [*start, *gap, (end, new)])
+    assert got == pytest.approx(replayed(False, [*start, *virtual, (end, new)]), abs=1e-4)
+    assert got != pytest.approx(replayed(False, [*start, *gap, (end, new)]), abs=1e-2)
+
+
+def test_replay_steps_are_equal_whatever_the_times_of_the_missed_frames() -> None:
+    def run(times: tuple[float, float]) -> list[float]:
+        frames: list[tuple[float, list[float] | None]] = [(0, box(0)), (0.25, box(10))]
+        frames += [(times[0], None), (times[1], None), (1.0, box(60))]
+        return replayed(True, frames)
+
+    assert run((0.5, 0.75)) == pytest.approx(run((0.3, 0.95)), abs=1e-3)
+
+
+def test_replay_without_a_miss_changes_nothing() -> None:
+    frames: list[tuple[float, list[float] | None]] = [(t, box(t * 40)) for t in range(5)]
+    assert replayed(True, frames) == replayed(False, frames)
+
+
+def test_an_absurd_gap_keeps_the_ordinary_state() -> None:
+    # The replay over 1e10 seconds is not finite as float32, so the track keeps its
+    # ordinary prediction and the new box is applied as an ordinary correction. Its
+    # state is then the same as with replay_gaps off.
+    def run(replay_gaps: bool) -> ReferenceEngine:
+        subject = engine(replay_gaps=replay_gaps, max_unseen_s=1e308, stages=one_stage(minimum=0.0))
+        step(subject, 0, [0, 0, 1.5, 1.5, 0.9, 0])
+        step(subject, 1e10)
+        out = step(subject, 2e10, [0, 0, 1e5, 1e5, 0.9, 0])
+        assert out.index == [0]
+        return subject
+
+    got, plain = run(True).tracks[0], run(False).tracks[0]
+    assert np.isfinite(plain.x).all()
+    assert np.array_equal(got.x, plain.x)
+    assert np.array_equal(got.p, plain.p)
+
+
+def test_skipped_frames_are_not_replayed() -> None:
+    def run(repeat: bool) -> list[float]:
+        subject = engine(replay_gaps=True, max_unseen_s=100, skip_bad_time=True)
+        step(subject, 0, box(0))
+        step(subject, 0.25)
+        if repeat:
+            step(subject, 0.25)
+        return step(subject, 0.5, box(30)).boxes[0]
+
+    assert run(True) == run(False)
+
+
+def test_replay_takes_at_most_1000_steps() -> None:
+    # 1002 missed frames in 1.001 s are replayed as 1000 steps of 1.001 / 1001 = 1 ms.
+    subject = engine(replay_gaps=True, max_unseen_s=100)
+    step(subject, 0, box(0))
+    for i in range(1002):
+        step(subject, (i + 1) / 1003)
+    got = step(subject, 1.001, box(50)).boxes[0]
+
+    virtual = engine(replay_gaps=False, max_unseen_s=100)
+    step(virtual, 0, box(0))
+    for i in range(1, 1002):
+        out = step(virtual, i / 1000, box(50 * i / 1001))
+    assert got == pytest.approx(out.boxes[0], abs=1e-3)
+
+
+@pytest.mark.parametrize(("terms", "ids"), [(IOU, [1, 2]), (LAST_SEEN, [1])])
+def test_last_seen_compares_with_the_last_observation(
+    terms: list[tuple[int, float]], ids: list[int]
+) -> None:
+    # 60 px/s, so at t = 2 the predicted left edge is 120 and o[0] is at 60. A
+    # detection at 40 has IoU 20 / 180 with the first and 80 / 120 with the second.
+    subject = engine(motion=average(1), max_unseen_s=100, stages=one_stage(terms))
+    step(subject, 0, box(0))
+    assert step(subject, 1, box(60)).ids == [1]
+    assert step(subject, 2, box(40)).ids == ids
+
+
+@pytest.mark.parametrize(("terms", "ids"), [(LAST_SEEN, [1, 2]), (BUFFERED_LAST_SEEN, [1])])
+def test_last_seen_is_buffered(terms: list[tuple[int, float]], ids: list[int]) -> None:
+    # Grown by half their size, [0, 100] and [170, 270] become [-50, 150] and
+    # [120, 320]: IoU 30 / 370.
+    subject = engine(stages=one_stage(terms, 0.05))
+    step(subject, 0, box(0))
+    assert step(subject, 1, box(170)).ids == ids
+
+
+@pytest.mark.parametrize(("minimum", "ids"), [(0.49, [1]), (0.5, [1, 2])])
+def test_bbsi_stage(minimum: float, ids: list[int]) -> None:
+    # The pair worked out by hand in test_reference_geometry: BBSI is exactly 0.5.
+    subject = engine(motion=STATIONARY, stages=one_stage(BBSI, minimum))
+    step(subject, 0, [0, 0, 4, 4, 0.9, 0])
+    assert step(subject, 1, [2, 0, 8, 4, 0.9, 0]).ids == ids
+
+
+@pytest.mark.parametrize(("score", "state"), [(0.75, 2), (0.76, 1)])
+def test_score_multiplies_bbsi(score: float, state: int) -> None:
+    subject = engine(motion=STATIONARY, stages=one_stage([(3, 0.0), (1, 0.0)], 0.75))
+    step(subject, 0, box())
+    assert step(subject, 1, box(score=score)).states[0] == state
+
+
+def observations(*centres: tuple[float, float]) -> list[Observation]:
+    """``o[0], o[1], ...`` with these box centres."""
+    return [
+        Observation(np.array([x - 1, y - 1, x + 1, y + 1], np.float64), -i)
+        for i, (x, y) in enumerate(centres)
+    ]
+
+
+def detection(x: float, y: float) -> np.ndarray[Any, Any]:
+    return np.array([x - 1, y - 1, x + 1, y + 1], np.float64)
+
+
+@pytest.mark.parametrize(
+    ("steps", "det", "expected"),
+    [
+        # Track (0, 10) from o[1]; pair (10, -10) from o[0].
+        (1, (20, 0), 3 * math.pi / 4),
+        # Track (10, 10) from o[2]; pair (10, 0) from o[1].
+        (2, (20, 0), math.pi / 4),
+        # Only o[3] exists: track (60, 10), pair (70, 0).
+        (30, (20, 0), math.atan(1 / 6)),
+        (1, (10, 10), 0),  # the pair does not move
+    ],
+)
+def test_direction_angle(steps: int, det: tuple[float, float], expected: float) -> None:
+    past = observations((10, 10), (10, 0), (0, 0), (-50, 0))
+    assert direction_angle(past, detection(*det), steps) == pytest.approx(expected)
+
+
+def test_direction_angle_is_zero_without_two_places() -> None:
+    assert direction_angle(observations((0, 0)), detection(-9, 0), 3) == 0
+    still = observations((5, 5), (5, 5), (0, 0))
+    assert direction_angle(still, detection(-9, 0), 1) == 0  # the track did not move
+
+
+def wide(*centres: tuple[float, float]) -> list[Observation]:
+    """Like ``observations``, but boxes 20 wide and 2 high."""
+    return [
+        Observation(np.array([x - 10, y - 1, x + 10, y + 1], np.float64), -i)
+        for i, (x, y) in enumerate(centres)
+    ]
+
+
+def wide_detection(x: float, y: float) -> np.ndarray[Any, Any]:
+    return np.array([x - 10, y - 1, x + 10, y + 1], np.float64)
+
+
+@pytest.mark.parametrize(
+    ("min_shift", "expected"),
+    [
+        (0.0, math.pi),  # the track moved 0.5, which is 0.25 of its 2 wide box
+        (0.3, 0.0),  # 0.25 is below 0.3, so the track has no direction
+    ],
+)
+def test_direction_angle_drops_a_short_track_direction(min_shift: float, expected: float) -> None:
+    past = observations((0.5, 0), (0, 0))
+    got = direction_angle(past, detection(-9, 0), 1, min_shift)
+    assert got == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("min_shift", "expected"),
+    [
+        (0.0, math.pi / 2),  # the pair moved 0.2, which is 0.1 of its box
+        (0.3, 0.0),  # 0.1 is below 0.3, so the pair has no direction
+    ],
+)
+def test_direction_angle_drops_a_short_pair_direction(min_shift: float, expected: float) -> None:
+    past = observations((10, 0), (0, 0))
+    got = direction_angle(past, detection(10, 0.2), 1, min_shift)
+    assert got == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("min_shift", "expected"),
+    [
+        (0.5, math.pi / 2),  # both directions are exactly 0.5 long, so both count
+        (0.51, 0.0),  # just above, so the track has none
+    ],
+)
+def test_direction_angle_counts_a_length_exactly_at_the_limit(
+    min_shift: float, expected: float
+) -> None:
+    past = observations((1, 0), (0, 0))
+    got = direction_angle(past, detection(1, 1), 1, min_shift)
+    assert got == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("track", "detection_centre", "expected"),
+    [
+        # 4 px along a 20 by 2 box is 0.2 widths, so no direction.
+        (((4, 0), (0, 0)), (4, 9), 0.0),
+        # 4 px up is 2 heights, so the direction counts; the pair is 0.45 widths.
+        (((0, 4), (0, 0)), (-9, 4), math.pi / 2),
+    ],
+)
+def test_direction_angle_scales_x_by_width_and_y_by_height(
+    track: tuple[tuple[float, float], ...],
+    detection_centre: tuple[float, float],
+    expected: float,
+) -> None:
+    got = direction_angle(wide(*track), wide_detection(*detection_centre), 1, 0.3)
+    assert got == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("per_radian", "minimum", "owner"),
+    [
+        (0.0, 0.2, 2),  # no preference: the larger IoU
+        (0.2, 0.2, 1),  # 0.724 beats 0.754 - 0.2 pi, which is below 0.126
+        (0.2, 0.75, 2),  # track 1's pair is not allowed, whatever its value
+    ],
+)
+def test_direction_in_the_assignment(per_radian: float, minimum: float, owner: int) -> None:
+    # Both tracks move right; o[0] is at 10 and 40. The detection at 26 has IoU
+    # 84 / 116 with track 1, onward for it, and 86 / 114 with track 2, backward.
+    prefer = ((per_radian, 1, 0.0),)
+    stages = one_stage(minimum=minimum, prefer=prefer)
+    subject = engine(motion=STATIONARY, stages=stages, max_unseen_s=100)
+    step(subject, 0, box(0), box(30))
+    assert step(subject, 1, box(10), box(40)).index == [0, 1]
+    out = step(subject, 2, box(26))
+    assert dict(zip(out.ids, out.index, strict=True))[owner] == 0
+    assert sorted(out.index) == [-1, 0]
+
+
+def limits(objects: int, terms: list[tuple[int, float]] = IOU, **steps: float) -> Any:
+    subject = engine(
+        strong=0.5,
+        weak=0.25,
+        new_track=0.75,
+        strong_per_tenfold=steps.get("strong", 0),
+        new_track_per_tenfold=steps.get("new_track", 0),
+        stages=one_stage(terms, 0.5, step=steps.get("minimum", 0)),
+    )
+    got = subject.adapted_limits(objects)
+    return [got.strong, got.new_track, got.min_similarity[0]]
+
+
+@pytest.mark.parametrize(
+    ("objects", "expected"),
+    [
+        (0, [0.5, 0.75, 0.5]),  # counts as 1
+        (1, [0.5, 0.75, 0.5]),
+        (10, [0.4, 0.85, 0.55]),
+        (100, [0.3, 0.95, 0.6]),
+    ],
+)
+def test_per_tenfold(objects: int, expected: list[float]) -> None:
+    got = limits(objects, strong=-0.1, new_track=0.1, minimum=0.05)
+    assert got == pytest.approx(expected, abs=1e-7)
+    assert got == [float(np.float32(value)) for value in got]
+
+
+def test_per_tenfold_clamps() -> None:
+    assert limits(10, strong=-1, new_track=-1, minimum=-1) == [0.25, 0.25, 0]
+    assert limits(10, strong=1, new_track=1, minimum=1) == [1, 1, 1 - 2**-24]
+    # new_track stays at or above the adapted strong level, not the configured one.
+    assert limits(10, strong=0.375, new_track=-1)[:2] == [0.875, 0.875]
+    assert limits(10, BBSI, minimum=-1)[2] == float(np.float32(1 / 3))
+
+
+@pytest.mark.parametrize(
+    ("other_score", "starts"),
+    [
+        (0.3, True),  # nine weak objects count: strong and new_track become 0.4
+        (0.05, False),  # ignored detections do not count
+    ],
+)
+def test_per_tenfold_counts_the_detections_above_weak(other_score: float, starts: bool) -> None:
+    subject = engine(strong_per_tenfold=-0.2, new_track_per_tenfold=-0.2, drop_invalid=True)
+    others = [box(200 * i, score=other_score) for i in range(1, 10)]
+    invalid = [0, 0, 0, 0, 0.9, 0]
+    assert bool(step(subject, 0, box(score=0.5), invalid, *others).ids) == starts
+
+
+def edge_engine(**changes: Any) -> ReferenceEngine:
+    """The outer quarter of 400 x 200: 100 px at the sides, 50 px at top and bottom."""
+    settings: dict[str, Any] = {
+        "motion": STATIONARY,
+        "edge_margin": 0.25,
+        "image_size": (400.0, 200.0),
+        "edge_unseen_s": 0.5,
+        "max_unseen_s": 2.0,
+    }
+    return engine(**settings | changes)
+
+
+def at(cx: float, cy: float) -> list[float]:
+    return [cx - 10, cy - 10, cx + 10, cy + 10, 0.9, 0]
+
+
+@pytest.mark.parametrize(
+    ("cx", "cy", "near"),
+    [
+        (99.5, 100, True),
+        (100, 100, False),
+        (300, 100, False),
+        (300.5, 100, True),
+        (200, 49.5, True),
+        (200, 50, False),
+        (200, 150, False),
+        (200, 150.5, True),
+        (-30, 100, True),  # outside the image
+    ],
+)
+def test_edge_margin(cx: float, cy: float, near: bool) -> None:
+    subject = edge_engine()
+    step(subject, 0, at(cx, cy))
+    assert step(subject, 0.5).ids == [1]
+    assert step(subject, 0.75).ids == ([] if near else [1])
+
+
+@pytest.mark.parametrize(("edge_unseen_s", "max_unseen_s"), [(0.0, 2.0), (2.0, 0.0)])
+def test_edge_time_replaces_max_unseen(edge_unseen_s: float, max_unseen_s: float) -> None:
+    subject = edge_engine(edge_unseen_s=edge_unseen_s, max_unseen_s=max_unseen_s)
+    step(subject, 0, at(10, 100), at(200, 100))
+    assert step(subject, 0.25).ids == ([1] if edge_unseen_s else [2])
+
+
+@pytest.mark.parametrize(("second", "near"), [(110.0, False), (90.0, True)])
+def test_edge_rule_uses_the_last_observation(second: float, near: bool) -> None:
+    # At t = 2 the predicted centre is on the other side of the 100 px line.
+    first = 2 * second - 100
+    subject = edge_engine(motion=average(1), stages=one_stage(minimum=0.0))
+    step(subject, 0, at(first, 100))
+    assert step(subject, 1, at(second, 100)).ids == [1]
+    assert step(subject, 2).ids == ([] if near else [1])
+
+
+def test_no_detections_with_every_new_block() -> None:
+    subject = edge_engine(
+        motion=MOTION,
+        replay_gaps=True,
+        strong_per_tenfold=-0.1,
+        new_track_per_tenfold=0.1,
+        stages=[
+            match(STRONG, ALL, BBSI, 0.5, step=0.05, prefer=((0.2, 3, 0.0),)),
+            match(ANY, ALL, LAST_SEEN, 0.3),
+        ],
+    )
+    assert step(subject, 0).ids == []
+    step(subject, 1, at(200, 100))
+    out = step(subject, 1.5)
+    assert (out.ids, out.states, out.index) == ([1], [2], [-1])

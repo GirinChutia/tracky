@@ -20,7 +20,7 @@ choices where a paper is silent. Sources are the papers alone:
 | `ConstantVelocity` | `replay_gaps` | `False` | `ocsort` |
 | `IoU` | `track_box="predicted" \| "last_seen"` | `"predicted"` | `ocsort` |
 | `Match.similarity` | `BBSI()`, instead of `IoU` | | `sfsort` |
-| `Match` | `prefer=[Direction(per_radian=0.2, steps=3)]` | `()` | `ocsort` |
+| `Match` | `prefer=[Direction(per_radian=0.2, steps=3, min_shift=1.0)]` | `()` | `ocsort` |
 | | `min_similarity_per_tenfold` | 0.0 | `sfsort` |
 | `ScoreLevels` | `strong_per_tenfold`, `new_track_per_tenfold` | 0.0 | `sfsort` |
 | `Lifecycle` | `edge_margin`, `edge_unseen_s` | 0.0, 1.0 | `sfsort` |
@@ -51,6 +51,9 @@ right after `o[0]` was applied. Let `n = min(m, 1000)` and
 with the centre and size at fraction `i / (n + 1)` of the straight line from `o[0]` to
 the new detection. Then predict by `dt` and correct with the new detection. Sizes scale
 the noise as in normal frames. Matching has already happened with the usual prediction.
+If any of the 20 numbers of the replayed state (the filter's state and covariance of
+`cx, cy, w, h`) is not finite as float32, which happens over absurd gaps, the track keeps
+its ordinary prediction, and the new detection is applied as an ordinary correction.
 
 **`IoU(track_box="last_seen")`** compares detections with `o[0]` instead of the predicted
 box. `buffer` works as before.
@@ -74,15 +77,20 @@ is meant.
 A `Match` needs exactly one `IoU` or one `BBSI`. `Score` can multiply either.
 
 **`Match.prefer`** changes which of the allowed pairs are chosen, never which pairs are
-allowed: `min_similarity` applies to the similarity alone. At most one `Direction`. Each
-allowed pair counts with `similarity + per_radian * (pi - angle)` in the assignment.
-`angle`, 0 to pi, is between two directions of box centres:
+allowed: `min_similarity` applies to the similarity alone. At most one `Direction`. In the
+assignment each allowed pair counts with `max(similarity - per_radian * angle,
+similarity / 1000)`, so a direction only ever lowers a pair, and with `angle` 0 the
+choice is the same as without `prefer`. The floor keeps every allowed pair above 0, so
+it can still be matched when nothing better is free. `angle`, 0 to pi, is between two
+directions of box centres:
 
 - the track's: from `o[min(steps, c - 1)]` to `o[0]`
 - the pair's: from `o[min(steps - 1, c - 1)]` to the detection
 
-If the track has one observation, or either direction has length 0, `angle` is 0.
-`per_radian` is 0 to 10 and `steps` a count from 1 to 30.
+If the track has one observation, either direction has length 0, or either is shorter
+than `min_shift`, `angle` is 0. A length is in sizes of the track's latest box: x divided
+by its width, y by its height, then Euclidean length. `per_radian` is 0 to 10, `steps` a
+count from 1 to 30 and `min_shift` 0 to 100, where 0 gives the paper's rule.
 
 **`..._per_tenfold`** values, each -1 to 1, are added for every tenfold increase in the
 number of objects. With `n` the detections of this frame above `weak` (at least 1) and
@@ -111,10 +119,10 @@ raises `ConfigError` without it.
 |---|---|---|---|
 | Score levels | one, 0.6 (paper) | one, 0.6 (ours) | strong 0.82 - 0.10 d, weak 0.30 (paper) |
 | New track above | the same | the same | 0.70 + 0.10 d (paper) |
-| Stage 1 | `IoU` 0.3 with `Direction` 0.2, 3 steps (paper) | `IoU(buffer=0.3)` (paper), minimum 0.3 (ours) | `BBSI` 0.50 + 0.05 d (paper) |
-| Stage 2 | `IoU(track_box="last_seen")` 0.3 (paper) | `IoU(buffer=0.5)` (paper), minimum 0.3 (ours) | weak detections, `IoU` 0.9 (paper) |
+| Stage 1 | `IoU` 0.3 with `Direction` 0.2, 3 steps (paper), minimum shift 1 (ours) | `IoU(buffer=0.3)` (the paper's example, Fig. 4), minimum 0.3 (ours) | `BBSI` 0.50 + 0.05 d (paper) |
+| Stage 2 | `IoU(track_box="last_seen")` 0.3 (paper) | `IoU(buffer=0.5)` (the paper's example, Fig. 4), minimum 0.3 (ours) | weak detections, `IoU` 0.9 (paper) |
 | Motion | Kalman filter with `replay_gaps` (paper), our noise | `AverageVelocity(steps=5)` (paper: 2 to 5) | `Stationary` (paper) |
-| Confirmation | none (paper) | none (paper) | none (paper) |
+| Confirmation | none (ours) | none (ours) | none (paper) |
 | Unseen tracks | 1 s (ours) | 1 s (ours) | 1 s, or 0.7 s in the outer 10% (paper) |
 
 ## Choices where the papers are unclear
@@ -135,6 +143,46 @@ raises `ConfigError` without it.
 Track removal happens after matching, as in the other presets, so a track can be found
 again in the very frame in which it would expire.
 
+## One departure from a paper
+
+The departures from the paper are `Direction.min_shift`, with default 1 box size in
+`ocsort`, and the floor in the rule above. The penalty form, `similarity - per_radian
+* angle`, is the paper's: its Eq. 8 is negative IoU plus lambda times the angle.
+
+Taken exactly, the paper's direction is noise for a track
+whose box moves less than the detector's jitter over its `steps` matches. A person who
+stands still or walks slowly then has a random direction, and their ids switch. With
+`min_shift`, a track or pair that moves less than that many box sizes has no direction,
+and its angle is 0. The floor keeps every pair above 0, so a direction only lowers a
+pair, and with no direction the matching does not change.
+
+The default was chosen with `python -m benchmarks.direction_shift`: 60 objects over 300
+frames, in 12 settings of speed and jitter, 8 seeds each, as made-up crowds. Total ID
+switches over all of them:
+
+| `min_shift` | ID switches |
+|---|---|
+| no direction (`prefer=()`) | 3,119 |
+| 0, the paper's rule | 10,038 |
+| 0.05 | 7,635 |
+| 0.1 | 4,469 |
+| 0.15 | 3,615 |
+| 0.2 | 3,372 |
+| 0.3 | 3,226 |
+| 0.5 | 3,230 |
+| 1, the default | 3,125 |
+
+The rule was fixed before the last run: keep 0.3 unless its total is more than 2% above
+the best other value. The total for 0.3 was 3,226, which is 3.2% above the best other
+value, 1 (3,125). So the default is 1.
+
+The result is not what we hoped for. In total, no direction gave fewer ID switches than
+any setting, and the best setting, 1, gave 3,125 against 3,119. Cell by cell, no direction
+was never worse than the default: the two differ only at speed 3, by 2 and 4 switches.
+Some other settings did better than no direction in single cells, but none in total. The
+crowds are made up, so check the choice on your own video, comparing it with
+`direction_weight=0`.
+
 ## Native interface
 
 `_core._Engine` takes these new or changed keyword arguments:
@@ -154,7 +202,7 @@ stages: list[tuple[
                                         #        2 IoU last seen (buffer), 3 BBSI (0.0)
     float,                              # min_similarity
     float,                              # min_similarity_per_tenfold
-    list[tuple[float, int]],            # prefer: (per_radian, steps), at most one
+    list[tuple[float, int, float]],     # prefer: (per_radian, steps, min_shift), at most one
 ]]
 edge_margin: float
 edge_unseen_s: float

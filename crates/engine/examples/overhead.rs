@@ -22,7 +22,8 @@ use tracky_core::filter::Noise;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::tracks::{TrackState, Tracks};
 use tracky_engine::{
-    Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term, dets, states,
+    ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term,
+    dets, states,
 };
 
 const SIZES: [usize; 4] = [30, 100, 200, 500];
@@ -50,27 +51,35 @@ fn engine() -> Engine {
         tracks: states::TENTATIVE | states::CONFIRMED | states::LOST,
         similarity: vec![Term::Iou { buffer: 0.0 }],
         min_similarity: MIN_IOU,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
     };
     let spec = Spec {
         scores: ScoreLevels {
             strong: STRONG,
             weak: WEAK,
             new_track: STRONG,
+            strong_per_tenfold: 0.0,
+            new_track_per_tenfold: 0.0,
         },
-        motion: Motion {
+        motion: Motion::ConstantVelocity(ConstantVelocity {
             position_noise: 0.35,
             velocity_noise: 0.75,
             detection_noise: 0.05,
             start_position_noise: 0.05,
             start_velocity_noise: 1.0,
-        },
+            replay_gaps: false,
+        }),
         stages: vec![stage(dets::STRONG), stage(dets::WEAK)],
         lifecycle: Lifecycle {
             confirm_hits: 1,
             max_unseen_s: MAX_UNSEEN,
             max_tracks: MAX_TRACKS,
+            edge_margin: 0.0,
+            edge_unseen_s: MAX_UNSEEN,
         },
         same_class: true,
+        image_size: None,
     };
     Engine::new(Plan::new(&spec).expect("valid"), Options::default()).expect("valid")
 }

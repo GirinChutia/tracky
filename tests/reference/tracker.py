@@ -2,12 +2,14 @@
 
 `ReferenceEngine` has the constructor and methods of ``tracky._core._Engine`` and
 follows the same rules, in float64. It is what the Rust engine is compared with.
-Each track has its own full 8x8 Kalman filter, and each stage builds its full
-table of similarities.
+The rules of the motion trackers are those of ``docs/decisions/0003-motion-trackers.md``.
+Each track keeps every observation and has its own full 8x8 Kalman filter, and each
+stage builds its full table of similarities.
 
 Where float32 decides an outcome, it is used here too: score and similarity limits
-(a score equal to a limit is not above it), the elapsed time, and the point where a
-filter value counts as not finite.
+(a score equal to a limit is not above it), the limits adapted to the number of
+objects (computed in float64 from the float32 settings, then rounded to float32),
+the elapsed time, and the point where a filter value counts as not finite.
 
 It does not check the constructor's values, and it does not have the engine's
 safeguard that holds a velocity variance at its lower bound against rounding.
@@ -21,7 +23,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from reference.assignment import best_matching
-from reference.geometry import iou_matrix
+from reference.geometry import angle, bbsi_matrix, centre, iou_matrix
 from reference.kalman import initial_state, predict, update
 
 FloatArray = NDArray[np.float64]
@@ -32,17 +34,47 @@ STRONG, WEAK = 1, 2
 TENTATIVE, CONFIRMED, LOST = 1, 2, 4
 STATE_NUMBER = {TENTATIVE: 0, CONFIRMED: 1, LOST: 2}
 # Similarity terms.
-IOU, SCORE = 0, 1
+IOU, SCORE, IOU_LAST_SEEN, BBSI = 0, 1, 2, 3
+# Motion models.
+CONSTANT_VELOCITY, AVERAGE_VELOCITY, STATIONARY = 0, 1, 2
 
 MIN_SIZE = 0.01  # pixels
 MAX_COORDINATE = 1e6  # pixels
 MAX_CLASS = 2**24
 TIME_MARGIN = 1e-6  # seconds, absorbs rounding of frame times
+MAX_REPLAY_STEPS = 1000
+DIRECTION_FLOOR = 1000  # a pair's value after a direction is at least its similarity over this
+SMALLEST_POSITIVE = float(np.nextafter(np.float32(0), np.float32(1)))  # as the engine's floor
+HIGHEST_MIN_SIMILARITY = 1 - 2**-24  # the largest float32 below 1
+
+# Detection bits, state bits, terms, min_similarity, its step per tenfold, preferences.
+Stage = tuple[int, int, list[tuple[int, float]], float, float, list[tuple[float, int, float]]]
+
+
+@dataclass
+class Observation:
+    """A matched detection: its box ``[x1, y1, x2, y2]`` as given, and its frame time."""
+
+    box: FloatArray
+    time: float
+
+
+@dataclass
+class Limits:
+    """The limits of one frame, adapted to its number of objects."""
+
+    strong: float
+    new_track: float
+    min_similarity: list[float]  # one per stage
 
 
 @dataclass
 class Track:
-    """One track. ``x`` is ``[cx, cy, w, h]`` and their velocities."""
+    """One track. ``x`` is ``[cx, cy, w, h]`` and their velocities.
+
+    ``observations[k]`` is ``o[k]``: the latest first. ``p`` is the Kalman covariance,
+    and ``filter_at_last`` the filter as it was right after ``o[0]``.
+    """
 
     id: int
     x: FloatArray
@@ -54,6 +86,9 @@ class Track:
     hits: int
     start_time: float
     last_seen: float
+    observations: list[Observation]
+    filter_at_last: tuple[FloatArray, FloatArray]
+    misses: int = 0  # tracked frames since o[0]
 
     def box(self) -> FloatArray:
         """``[x1, y1, x2, y2]``."""
@@ -73,6 +108,47 @@ def size_squared(x: FloatArray) -> FloatArray:
     return np.array([w * w, h * h, w * w, h * h])
 
 
+def average_velocity(observations: list[Observation], steps: int) -> FloatArray:
+    """Velocity of ``[cx, cy, w, h]`` from ``o[min(steps, c - 1)]`` to ``o[0]``."""
+    k = min(steps, len(observations) - 1)
+    if k == 0:
+        return np.zeros(4)
+    new, old = observations[0], observations[k]
+    return np.asarray((centre_size(new.box) - centre_size(old.box)) / (new.time - old.time))
+
+
+def direction_angle(
+    observations: list[Observation], detection: FloatArray, steps: int, min_shift: float = 0.0
+) -> float:
+    """Angle between the track's direction and the direction to ``detection``.
+
+    0 if either is shorter than ``min_shift``, in sizes of the track's latest box.
+    """
+    c = len(observations)
+    if c == 1:
+        return 0.0
+    track_start = observations[min(steps, c - 1)]
+    pair_start = observations[min(steps - 1, c - 1)]
+    track_direction = centre(observations[0].box) - centre(track_start.box)
+    pair_direction = centre(detection) - centre(pair_start.box)
+    size = centre_size(observations[0].box)[2:]
+    for direction in (track_direction, pair_direction):
+        if math.hypot(*(direction / size)) < float(np.float32(min_shift)):
+            return 0.0
+    return angle(track_direction, pair_direction)
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    """``value``, limited to ``low..high``."""
+    return min(max(value, low), high)
+
+
+def per_tenfold(base: float, step: float, tenfolds: float, low: float, high: float) -> float:
+    """``base`` plus ``step`` for every tenfold, within ``low..high``, rounded to float32."""
+    value = float(np.float32(base)) + float(np.float32(step)) * tenfolds
+    return float(np.float32(clamp(value, low, high)))
+
+
 def is_valid(row: FloatArray) -> bool:
     """Whether a detection ``[x1, y1, x2, y2, score, class]`` can be used."""
     x1, y1, x2, y2, score, class_id = row
@@ -80,7 +156,7 @@ def is_valid(row: FloatArray) -> bool:
         np.isfinite(row).all()
         and x2 > x1
         and y2 > y1
-        and np.abs(row[:4]).max() <= MAX_COORDINATE
+        and np.max(np.abs(row[:4])) <= MAX_COORDINATE
         and 0 <= score <= 1
         and class_id == int(class_id)
         and abs(class_id) <= MAX_CLASS
@@ -90,7 +166,7 @@ def is_valid(row: FloatArray) -> bool:
 def invalid_message(index: int, row: NDArray[np.float32]) -> str:
     """The error for the first invalid detection."""
     x1, y1, x2, y2 = row[:4]
-    finite_box = np.isfinite(row[:4]).all() and np.abs(row[:4]).max() <= MAX_COORDINATE
+    finite_box = np.isfinite(row[:4]).all() and np.max(np.abs(row[:4])) <= MAX_COORDINATE
     if finite_box and x2 > x1 and y2 > y1:
         what, values = "detection", row.tolist()
     else:
@@ -110,8 +186,11 @@ class ReferenceEngine:
         strong: float,
         weak: float,
         new_track: float,
-        motion: tuple[float, float, float, float, float],
-        stages: list[tuple[int, int, list[tuple[int, float]], float]],
+        strong_per_tenfold: float,
+        new_track_per_tenfold: float,
+        motion: tuple[int, list[float]],
+        replay_gaps: bool,
+        stages: list[Stage],
         confirm_hits: int,
         max_unseen_s: float,
         max_tracks: int,
@@ -119,16 +198,29 @@ class ReferenceEngine:
         include: int,
         drop_invalid: bool,
         skip_bad_time: bool,
+        edge_margin: float,
+        edge_unseen_s: float,
+        image_size: tuple[float, float] | None = None,
     ) -> None:
         """Start with no tracks and no time."""
         self.strong = float(np.float32(strong))
         self.weak = float(np.float32(weak))
         self.new_track = float(np.float32(new_track))
-        # Standard deviations in box sizes, used as variances.
-        q_pos, q_vel, r, var_pos, var_vel = (value**2 for value in motion)
-        self.q_pos, self.q_vel, self.r = q_pos, q_vel, r
-        self.var_pos, self.var_vel = var_pos, var_vel
+        self.strong_per_tenfold = strong_per_tenfold
+        self.new_track_per_tenfold = new_track_per_tenfold
+        self.motion, parameters = motion
+        if self.motion == CONSTANT_VELOCITY:
+            # Standard deviations in box sizes, used as variances.
+            q_pos, q_vel, r, var_pos, var_vel = (value**2 for value in parameters)
+            self.q_pos, self.q_vel, self.r = q_pos, q_vel, r
+            self.var_pos, self.var_vel = var_pos, var_vel
+        elif self.motion == AVERAGE_VELOCITY:
+            self.velocity_steps = int(parameters[0])
+        self.replay_gaps = replay_gaps
         self.stages = stages
+        self.edge_margin = edge_margin
+        self.edge_unseen_s = edge_unseen_s
+        self.image_size = image_size
         self.confirm_hits = confirm_hits
         self.max_unseen_s = max_unseen_s
         self.max_tracks = max_tracks
@@ -147,6 +239,7 @@ class ReferenceEngine:
         self.tracks_started = 0
         self.tracks_evicted = 0
         self.tracks_refused = 0
+        self.limits = self.adapted_limits(0)  # those of the latest tracked frame
 
     def update(self, dets: NDArray[np.float32], time: float) -> tuple[Any, ...]:
         """Track one frame of ``dets [N, 6]`` at ``time`` seconds."""
@@ -169,14 +262,16 @@ class ReferenceEngine:
             self.move(dt)
         self.time = time
 
-        level = self.split(rows, valid)
+        above_weak = self.above_weak(rows, valid)
+        self.limits = self.adapted_limits(len(above_weak))
+        level = self.split(rows, above_weak)
         matches = self.match(rows, level)
         for t, i in matches.items():
             self.correct(self.tracks[t], rows[i], i, time)
         self.drop_unmatched(set(matches), time)
         used = set(matches.values())
         for i in sorted(level):
-            if i not in used and level[i] == STRONG and rows[i, 4] > self.new_track:
+            if i not in used and level[i] == STRONG and rows[i, 4] > self.limits.new_track:
                 self.start(rows[i], i, time)
 
         wanted = CONFIRMED | self.include
@@ -199,39 +294,61 @@ class ReferenceEngine:
             return False
         return True
 
-    def split(self, rows: FloatArray, valid: list[bool]) -> dict[int, int]:
-        """``{input row: STRONG or WEAK}`` for the valid detections that are not ignored."""
-        level: dict[int, int] = {}
+    def above_weak(self, rows: FloatArray, valid: list[bool]) -> list[int]:
+        """The valid detections that are not ignored."""
+        kept = []
         for i, row in enumerate(rows):
             if not valid[i]:
                 continue
-            if row[4] > self.strong:
-                level[i] = STRONG
-            elif row[4] > self.weak:
-                level[i] = WEAK
+            if row[4] > self.weak:
+                kept.append(i)
             else:
                 self.ignored_boxes += 1
-        return level
+        return kept
+
+    def adapted_limits(self, objects: int) -> Limits:
+        """The limits of a frame with ``objects`` detections above ``weak``."""
+        tenfolds = math.log10(max(objects, 1))
+        strong = per_tenfold(self.strong, self.strong_per_tenfold, tenfolds, self.weak, 1.0)
+        new_track = per_tenfold(self.new_track, self.new_track_per_tenfold, tenfolds, strong, 1.0)
+        min_similarity = []
+        for _dets, _tracks, terms, minimum, step, _prefer in self.stages:
+            low = 1 / 3 if any(kind == BBSI for kind, _buffer in terms) else 0.0
+            min_similarity.append(per_tenfold(minimum, step, tenfolds, low, HIGHEST_MIN_SIMILARITY))
+        return Limits(strong, new_track, min_similarity)
+
+    def split(self, rows: FloatArray, above_weak: list[int]) -> dict[int, int]:
+        """``{input row: STRONG or WEAK}``."""
+        return {i: STRONG if rows[i, 4] > self.limits.strong else WEAK for i in above_weak}
 
     def move(self, dt: float) -> None:
         """Predict every track and remove those that stopped being usable."""
         usable = []
         for track in self.tracks:
-            s2 = size_squared(track.x)  # the sizes before this step
             with np.errstate(all="ignore"):
-                track.x, track.p = predict(track.x, track.p, dt, self.q_pos * s2, self.q_vel * s2)
-                # A size stops at the minimum and stops shrinking.
-                for size in (2, 3):
-                    if track.x[size] < MIN_SIZE:
-                        track.x[size] = MIN_SIZE
-                        track.x[size + 4] = max(track.x[size + 4], 0.0)
+                self.predict_track(track, dt)
                 finite = bool(
                     np.isfinite(track.x.astype(np.float32)).all()
                     and np.isfinite(track.p.astype(np.float32)).all()
                 )
-            if finite and np.abs(track.box()).max() <= MAX_COORDINATE:
+            if finite and np.max(np.abs(track.box())) <= MAX_COORDINATE:
                 usable.append(track)
         self.tracks = usable
+
+    def predict_track(self, track: Track, dt: float) -> None:
+        """Move one track ``dt`` seconds forward with the motion model."""
+        if self.motion == STATIONARY:
+            return
+        if self.motion == CONSTANT_VELOCITY:
+            s2 = size_squared(track.x)  # the sizes before this step
+            track.x, track.p = predict(track.x, track.p, dt, self.q_pos * s2, self.q_vel * s2)
+        else:
+            track.x[:4] += track.x[4:] * dt
+        # A size stops at the minimum and stops shrinking.
+        for size in (2, 3):
+            if track.x[size] < MIN_SIZE:
+                track.x[size] = MIN_SIZE
+                track.x[size + 4] = max(track.x[size + 4], 0.0)
 
     def match(self, rows: FloatArray, level: dict[int, int]) -> dict[int, int]:
         """Run the stages. Returns ``{track position: detection row}``.
@@ -239,7 +356,7 @@ class ReferenceEngine:
         No track changes here, so each stage sees the states of the start of the frame.
         """
         matches: dict[int, int] = {}
-        for dets_bits, state_bits, terms, min_similarity in self.stages:
+        for number, (dets_bits, state_bits, terms, _, _, prefer) in enumerate(self.stages):
             tracks = [
                 t
                 for t, track in enumerate(self.tracks)
@@ -248,13 +365,15 @@ class ReferenceEngine:
             used = set(matches.values())
             dets = [i for i in sorted(level) if i not in used and level[i] & dets_bits]
             similarity = self.similarity(tracks, rows, dets, terms)
-            allowed = similarity > float(np.float32(min_similarity))
+            # The similarity alone decides which pairs are allowed.
+            allowed = similarity > self.limits.min_similarity[number]
             if self.same_class:
                 for a, t in enumerate(tracks):
                     for b, i in enumerate(dets):
                         allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
-            # The largest sum of similarities over allowed pairs.
-            for a, b in best_matching(np.where(allowed, similarity, 0.0)):
+            # The largest sum of adjusted values over allowed pairs.
+            values = self.adjusted(tracks, rows, dets, similarity, prefer)
+            for a, b in best_matching(np.where(allowed, values, 0.0)):
                 matches[tracks[a]] = dets[b]
         return matches
 
@@ -266,21 +385,59 @@ class ReferenceEngine:
         terms: list[tuple[int, float]],
     ) -> FloatArray:
         """The product of the terms for every pair, as ``[tracks, dets]``."""
-        boxes = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+        predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+        last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
+        detections = rows[dets, :4]
         result = np.ones((len(tracks), len(dets)))
         for kind, buffer in terms:
             if kind == IOU:
-                result *= iou_matrix(boxes, rows[dets, :4], buffer)
+                result *= iou_matrix(predicted, detections, buffer)
+            elif kind == IOU_LAST_SEEN:
+                result *= iou_matrix(last_seen, detections, buffer)
+            elif kind == BBSI:
+                result *= bbsi_matrix(predicted, detections)
             else:
                 assert kind == SCORE
                 result *= rows[dets, 4]
         return result
 
+    def adjusted(
+        self,
+        tracks: list[int],
+        rows: FloatArray,
+        dets: list[int],
+        similarity: FloatArray,
+        prefer: list[tuple[float, int, float]],
+    ) -> FloatArray:
+        """What each pair counts in the assignment: its similarity, lowered by a direction."""
+        values = similarity.copy()
+        for per_radian, steps, min_shift in prefer:  # Direction
+            for a, t in enumerate(tracks):
+                for b, i in enumerate(dets):
+                    observations = self.tracks[t].observations
+                    turn = direction_angle(observations, rows[i, :4], steps, min_shift)
+                    value = values[a, b]
+                    floor = max(value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
+                    values[a, b] = max(value - per_radian * turn, floor)
+        return values
+
     def correct(self, track: Track, row: FloatArray, index: int, time: float) -> None:
         """Apply a matched detection to a track."""
-        z = centre_size(row[:4])
-        track.x, track.p = update(track.x, track.p, z, self.r * size_squared(track.x))
-        track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
+        previous = track.observations[0]
+        track.observations.insert(0, Observation(row[:4].copy(), time))
+        if self.motion == STATIONARY:
+            track.x[:4] = centre_size(row[:4])
+        elif self.motion == AVERAGE_VELOCITY:
+            track.x[:4] = centre_size(row[:4])
+            track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
+            track.x[4:] = average_velocity(track.observations, self.velocity_steps)
+        elif self.replay_gaps and track.misses > 0:
+            if not self.replay_gap(track, previous, track.observations[0]):
+                self.kalman_correct(track, centre_size(row[:4]))
+        else:
+            self.kalman_correct(track, centre_size(row[:4]))
+        track.filter_at_last = (track.x.copy(), track.p.copy())
+        track.misses = 0
         track.score = float(row[4])
         track.class_id = int(row[5])
         track.det_index = index
@@ -288,6 +445,37 @@ class ReferenceEngine:
         track.last_seen = time
         if track.state == LOST or track.hits >= self.confirm_hits:
             track.state = CONFIRMED
+
+    def kalman_correct(self, track: Track, z: FloatArray) -> None:
+        """Correct the filter with a measured ``[cx, cy, w, h]``."""
+        track.x, track.p = update(track.x, track.p, z, self.r * size_squared(track.x))
+        track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
+
+    def replay_gap(self, track: Track, previous: Observation, new: Observation) -> bool:
+        """Run the filter again over a gap, along the straight line between its two ends.
+
+        Returns False, with the track left as it was, if the replayed state is not finite
+        as float32. Otherwise the new box is applied and True is returned.
+        """
+        before = (track.x.copy(), track.p.copy())
+        track.x, track.p = (value.copy() for value in track.filter_at_last)
+        n = min(track.misses, MAX_REPLAY_STEPS)
+        dt = (new.time - previous.time) / (n + 1)
+        first, last = centre_size(previous.box), centre_size(new.box)
+        for i in range(1, n + 1):
+            self.predict_track(track, dt)
+            self.kalman_correct(track, first + (last - first) * (i / (n + 1)))
+        self.predict_track(track, dt)
+        with np.errstate(over="ignore"):
+            finite = bool(
+                np.isfinite(track.x.astype(np.float32)).all()
+                and np.isfinite(track.p.astype(np.float32)).all()
+            )
+        if not finite:
+            track.x, track.p = before
+            return False
+        self.kalman_correct(track, last)
+        return True
 
     def drop_unmatched(self, matched: set[int], time: float) -> None:
         """Remove or mark as lost the tracks at positions not in ``matched``."""
@@ -298,12 +486,28 @@ class ReferenceEngine:
                     continue
                 track.state = LOST
                 track.det_index = -1
-                if self.max_unseen_s == 0:
+                track.misses += 1
+                limit = self.unseen_limit(track)
+                if limit == 0:
                     continue
-                if time - track.last_seen > self.max_unseen_s + TIME_MARGIN:
+                if time - track.last_seen > limit + TIME_MARGIN:
                     continue
             kept.append(track)
         self.tracks = kept
+
+    def unseen_limit(self, track: Track) -> float:
+        """How long this lost track may stay unseen, in seconds."""
+        if self.edge_margin > 0 and self.near_edge(track):
+            return self.edge_unseen_s
+        return self.max_unseen_s
+
+    def near_edge(self, track: Track) -> bool:
+        """Whether the centre of ``o[0]`` is in the outer margin of the image."""
+        assert self.image_size is not None
+        width, height = self.image_size
+        x, y = centre(track.observations[0].box)
+        side, top = self.edge_margin * width, self.edge_margin * height
+        return bool(x < side or width - x < side or y < top or height - y < top)
 
     def start(self, row: FloatArray, index: int, time: float) -> None:
         """Start a track from an unmatched detection, if there is room."""
@@ -315,9 +519,13 @@ class ReferenceEngine:
             self.tracks.remove(min(lost, key=lambda track: (track.last_seen, track.id)))
             self.tracks_evicted += 1
         z = centre_size(row[:4])
-        z[2:] = np.maximum(z[2:], MIN_SIZE)
-        s2 = size_squared(z)
-        x, p = initial_state(z, self.var_pos * s2, self.var_vel * s2)
+        if self.motion != STATIONARY:
+            z[2:] = np.maximum(z[2:], MIN_SIZE)
+        if self.motion == CONSTANT_VELOCITY:
+            s2 = size_squared(z)
+            x, p = initial_state(z, self.var_pos * s2, self.var_vel * s2)
+        else:
+            x, p = np.concatenate([z, np.zeros(4)]), np.zeros((8, 8))  # no covariance
         self.tracks.append(
             Track(
                 id=self.next_id,
@@ -330,6 +538,8 @@ class ReferenceEngine:
                 hits=1,
                 start_time=time,
                 last_seen=time,
+                observations=[Observation(row[:4].copy(), time)],
+                filter_at_last=(x.copy(), p.copy()),
             )
         )
         self.next_id += 1

@@ -354,11 +354,14 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "strong": 0.7,
         "weak": 0.2,
         "new_track": 0.8,
-        "motion": (1.0, 2.0, 3.0, 4.0, 5.0),
+        "strong_per_tenfold": 0.0,
+        "new_track_per_tenfold": 0.0,
+        "motion": (0, [1.0, 2.0, 3.0, 4.0, 5.0]),
+        "replay_gaps": False,
         "stages": [
-            (1, 7, [(0, 0.3), (1, 0.0)], 0.4),
-            (2, 2, [(0, 0.0)], 0.2),
-            (3, 4, [(0, 0.0)], 0.2),
+            (1, 7, [(0, 0.3), (1, 0.0)], 0.4, 0.0, []),
+            (2, 2, [(0, 0.0)], 0.2, 0.0, []),
+            (3, 4, [(0, 0.0)], 0.2, 0.0, []),
         ],
         "confirm_hits": 3,
         "max_unseen_s": 4.0,
@@ -368,10 +371,73 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "drop_invalid": True,
         "skip_bad_time": False,
         "fps": None,
+        "edge_margin": 0.0,
+        "edge_unseen_s": 1.0,
+        "image_size": None,
     }
     Tracker(config, include=("tentative",), on_bad_time="skip", fps=25)
     assert (seen["include"], seen["drop_invalid"], seen["skip_bad_time"]) == (1, False, True)
     assert seen["fps"] == 25.0
+
+
+def test_new_blocks_reach_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(tracky._core, "_Engine", lambda **kwargs: seen.update(kwargs))
+    config = tracky.Config(
+        scores=tracky.ScoreLevels(
+            strong=0.7,
+            weak=0.2,
+            new_track=0.6,
+            strong_per_tenfold=-0.1,
+            new_track_per_tenfold=0.2,
+        ),
+        motion=tracky.ConstantVelocity(replay_gaps=True),
+        stages=[
+            tracky.Match(
+                similarity=tracky.Score() * tracky.BBSI(),
+                min_similarity=0.4,
+                min_similarity_per_tenfold=0.05,
+                prefer=[tracky.Direction(per_radian=0.5, steps=2)],
+            ),
+            tracky.Match(dets="weak", similarity=tracky.IoU(0.1, track_box="last_seen")),
+        ],
+        lifecycle=tracky.Lifecycle(edge_margin=0.1, edge_unseen_s=0.5),
+    )
+    Tracker(config, image_size=(640, np.int32(480)))
+    assert (seen["strong_per_tenfold"], seen["new_track_per_tenfold"]) == (-0.1, 0.2)
+    assert seen["replay_gaps"] is True
+    assert seen["stages"] == [
+        (1, 7, [(3, 0.0), (1, 0.0)], 0.4, 0.05, [(0.5, 2, 1.0)]),
+        (2, 7, [(2, 0.1)], 0.2, 0.0, []),
+    ]
+    assert (seen["edge_margin"], seen["edge_unseen_s"]) == (0.1, 0.5)
+    assert seen["image_size"] == (640.0, 480.0)
+    Tracker("cbiou", motion_steps=3)
+    assert (seen["motion"], seen["replay_gaps"]) == ((1, [3.0]), False)
+    Tracker("sfsort", image_size=(1, 1))
+    assert (seen["motion"], seen["replay_gaps"]) == ((2, []), False)
+
+
+@pytest.mark.parametrize(
+    ("size", "message"),
+    [
+        (640, "image_size must be a list or tuple, got 640"),
+        ((640,), r"image_size must be \(width, height\)"),
+        ((640, 0), r"image_size must be above 0, got \(640, 0\)"),
+        ((-1, 480), "image_size must be at least 0"),
+        ((640, math.inf), "image_size must be finite"),
+        ((640, "480"), "image_size must be a number"),
+    ],
+)
+def test_bad_image_size(size: Any, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        Tracker("bytetrack", image_size=size)
+
+
+def test_an_edge_margin_needs_the_image_size() -> None:
+    with pytest.raises(ConfigError, match=r"image_size=\(width, height\).*or set edge_margin=0"):
+        Tracker("sfsort")
+    Tracker("sfsort", edge_margin=0)
 
 
 def test_import_is_quick() -> None:
@@ -389,3 +455,61 @@ def test_import_is_quick() -> None:
         for _ in range(5)
     ]
     assert min(times) < 0.05
+
+
+@pytest.mark.parametrize("prefer", [[], [tracky.Direction()]], ids=["no direction", "direction"])
+def test_a_direction_does_not_change_a_choice_without_one(prefer: list[tracky.Direction]) -> None:
+    """Two tracks at rest. The detection at x=2 must keep track 1, with or without a Direction.
+
+    Before, every pair got a flat bonus, so two weak pairs beat one strong pair here.
+    """
+    config = tracky.Config(
+        scores=tracky.ScoreLevels(strong=0.6, weak=0.6),
+        stages=[tracky.Match(min_similarity=0.3, prefer=prefer)],
+    )
+    subject = Tracker(config)
+
+    def box(x: float) -> list[float]:
+        return [x, 0, x + 100, 100, 0.9, 0]
+
+    subject.update(dets(box(0), box(45)), timestamp=0.0)
+    out = subject.update(dets(box(2), box(-45)), timestamp=0.1)
+    ids = dict(zip(out.det_index.tolist(), out.ids.tolist(), strict=True))
+    assert ids[0] == 1
+
+
+def test_a_tiny_pair_behind_a_moving_track_keeps_its_id() -> None:
+    # The similarity is 0.5 * 1e-42. Behind the track, its direction takes the pair
+    # below 0, so only the floor keeps it allowed. The floor must not round to 0.
+    config = tracky.Config(
+        scores=tracky.ScoreLevels(strong=0.0, weak=0.0),
+        motion=tracky.Stationary(),
+        stages=[
+            tracky.Match(
+                similarity=tracky.IoU() * tracky.Score(),
+                min_similarity=0.0,
+                prefer=[tracky.Direction(steps=1, min_shift=0.0)],
+            )
+        ],
+    )
+    subject = Tracker(config)
+    subject.update(dets([0, 0, 10, 10, 0.9, 0]), timestamp=0.0)
+    subject.update(dets([2, 0, 12, 10, 0.9, 0]), timestamp=1.0)
+    out = subject.update(dets([0, 0, 8, 10, 1e-42, 0]), timestamp=2.0)
+    assert out.ids.tolist() == [1]
+
+
+def test_a_replay_over_an_absurd_gap_stays_finite() -> None:
+    # Replaying 1e10 seconds overflows float32, so the track keeps its ordinary prediction.
+    config = tracky.Config(
+        scores=tracky.ScoreLevels(strong=0.6, weak=0.6),
+        motion=tracky.ConstantVelocity(replay_gaps=True),
+        stages=[tracky.Match(min_similarity=0.0)],
+        lifecycle=tracky.Lifecycle(max_unseen_s=1e308),
+    )
+    subject = Tracker(config)
+    subject.update(dets([0, 0, 1.5, 1.5, 0.9, 0]), timestamp=0.0)
+    subject.update(np.zeros((0, 6), np.float32), timestamp=1e10)
+    out = subject.update(dets([0, 0, 1e5, 1e5, 0.9, 0]), timestamp=2e10)
+    assert out.det_index.tolist() == [0]
+    assert np.isfinite(out.boxes).all()

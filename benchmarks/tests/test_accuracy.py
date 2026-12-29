@@ -13,7 +13,9 @@ def dataset(tmp_path: Path) -> Path:
     for name in ("A-X", "A-Y"):
         folder = tmp_path / "data" / name
         (folder / "det").mkdir(parents=True)
-        (folder / "seqinfo.ini").write_text("[Sequence]\nframeRate=10\nseqLength=3\n")
+        (folder / "seqinfo.ini").write_text(
+            "[Sequence]\nframeRate=10\nseqLength=3\nimWidth=200\nimHeight=100\n"
+        )
         (folder / "det" / "det.txt").write_text(
             "1,-1,10,20,30,40,0.9,-1,-1,-1\n2,-1,10,20,30,40,0.9,-1,-1,-1\n"
         )

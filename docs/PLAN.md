@@ -298,7 +298,7 @@ Each milestone starts only after the previous one passes its gate.
 - [ ] Python and Rust custom blocks
 - [ ] Per-class overrides and class groups
 - [ ] `reconfigure()`, `calibrate()`, save and load state
-- [ ] Presets: `ocsort`, `cbiou`, `sfsort`
+- [x] Presets: `ocsort`, `cbiou`, `sfsort`
 - [ ] Stream pool that accepts frames as they arrive, without waiting for every camera
 
 **Gate:** every preset is only a config. Loading saved state continues with identical output. An unused feature adds no measurable time.

@@ -64,7 +64,7 @@ We have not measured other machines yet. To measure yours, see the
 
 Early development: settings and names may still change between versions. The
 [changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has the
-`sort` and `bytetrack` trackers, for upright boxes and without appearance matching
+`sort`, `bytetrack`, `ocsort`, `cbiou` and `sfsort` trackers, for upright boxes and without appearance matching
 or camera motion compensation.
 
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).

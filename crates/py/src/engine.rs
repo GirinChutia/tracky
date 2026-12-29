@@ -8,7 +8,8 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
-    Engine, Error, Lifecycle, Motion, Options, Output, Plan, ScoreLevels, Spec, Stage, Term,
+    ConstantVelocity, Direction, Engine, Error, Lifecycle, Motion, Options, Output, Plan,
+    ScoreLevels, Spec, Stage, Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -18,8 +19,9 @@ use tracky_engine::{
 /// worth letting other threads run.
 const DETACH_FROM: usize = 1000;
 
-/// `(detection bits, track-state bits, [(term, parameter)], min_similarity)`.
-type StageTuple = (i64, i64, Vec<(i64, f32)>, f32);
+/// `(detection bits, track-state bits, [(term, parameter)], min_similarity,
+/// min_similarity_per_tenfold, [(per_radian, steps, min_shift)])`.
+type StageTuple = (i64, i64, Vec<(i64, f32)>, f32, f32, Vec<(f32, i64, f32)>);
 
 type OutputTuple<'py> = (
     Bound<'py, PyArray1<i64>>,
@@ -41,12 +43,54 @@ fn integer<T: TryFrom<i64>>(value: i64, name: &str) -> PyResult<T> {
         .map_err(|_| PyValueError::new_err(format!("{name} is out of range, got {value}")))
 }
 
-fn stage((dets, tracks, terms, min_similarity): StageTuple) -> PyResult<Stage> {
+/// `(model, its parameters)`, and whether gaps are replayed.
+fn motion((model, parameters): (i64, Vec<f32>), replay_gaps: bool) -> PyResult<Motion> {
+    if replay_gaps && model != 0 {
+        return Err(PyValueError::new_err(
+            "replay_gaps needs ConstantVelocity motion",
+        ));
+    }
+    Ok(match (model, parameters.as_slice()) {
+        (
+            0,
+            &[
+                position,
+                velocity,
+                detection,
+                start_position,
+                start_velocity,
+            ],
+        ) => Motion::ConstantVelocity(ConstantVelocity {
+            position_noise: position,
+            velocity_noise: velocity,
+            detection_noise: detection,
+            start_position_noise: start_position,
+            start_velocity_noise: start_velocity,
+            replay_gaps,
+        }),
+        (1, &[steps]) if steps.fract() == 0.0 => Motion::AverageVelocity {
+            // The plan checks the range; the cast saturates.
+            steps: steps as u32,
+        },
+        (2, &[]) => Motion::Stationary,
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "unknown motion {model} with parameters {parameters:?}"
+            )));
+        }
+    })
+}
+
+fn stage(
+    (dets, tracks, terms, min_similarity, min_similarity_per_tenfold, prefer): StageTuple,
+) -> PyResult<Stage> {
     let similarity = terms
         .into_iter()
         .map(|(kind, parameter)| match kind {
             0 => Ok(Term::Iou { buffer: parameter }),
             1 => Ok(Term::Score),
+            2 => Ok(Term::IouLastSeen { buffer: parameter }),
+            3 => Ok(Term::Bbsi),
             _ => Err(PyValueError::new_err(format!(
                 "unknown similarity term {kind}"
             ))),
@@ -57,6 +101,17 @@ fn stage((dets, tracks, terms, min_similarity): StageTuple) -> PyResult<Stage> {
         tracks: integer(tracks, "stage tracks")?,
         similarity,
         min_similarity,
+        min_similarity_per_tenfold,
+        prefer: prefer
+            .into_iter()
+            .map(|(per_radian, steps, min_shift)| {
+                Ok(Direction {
+                    per_radian,
+                    steps: integer(steps, "Direction.steps")?,
+                    min_shift,
+                })
+            })
+            .collect::<PyResult<_>>()?,
     })
 }
 
@@ -95,46 +150,51 @@ impl PyEngine {
 #[pymethods]
 impl PyEngine {
     #[new]
-    #[pyo3(signature = (*, strong, weak, new_track, motion, stages, confirm_hits, max_unseen_s,
-        max_tracks, same_class, include, drop_invalid, skip_bad_time, fps=None))]
+    #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
+        motion, replay_gaps, stages, confirm_hits, max_unseen_s, max_tracks, edge_margin,
+        edge_unseen_s, same_class, include, drop_invalid, skip_bad_time, image_size=None,
+        fps=None))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
         weak: f32,
         new_track: f32,
-        motion: (f32, f32, f32, f32, f32),
+        strong_per_tenfold: f32,
+        new_track_per_tenfold: f32,
+        motion: (i64, Vec<f32>),
+        replay_gaps: bool,
         stages: Vec<StageTuple>,
         confirm_hits: i64,
         max_unseen_s: f64,
         max_tracks: i64,
+        edge_margin: f64,
+        edge_unseen_s: f64,
         same_class: bool,
         include: i64,
         drop_invalid: bool,
         skip_bad_time: bool,
+        image_size: Option<(f64, f64)>,
         fps: Option<f64>,
     ) -> PyResult<Self> {
-        let (position_noise, velocity_noise, detection_noise, start_position, start_velocity) =
-            motion;
         let spec = Spec {
             scores: ScoreLevels {
                 strong,
                 weak,
                 new_track,
+                strong_per_tenfold,
+                new_track_per_tenfold,
             },
-            motion: Motion {
-                position_noise,
-                velocity_noise,
-                detection_noise,
-                start_position_noise: start_position,
-                start_velocity_noise: start_velocity,
-            },
+            motion: self::motion(motion, replay_gaps)?,
             stages: stages.into_iter().map(stage).collect::<PyResult<_>>()?,
             lifecycle: Lifecycle {
                 confirm_hits: integer(confirm_hits, "confirm_hits")?,
                 max_unseen_s,
                 max_tracks: integer(max_tracks, "max_tracks")?,
+                edge_margin,
+                edge_unseen_s,
             },
             same_class,
+            image_size,
         };
         let options = Options {
             include: integer(include, "include")?,

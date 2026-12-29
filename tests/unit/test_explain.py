@@ -1,7 +1,10 @@
 """`Tracker.explain`."""
 
+import pytest
+
 import tracky
 from tracky import Tracker
+from tracky._explain import explain
 
 
 def test_design_example() -> None:
@@ -18,10 +21,20 @@ def test_design_example() -> None:
 def test_every_value_is_shown() -> None:
     config = tracky.presets.bytetrack()
     text = Tracker(config).explain()
+    off = {
+        "strong_per_tenfold",
+        "new_track_per_tenfold",
+        "replay_gaps",
+        "edge_margin",
+        "edge_unseen_s",
+        "min_similarity_per_tenfold",
+        "prefer",
+    }
     for part in (config.scores, config.motion, config.lifecycle, config.stages[0]):
         for name in part.__dataclass_fields__:
-            assert f"  {name} " in text, name
+            assert (f"  {name} " in text) == (name not in off), name
     for expected in (
+        "type                  ConstantVelocity",
         "custom config",
         "same_class            True",
         "stages[0]",
@@ -57,6 +70,61 @@ def test_derived_and_string_values_are_marked() -> None:
 def test_missing_stage_is_marked() -> None:
     text = Tracker("bytetrack", weak_score=0.6).explain()
     assert "stages[1]: none (you; bytetrack has one)" in text
+
+
+@pytest.mark.parametrize(
+    ("preset", "expected"),
+    [
+        (
+            "ocsort",
+            ["replay_gaps           True", "prefer                Direction(per_radian=0.2"],
+        ),
+        (
+            "cbiou",
+            ["type                  AverageVelocity", "similarity            IoU(buffer=0.5)"],
+        ),
+        (
+            "sfsort",
+            [
+                "type                  Stationary",
+                "strong_per_tenfold    -0.1",
+                "new_track_per_tenfold 0.1",
+                "min_similarity_per_tenfold 0.05",
+                "edge_margin           0.1",
+                "edge_unseen_s         0.7",
+                "image_size            640.0, 480.0",
+            ],
+        ),
+    ],
+)
+def test_presets_show_what_they_turn_on(preset: str, expected: list[str]) -> None:
+    text = Tracker(preset, image_size=(640, 480)).explain()
+    for part in expected:
+        assert part in text
+    assert "(you" not in text
+
+
+def test_turning_a_setting_off_is_marked() -> None:
+    text = Tracker("sfsort", adapt_to_crowd=False, new_track_score=0.9, edge_margin=0).explain()
+    assert "strong_per_tenfold    0.0    (you; sfsort uses -0.1)" in text
+    assert "edge_margin           0.0    (you; sfsort uses 0.1)" in text
+    text = Tracker("ocsort", direction_weight=0).explain()
+    assert (
+        "prefer                none   (you; ocsort uses Direction(per_radian=0.2, steps=3, "
+        "min_shift=1.0))" in text
+    )
+    text = Tracker("ocsort", direction_min_shift=0).explain()
+    assert "min_shift=0.0)" in text
+
+
+def test_another_motion_model_is_marked_once() -> None:
+    config = tracky.presets.bytetrack()
+    text = explain(config, "ocsort", {})
+    assert "type                  ConstantVelocity\n" in text
+    text = explain(config, "cbiou", {})
+    assert "type                  ConstantVelocity (you; cbiou uses AverageVelocity)" in text
+    text = explain(tracky.presets.sfsort(), "cbiou", {})
+    assert "type                  Stationary (you; cbiou uses AverageVelocity)" in text
 
 
 def test_long_values_keep_a_space_before_the_mark() -> None:

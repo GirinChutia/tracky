@@ -251,10 +251,10 @@ def test_command_line_run_and_list(
         main(["run", "--scene", "nope"])
 
 
-@pytest.mark.parametrize("name", ["tracky-bytetrack", "tracky-sort"])
+@pytest.mark.parametrize("name", ["bytetrack", "cbiou", "ocsort", "sfsort", "sort"])
 def test_tracky_adapters_track(name: str) -> None:
-    adapter = REGISTRY.get(name)
-    assert REGISTRY.unavailable_reason(name) is None
+    adapter = REGISTRY.get(f"tracky-{name}")
+    assert REGISTRY.unavailable_reason(f"tracky-{name}") is None
     assert adapter.version
     update = adapter.create(CONFIG)
     dets = np.array([[0, 0, 10, 10, 1, 0]], dtype=np.float32)

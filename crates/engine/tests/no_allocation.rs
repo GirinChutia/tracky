@@ -9,8 +9,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
-use common::{scene, spec, stage, with_options};
-use tracky_engine::{Options, Term, dets, states};
+use common::{KALMAN, scene, spec, stage, with_options};
+use tracky_engine::{ConstantVelocity, Direction, Motion, Options, Spec, Term, dets, states};
 
 thread_local! {
     /// Allocations made by this thread. Constant initialisers and no
@@ -57,20 +57,59 @@ fn allocations() -> usize {
     ALLOCATIONS.with(Cell::get)
 }
 
+/// Everything that needs a buffer: subsets, factors, classes, several stages,
+/// eviction, refusal, dropped rows and both sizes of overlap.
+fn base() -> Spec {
+    let mut s = spec();
+    s.stages[0].similarity = vec![Term::Iou { buffer: 0.2 }, Term::Score];
+    s.stages
+        .push(stage(dets::STRONG | dets::WEAK, states::LOST, 0.1));
+    s.lifecycle.confirm_hits = 3;
+    s.lifecycle.max_tracks = 100;
+    s
+}
+
 #[test]
 fn frames_do_not_allocate_after_warm_up() {
     let before = allocations();
     drop(black_box(Vec::<u8>::with_capacity(1)));
     assert!(allocations() > before, "the counter does not count");
 
-    // Everything that needs a buffer: subsets, factors, classes, several
-    // stages, eviction, refusal, dropped rows and both sizes of overlap.
-    let mut s = spec();
-    s.stages[0].similarity = vec![Term::Iou { buffer: 0.2 }, Term::Score];
-    s.stages
-        .push(stage(dets::STRONG | dets::WEAK, states::LOST, 0.1));
-    s.lifecycle.confirm_hits = 3;
-    s.lifecycle.max_tracks = 150;
+    // The blocks of `ocsort`.
+    let mut observed = base();
+    observed.motion = Motion::ConstantVelocity(ConstantVelocity {
+        replay_gaps: true,
+        ..KALMAN
+    });
+    observed.stages[0].prefer = vec![Direction {
+        per_radian: 0.2,
+        steps: 3,
+        min_shift: 0.1,
+    }];
+    observed.stages[1].similarity = vec![Term::IouLastSeen { buffer: 0.0 }];
+
+    // Those of `cbiou`.
+    let mut averaged = base();
+    averaged.motion = Motion::AverageVelocity { steps: 30 };
+
+    // Those of `sfsort`.
+    let mut still = base();
+    still.motion = Motion::Stationary;
+    still.stages[0].similarity = vec![Term::Bbsi];
+    still.stages[0].min_similarity = 0.5;
+    still.stages[0].min_similarity_per_tenfold = 0.05;
+    still.scores.strong_per_tenfold = -0.1;
+    still.scores.new_track_per_tenfold = 0.1;
+    still.lifecycle.edge_margin = 0.1;
+    still.lifecycle.edge_unseen_s = 0.3;
+    still.image_size = Some((900.0, 900.0));
+
+    for s in [base(), observed, averaged, still] {
+        check(&s);
+    }
+}
+
+fn check(s: &Spec) {
     let options = Options {
         include: states::TENTATIVE | states::LOST,
         drop_invalid: true,
@@ -80,7 +119,7 @@ fn frames_do_not_allocate_after_warm_up() {
     for rows in frames.iter_mut().step_by(5) {
         rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
     }
-    let mut engine = with_options(&s, options);
+    let mut engine = with_options(s, options);
     // Warm-up is one full run, so every buffer has met its largest frame.
     for (f, rows) in frames.iter().enumerate() {
         engine.update(rows, f as f64 / 30.0).unwrap();

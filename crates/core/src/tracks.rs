@@ -4,6 +4,9 @@
 //! order and output order is stable. Every buffer is allocated by
 //! [`Tracks::new`] and never grows.
 //!
+//! A storage made by [`Tracks::with_history`] also keeps each track's latest
+//! observations, and can replay the frames a track was missing.
+//!
 //! # Errors
 //!
 //! A full storage is a normal condition and returns [`TracksFull`]. Everything
@@ -14,6 +17,11 @@ use std::fmt;
 
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
+
+mod history;
+
+pub use history::Observation;
+use history::{History, Replay};
 
 /// Smallest width and height of a track, in pixels. It keeps sizes positive when
 /// a box shrinks, and keeps `x2 > x1` in `f32` for coordinates up to about
@@ -65,6 +73,8 @@ pub struct Tracks {
     hits: Vec<u32>,
     start_time: Vec<f64>,
     last_seen: Vec<f64>,
+    history: History,
+    replay: Option<Replay>,
 
     // Scratch.
     keep: Vec<u32>,
@@ -77,7 +87,7 @@ pub struct Tracks {
 }
 
 impl Tracks {
-    /// Empty storage for up to `capacity` tracks.
+    /// Empty storage for up to `capacity` tracks, without history.
     ///
     /// # Panics
     ///
@@ -103,6 +113,8 @@ impl Tracks {
             hits: Vec::with_capacity(capacity),
             start_time: Vec::with_capacity(capacity),
             last_seen: Vec::with_capacity(capacity),
+            history: History::default(),
+            replay: None,
             keep: Vec::with_capacity(capacity),
             size_w: Vec::with_capacity(capacity),
             size_h: Vec::with_capacity(capacity),
@@ -268,6 +280,7 @@ impl Tracks {
         self.hits.push(1);
         self.start_time.push(time);
         self.last_seen.push(time);
+        self.start_history(row, [x1, y1, x2, y2], time);
         Ok(row)
     }
 
@@ -335,6 +348,13 @@ impl Tracks {
         f(&mut self.hits);
         f(&mut self.start_time);
         f(&mut self.last_seen);
+        if self.history.depth > 0 {
+            f(&mut self.history);
+        }
+        if let Some(replay) = &mut self.replay {
+            f(&mut replay.snapshot);
+            f(&mut replay.missed);
+        }
     }
 
     /// The lost track seen longest ago, the one to evict when full. Ties go to
@@ -358,17 +378,12 @@ impl Tracks {
     /// height. A size that would fall below [`MIN_SIZE`] stops there and stops
     /// shrinking.
     pub fn predict(&mut self, dt: f32, noise: Noise) {
-        self.cx.predict(dt, noise, &self.w.pos);
-        self.cy.predict(dt, noise, &self.h.pos);
-        for (c, before) in [
-            (&mut self.w, &mut self.size_w),
-            (&mut self.h, &mut self.size_h),
-        ] {
-            before.clear();
-            before.extend_from_slice(&c.pos);
-            c.predict(dt, noise, before);
-            clamp_size(&mut c.pos, &mut c.vel);
-        }
+        predict_box(
+            [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h],
+            [&mut self.size_w, &mut self.size_h],
+            dt,
+            noise,
+        );
     }
 
     /// Correct the filters of `rows` with their matched detections: entry `k`
@@ -441,6 +456,24 @@ impl Tracks {
         edges(&self.cy.pos, &self.h.pos, &mut out.y1, -0.5);
         edges(&self.cx.pos, &self.w.pos, &mut out.x2, 0.5);
         edges(&self.cy.pos, &self.h.pos, &mut out.y2, 0.5);
+    }
+}
+
+/// [`Tracks::predict`] on the coordinates `cx, cy, w, h`. `size_before` are
+/// buffers for the sizes as they were.
+fn predict_box(
+    [cx, cy, w, h]: [&mut Coord; 4],
+    size_before: [&mut Vec<f32>; 2],
+    dt: f32,
+    noise: Noise,
+) {
+    cx.predict(dt, noise, &w.pos);
+    cy.predict(dt, noise, &h.pos);
+    for (c, before) in [w, h].into_iter().zip(size_before) {
+        before.clear();
+        before.extend_from_slice(&c.pos);
+        c.predict(dt, noise, before);
+        clamp_size(&mut c.pos, &mut c.vel);
     }
 }
 

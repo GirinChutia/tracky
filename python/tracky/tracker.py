@@ -7,7 +7,15 @@ import numpy as np
 import numpy.typing as npt
 
 from tracky import _core
-from tracky.config import Config, ConfigError, _number
+from tracky.config import (
+    AverageVelocity,
+    Config,
+    ConfigError,
+    ConstantVelocity,
+    IoU,
+    _number,
+    _sequence,
+)
 from tracky.presets import PRESETS
 from tracky.tracks import Stats, Tracks
 
@@ -20,7 +28,8 @@ Include = Sequence[Literal["tentative", "lost"]]
 _FLOAT32 = np.dtype(np.float32)
 _DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
 _STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
-_TERM_KINDS = {"IoU": 0, "Score": 1}
+_TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3}
+_LAST_SEEN_IOU = 2
 # The largest float32 below 1. A higher limit would round to 1, and a similarity is
 # above one exactly if it is above the other.
 _HIGHEST_MIN_SIMILARITY = 1 - 2**-24
@@ -30,13 +39,16 @@ class Tracker:
     """Tracks the objects of one video stream.
 
     Args:
-        config: a `Config`, or the name of a preset, ``"bytetrack"`` or ``"sort"``.
+        config: a `Config`, or the name of a preset: ``"bytetrack"``, ``"cbiou"``,
+            ``"ocsort"``, ``"sfsort"`` or ``"sort"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
         on_bad_time: ``"raise"`` on a timestamp that does not advance, or ``"skip"``
             that frame.
         include: states returned besides confirmed: ``"tentative"``, ``"lost"``.
+        image_size: ``(width, height)`` of the frames in pixels, both above 0. Needed
+            if the config's ``edge_margin`` is above 0, as in ``"sfsort"``.
         **options: the preset's keyword arguments, only with a preset name. See
             `tracky.presets`.
 
@@ -53,6 +65,7 @@ class Tracker:
         invalid: Invalid = "raise",
         on_bad_time: OnBadTime = "raise",
         include: Include = (),
+        image_size: tuple[float, float] | None = None,
         min_score: float = 0.5,
         min_iou: float = 0.3,
         confirm_hits: int = 2,
@@ -69,12 +82,75 @@ class Tracker:
         invalid: Invalid = "raise",
         on_bad_time: OnBadTime = "raise",
         include: Include = (),
+        image_size: tuple[float, float] | None = None,
         strong_score: float = 0.6,
         weak_score: float = 0.1,
         new_track_score: float | None = None,
         min_iou: float = 0.2,
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["ocsort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        min_score: float = 0.6,
+        min_iou: float = 0.3,
+        direction_weight: float = 0.2,
+        direction_steps: int = 3,
+        direction_min_shift: float = 1.0,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["cbiou"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        min_score: float = 0.6,
+        buffers: tuple[float, float] = (0.3, 0.5),
+        min_iou: float = 0.3,
+        motion_steps: int = 5,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["sfsort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.82,
+        weak_score: float = 0.3,
+        new_track_score: float = 0.7,
+        min_similarity: float = 0.5,
+        min_iou: float = 0.9,
+        adapt_to_crowd: bool = True,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        edge_margin: float = 0.1,
+        edge_unseen_s: float = 0.7,
         same_class: bool = True,
     ) -> None: ...
 
@@ -89,6 +165,7 @@ class Tracker:
         invalid: Invalid = "raise",
         on_bad_time: OnBadTime = "raise",
         include: Include = (),
+        image_size: tuple[float, float] | None = None,
     ) -> None: ...
 
     def __init__(
@@ -99,6 +176,7 @@ class Tracker:
         invalid: Invalid = "raise",
         on_bad_time: OnBadTime = "raise",
         include: Include = (),
+        image_size: tuple[float, float] | None = None,
         **options: Any,
     ) -> None:
         """Compile the config into a native engine."""
@@ -126,13 +204,24 @@ class Tracker:
                 "include must hold only 'tentative' and 'lost' (confirmed tracks are always "
                 f"returned), got {include!r}"
             )
+        if image_size is not None:
+            image_size = _image_size(image_size)
+        elif config.lifecycle.edge_margin > 0:
+            raise ConfigError(
+                f"edge_margin ({config.lifecycle.edge_margin}) needs the size of the frames. "
+                "Pass image_size=(width, height) to Tracker, or set edge_margin=0 (a preset "
+                "option, or Lifecycle.edge_margin) to treat lost tracks alike everywhere"
+            )
         self._config = config
+        self._image_size = image_size
         self._preset = preset
         self._fps = fps
         self._invalid = invalid
         self._on_bad_time = on_bad_time
         self._include = tuple(s for s in _STATE_BITS if s in states)
-        self._engine = _compile(config, self._include, invalid, on_bad_time, fps)
+        self._engine = _compile(
+            config, self._include, invalid, on_bad_time, fps, image_size=image_size
+        )
 
     @property
     def config(self) -> Config:
@@ -211,16 +300,15 @@ class Tracker:
         from tracky._explain import explain  # noqa: PLC0415 (not needed to track)
 
         time = "timestamp on every call" if self._fps is None else f"fps = {self._fps}"
-        return explain(
-            self._config,
-            self._preset,
-            {
-                "time": time,
-                "invalid": self._invalid,
-                "on_bad_time": self._on_bad_time,
-                "include": ", ".join(self._include) or "none",
-            },
-        )
+        options = {
+            "time": time,
+            "invalid": self._invalid,
+            "on_bad_time": self._on_bad_time,
+            "include": ", ".join(self._include) or "none",
+        }
+        if self._image_size is not None:
+            options["image_size"] = ", ".join(map(repr, self._image_size))
+        return explain(self._config, self._preset, options)
 
     def reconfigure(self, **options: object) -> None:
         """Not in v0.1.
@@ -244,10 +332,41 @@ def _from_preset(name: str, options: dict[str, Any]) -> Config:
     return preset(**options)
 
 
-def _compile(
-    config: Config, include: tuple[str, ...], invalid: str, on_bad_time: str, fps: float | None
-) -> "_core._Engine":
+def _image_size(value: object) -> tuple[float, float]:
+    sizes = _sequence("image_size", value)
+    if len(sizes) != 2:
+        raise ConfigError(f"image_size must be (width, height), got {value!r}")
+    width, height = (_number("image_size", size, 0.0) for size in sizes)
+    if not width or not height:
+        raise ConfigError(f"image_size must be above 0, got {value!r}")
+    return width, height
+
+
+def _motion(config: Config) -> tuple[int, list[float]]:
+    """The engine's kind of motion model and its values."""
     motion = config.motion
+    if isinstance(motion, ConstantVelocity):
+        return 0, [
+            motion.position_noise,
+            motion.velocity_noise,
+            motion.detection_noise,
+            motion.start_position_noise,
+            motion.start_velocity_noise,
+        ]
+    if isinstance(motion, AverageVelocity):
+        return 1, [float(motion.steps)]
+    return 2, []
+
+
+def _compile(
+    config: Config,
+    include: tuple[str, ...],
+    invalid: str,
+    on_bad_time: str,
+    fps: float | None,
+    *,
+    image_size: tuple[float, float] | None,
+) -> "_core._Engine":
     stages = []
     for stage in config.stages:
         terms = getattr(stage.similarity, "terms", (stage.similarity,))
@@ -255,8 +374,18 @@ def _compile(
             (
                 _DETECTION_BITS[stage.dets],
                 sum(_STATE_BITS[s] for s in stage.tracks),
-                [(_TERM_KINDS[type(t).__name__], getattr(t, "buffer", 0.0)) for t in terms],
+                [
+                    (
+                        _LAST_SEEN_IOU
+                        if isinstance(t, IoU) and t.track_box == "last_seen"
+                        else _TERM_KINDS[type(t).__name__],
+                        getattr(t, "buffer", 0.0),
+                    )
+                    for t in terms
+                ],
                 min(stage.min_similarity, _HIGHEST_MIN_SIMILARITY),
+                stage.min_similarity_per_tenfold,
+                [(p.per_radian, p.steps, p.min_shift) for p in stage.prefer],
             )
         )
     assert config.scores.new_track is not None
@@ -264,13 +393,10 @@ def _compile(
         strong=config.scores.strong,
         weak=config.scores.weak,
         new_track=config.scores.new_track,
-        motion=(
-            motion.position_noise,
-            motion.velocity_noise,
-            motion.detection_noise,
-            motion.start_position_noise,
-            motion.start_velocity_noise,
-        ),
+        strong_per_tenfold=config.scores.strong_per_tenfold,
+        new_track_per_tenfold=config.scores.new_track_per_tenfold,
+        motion=_motion(config),
+        replay_gaps=isinstance(config.motion, ConstantVelocity) and config.motion.replay_gaps,
         stages=stages,
         confirm_hits=config.lifecycle.confirm_hits,
         max_unseen_s=config.lifecycle.max_unseen_s,
@@ -280,6 +406,9 @@ def _compile(
         drop_invalid=invalid == "drop",
         skip_bad_time=on_bad_time == "skip",
         fps=fps,
+        edge_margin=config.lifecycle.edge_margin,
+        edge_unseen_s=config.lifecycle.edge_unseen_s,
+        image_size=image_size,
     )
 
 

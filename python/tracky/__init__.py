@@ -9,27 +9,35 @@ from typing import TYPE_CHECKING, Never
 from tracky import presets
 from tracky._core import __version__
 from tracky.config import (
+    BBSI,
+    AverageVelocity,
     Config,
     ConfigError,
     ConstantVelocity,
+    Direction,
     IoU,
     Lifecycle,
     Match,
     Score,
     ScoreLevels,
+    Stationary,
 )
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
 __all__ = [
+    "BBSI",
+    "AverageVelocity",
     "Config",
     "ConfigError",
     "ConstantVelocity",
+    "Direction",
     "IoU",
     "Lifecycle",
     "Match",
     "Score",
     "ScoreLevels",
+    "Stationary",
     "Stats",
     "Track",
     "Tracker",

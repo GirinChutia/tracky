@@ -177,11 +177,11 @@ class GreedyIouAdapter:
 class TrackyAdapter:
     """tracky with one of its presets at default settings, timed by timestamps.
 
-    The camera matrix is ignored: tracky v0.1 has no camera motion input.
+    The camera matrix is ignored: tracky has no camera motion input yet.
     """
 
     def __init__(self, preset: str) -> None:
-        """Take the preset's name, ``"bytetrack"`` or ``"sort"``."""
+        """Take the preset's name, such as ``"bytetrack"``."""
         self.preset = preset
         self.name = f"tracky-{preset}"
 
@@ -196,7 +196,8 @@ class TrackyAdapter:
         """Return the update function of a new tracker."""
         import tracky  # noqa: PLC0415
 
-        tracker = tracky.Tracker(self.preset)
+        size = (scene_config.image_width, scene_config.image_height)
+        tracker = tracky.Tracker(self.preset, image_size=size)
 
         def update(
             dets: NDArray[np.float32], timestamp: float, camera: NDArray[np.float32] | None
@@ -209,5 +210,5 @@ class TrackyAdapter:
 REGISTRY = Registry()
 REGISTRY.register(NoopAdapter())
 REGISTRY.register(GreedyIouAdapter())
-REGISTRY.register(TrackyAdapter("bytetrack"), requires=("tracky",))
-REGISTRY.register(TrackyAdapter("sort"), requires=("tracky",))
+for _preset in ("bytetrack", "cbiou", "ocsort", "sfsort", "sort"):
+    REGISTRY.register(TrackyAdapter(_preset), requires=("tracky",))

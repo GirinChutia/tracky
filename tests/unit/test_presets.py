@@ -7,9 +7,23 @@ from typing import Literal, get_args, get_overloads
 import pytest
 
 import tracky
-from tracky import Config, ConfigError, Lifecycle, Match, ScoreLevels, Tracker, presets
+from tracky import (
+    BBSI,
+    AverageVelocity,
+    Config,
+    ConfigError,
+    ConstantVelocity,
+    Direction,
+    IoU,
+    Lifecycle,
+    Match,
+    ScoreLevels,
+    Stationary,
+    Tracker,
+    presets,
+)
 
-SHARED = ["config", "fps", "invalid", "on_bad_time", "include"]
+SHARED = ["config", "fps", "invalid", "on_bad_time", "include", "image_size"]
 
 
 def test_sort() -> None:
@@ -31,6 +45,119 @@ def test_bytetrack() -> None:
         lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
         same_class=True,
     )
+
+
+def test_ocsort() -> None:
+    assert presets.ocsort() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.6),
+        stages=[
+            Match(min_similarity=0.3, prefer=[Direction(per_radian=0.2, steps=3, min_shift=1.0)]),
+            Match(similarity=IoU(track_box="last_seen"), min_similarity=0.3),
+        ],
+        motion=ConstantVelocity(replay_gaps=True),
+        lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
+    )
+
+
+def test_cbiou() -> None:
+    assert presets.cbiou() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.6),
+        stages=[
+            Match(similarity=IoU(0.3), min_similarity=0.3),
+            Match(similarity=IoU(0.5), min_similarity=0.3),
+        ],
+        motion=AverageVelocity(steps=5),
+        lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
+    )
+
+
+def test_sfsort() -> None:
+    assert presets.sfsort() == Config(
+        scores=ScoreLevels(
+            strong=0.82,
+            weak=0.3,
+            new_track=0.7,
+            strong_per_tenfold=-0.1,
+            new_track_per_tenfold=0.1,
+        ),
+        stages=[
+            Match(similarity=BBSI(), min_similarity=0.5, min_similarity_per_tenfold=0.05),
+            Match(dets="weak", min_similarity=0.9),
+        ],
+        motion=Stationary(),
+        lifecycle=Lifecycle(max_unseen_s=1.0, edge_margin=0.1, edge_unseen_s=0.7),
+    )
+
+
+def test_ocsort_options() -> None:
+    config = presets.ocsort(
+        min_score=0.5,
+        min_iou=0.2,
+        direction_weight=1,
+        direction_steps=4,
+        direction_min_shift=0.5,
+        confirm_hits=3,
+        max_unseen_s=2,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.5, weak=0.5)
+    assert [s.min_similarity for s in config.stages] == [0.2, 0.2]
+    assert config.stages[0].prefer == (Direction(per_radian=1, steps=4, min_shift=0.5),)
+    assert presets.ocsort(direction_min_shift=0).stages[0].prefer[0].min_shift == 0.0
+    assert config.lifecycle == Lifecycle(confirm_hits=3, max_unseen_s=2)
+    assert config.same_class is False
+    assert presets.ocsort(direction_weight=0).stages[0].prefer == ()
+
+
+def test_cbiou_options() -> None:
+    config = presets.cbiou(
+        min_score=0.5,
+        buffers=[0.1, 0.1],  # type: ignore[arg-type]
+        min_iou=0.2,
+        motion_steps=2,
+        confirm_hits=3,
+        max_unseen_s=2,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.5, weak=0.5)
+    assert [s.similarity for s in config.stages] == [IoU(0.1), IoU(0.1)]
+    assert [s.min_similarity for s in config.stages] == [0.2, 0.2]
+    assert config.motion == AverageVelocity(steps=2)
+    assert config.lifecycle == Lifecycle(confirm_hits=3, max_unseen_s=2)
+    assert config.same_class is False
+
+
+def test_sfsort_options() -> None:
+    config = presets.sfsort(
+        strong_score=0.8,
+        weak_score=0.2,
+        new_track_score=0.9,
+        min_similarity=0.4,
+        min_iou=0.5,
+        adapt_to_crowd=False,
+        confirm_hits=3,
+        max_unseen_s=2,
+        edge_margin=0.2,
+        edge_unseen_s=0.5,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.8, weak=0.2, new_track=0.9)
+    assert [s.min_similarity for s in config.stages] == [0.4, 0.5]
+    assert [s.min_similarity_per_tenfold for s in config.stages] == [0.0, 0.0]
+    assert config.lifecycle == Lifecycle(
+        confirm_hits=3, max_unseen_s=2, edge_margin=0.2, edge_unseen_s=0.5
+    )
+    assert config.same_class is False
+
+
+def test_sfsort_without_weak_level_has_one_stage() -> None:
+    assert len(presets.sfsort(weak_score=0.82).stages) == 1
+
+
+def test_sfsort_without_crowd_adaptation_raises_a_low_new_track_score() -> None:
+    # The default new track score, 0.7, is below the strong one, 0.82, so it is raised.
+    assert presets.sfsort(adapt_to_crowd=False).scores.new_track == 0.82
+    Tracker("sfsort", adapt_to_crowd=False, image_size=(640, 480))
 
 
 def test_sort_options() -> None:
@@ -63,7 +190,7 @@ def test_bytetrack_without_weak_level_has_one_stage() -> None:
     assert len(presets.bytetrack(weak_score=0.6).stages) == 1
 
 
-@pytest.mark.parametrize("preset", [presets.sort, presets.bytetrack])
+@pytest.mark.parametrize("preset", list(presets.PRESETS.values()))
 def test_options_are_keyword_only(preset: object) -> None:
     parameters = inspect.signature(preset).parameters.values()  # type: ignore[arg-type]
     assert all(p.kind is p.KEYWORD_ONLY for p in parameters)
@@ -75,7 +202,7 @@ def test_overloads_match_the_presets() -> None:
         get_args(annotation)[0]: signature
         for signature in overloads
         if (annotation := signature.parameters["config"].annotation)
-        in [Literal["sort"], Literal["bytetrack"]]
+        in [Literal[name] for name in presets.PRESETS]
     }
     assert set(by_name) == set(presets.PRESETS)
     implementation = inspect.signature(Tracker.__init__).parameters
@@ -96,10 +223,12 @@ def test_overloads_match_the_presets() -> None:
         assert declared == actual, name
 
 
-@pytest.mark.parametrize("name", ["sort", "bytetrack"])
+@pytest.mark.parametrize("name", list(presets.PRESETS))
 def test_tracker_by_name(name: str) -> None:
-    assert Tracker(name).config == presets.PRESETS[name]()
-    assert Tracker(name, max_unseen_s=3).config == presets.PRESETS[name](max_unseen_s=3)
+    size = (640, 480)
+    assert Tracker(name, image_size=size).config == presets.PRESETS[name]()
+    changed = Tracker(name, image_size=size, max_unseen_s=3).config
+    assert changed == presets.PRESETS[name](max_unseen_s=3)
 
 
 def test_unknown_option_message() -> None:
@@ -112,7 +241,8 @@ def test_unknown_option_message() -> None:
 
 
 def test_unknown_preset() -> None:
-    with pytest.raises(ConfigError, match=r"unknown preset 'botsort'\. Allowed: bytetrack, sort"):
+    allowed = "bytetrack, cbiou, ocsort, sfsort, sort"
+    with pytest.raises(ConfigError, match=rf"unknown preset 'botsort'\. Allowed: {allowed}"):
         Tracker("botsort")
 
 
@@ -155,6 +285,46 @@ def test_options_need_a_preset_name() -> None:
             "bytetrack",
             {"strong_score": 0.8, "new_track_score": 0.7},
             "new_track_score (0.7) must not be below strong_score (0.8)",
+        ),
+        ("ocsort", {"min_score": 2}, "min_score must be between 0 and 1, got 2.0"),
+        ("ocsort", {"direction_weight": 11}, "direction_weight must be between 0 and 10, got 11.0"),
+        ("ocsort", {"direction_steps": 0}, "direction_steps must be between 1 and 30, got 0"),
+        (
+            "ocsort",
+            {"direction_min_shift": 101},
+            "direction_min_shift must be between 0 and 100, got 101.0",
+        ),
+        (
+            "ocsort",
+            {"direction_min_shift": -0.1},
+            "direction_min_shift must be between 0 and 100, got -0.1",
+        ),
+        (
+            "cbiou",
+            {"buffers": 0.3},
+            "buffers must be a list or tuple, got 0.3",
+        ),
+        (
+            "cbiou",
+            {"buffers": (0.3,)},
+            "buffers must hold two numbers, small then large, got (0.3,)",
+        ),
+        ("cbiou", {"buffers": (0.3, -1)}, "buffers[1] must be between 0 and 100, got -1.0"),
+        (
+            "cbiou",
+            {"buffers": (0.5, 0.3)},
+            "buffers must hold the small number first, got (0.5, 0.3)",
+        ),
+        ("cbiou", {"motion_steps": 31}, "motion_steps must be between 1 and 30, got 31"),
+        ("sfsort", {"new_track_score": 2}, "new_track_score must be between 0 and 1, got 2.0"),
+        ("sfsort", {"min_similarity": 0.2}, "min_similarity must be at least 1/3, got 0.2"),
+        ("sfsort", {"adapt_to_crowd": 1}, "adapt_to_crowd must be a bool, got 1"),
+        ("sfsort", {"edge_margin": 0.5}, "edge_margin must be at least 0 and below 0.5, got 0.5"),
+        ("sfsort", {"edge_unseen_s": -1}, "edge_unseen_s must be at least 0, got -1.0"),
+        (
+            "sfsort",
+            {"weak_score": 0.9},
+            "strong_score (0.82, the default) must not be below weak_score (0.9)",
         ),
     ],
 )

@@ -14,14 +14,18 @@ import pytest
 
 import tracky
 from tracky import (
+    BBSI,
+    AverageVelocity,
     Config,
     ConfigError,
     ConstantVelocity,
+    Direction,
     IoU,
     Lifecycle,
     Match,
     Score,
     ScoreLevels,
+    Stationary,
     config,
 )
 
@@ -51,13 +55,83 @@ def test_defaults() -> None:
     assert valid_config().same_class is True
 
 
+def test_every_new_block_is_off_by_default() -> None:
+    assert (ScoreLevels().strong_per_tenfold, ScoreLevels().new_track_per_tenfold) == (0.0, 0.0)
+    assert (Match().prefer, Match().min_similarity_per_tenfold) == ((), 0.0)
+    assert (Lifecycle().edge_margin, Lifecycle().edge_unseen_s) == (0.0, 1.0)
+    assert ConstantVelocity().replay_gaps is False
+    assert IoU().track_box == "predicted"
+    assert Direction() == Direction(per_radian=0.2, steps=3, min_shift=1.0)
+    assert Direction(min_shift=0).min_shift == 0.0
+    assert AverageVelocity() == AverageVelocity(steps=5)
+
+
+@pytest.mark.parametrize("motion", [ConstantVelocity(), AverageVelocity(), Stationary()])
+def test_every_motion_model_is_accepted(motion: Any) -> None:
+    assert valid_config(motion=motion).motion == motion
+
+
+def test_bbsi_stands_in_for_iou() -> None:
+    stage = Match(similarity=Score() * BBSI(), min_similarity=1 / 3)
+    assert stage.similarity == BBSI() * Score()
+    assert repr(stage.similarity) == "BBSI() * Score()"
+
+
+def test_iou_repr_shows_only_an_unusual_track_box() -> None:
+    assert repr(IoU(0.1)) == "IoU(buffer=0.1)"
+    assert repr(IoU(track_box="last_seen")) == "IoU(buffer=0.0, track_box='last_seen')"
+
+
+def test_prefer_is_stored_as_a_tuple() -> None:
+    stage = Match(prefer=[Direction()])
+    assert stage.prefer == (Direction(),)
+    assert hash(stage) == hash(Match(prefer=(Direction(),)))
+
+
+@pytest.mark.parametrize("step", ["strong_per_tenfold", "new_track_per_tenfold"])
+def test_a_score_step_allows_new_track_below_strong(step: str) -> None:
+    levels = ScoreLevels(strong=0.8, new_track=0.7, **{step: 0.1})
+    assert (levels.strong, levels.new_track) == (0.8, 0.7)
+
+
+def test_a_rising_strong_level_can_leave_weak_detections() -> None:
+    levels = ScoreLevels(strong=0.5, weak=0.5, strong_per_tenfold=0.1)
+    valid_config(stages=[Match(), Match(dets="weak")], scores=levels)
+    falling = ScoreLevels(strong=0.5, weak=0.5, strong_per_tenfold=-0.1)
+    with pytest.raises(ConfigError, match="so there are none"):
+        valid_config(stages=[Match(), Match(dets="weak")], scores=falling)
+
+
+def test_lost_tracks_can_exist_only_near_the_edge() -> None:
+    stages = [Match(tracks=("lost",))]
+    valid_config(stages=stages, lifecycle=Lifecycle(max_unseen_s=0, edge_margin=0.1))
+    with pytest.raises(ConfigError, match="matches only lost tracks"):
+        valid_config(
+            stages=stages,
+            lifecycle=Lifecycle(max_unseen_s=0, edge_margin=0.1, edge_unseen_s=0),
+        )
+
+
 def test_new_track_follows_strong() -> None:
     assert ScoreLevels(strong=0.8).new_track == 0.8
     assert ScoreLevels(strong=0.8, new_track=0.9).new_track == 0.9
 
 
 @pytest.mark.parametrize(
-    "cls", [Config, ScoreLevels, Match, Lifecycle, ConstantVelocity, IoU, Score]
+    "cls",
+    [
+        Config,
+        ScoreLevels,
+        Match,
+        Lifecycle,
+        ConstantVelocity,
+        AverageVelocity,
+        Stationary,
+        Direction,
+        IoU,
+        BBSI,
+        Score,
+    ],
 )
 def test_frozen_and_slotted(cls: type) -> None:
     value = valid_config() if cls is Config else cls()
@@ -67,7 +141,19 @@ def test_frozen_and_slotted(cls: type) -> None:
             setattr(value, field.name, getattr(value, field.name))
 
 
-@pytest.mark.parametrize("cls", [Config, ScoreLevels, Match, Lifecycle, ConstantVelocity])
+@pytest.mark.parametrize(
+    "cls",
+    [
+        Config,
+        ScoreLevels,
+        Match,
+        Lifecycle,
+        ConstantVelocity,
+        AverageVelocity,
+        Stationary,
+        Direction,
+    ],
+)
 def test_keyword_only(cls: type) -> None:
     parameters = inspect.signature(cls).parameters.values()
     assert all(p.kind is p.KEYWORD_ONLY for p in parameters)
@@ -126,10 +212,10 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Match(tracks=("new",)), "Match.tracks must hold one or more"),
         (lambda: Match(tracks=("lost", "lost")), "each once"),
         (lambda: Match(similarity=0.5), "Match.similarity must be a Similarity"),
-        (lambda: Match(similarity=Score()), "Match.similarity needs exactly one IoU"),
-        (lambda: Match(similarity=Score() * Score()), "needs exactly one IoU"),
-        (lambda: Match(similarity=IoU() * IoU()), "needs exactly one IoU"),
-        (lambda: Match(similarity=IoU() * Score() * IoU()), "needs exactly one IoU"),
+        (lambda: Match(similarity=Score()), "Match.similarity needs exactly one IoU or BBSI"),
+        (lambda: Match(similarity=Score() * Score()), "needs exactly one IoU or BBSI"),
+        (lambda: Match(similarity=IoU() * IoU()), "needs exactly one IoU or BBSI"),
+        (lambda: Match(similarity=IoU() * Score() * IoU()), "needs exactly one IoU or BBSI"),
         (lambda: Match(min_similarity=1.0), "Match.min_similarity must be at least 0 and below 1"),
         (lambda: Match(min_similarity=-0.1), "Match.min_similarity must be at least 0"),
         (lambda: Lifecycle(confirm_hits=0), "Lifecycle.confirm_hits must be between 1 and"),
@@ -150,8 +236,27 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: valid_config(motion={}), "Config.motion must be a ConstantVelocity"),
         (lambda: valid_config(lifecycle=1), "Config.lifecycle must be a Lifecycle"),
         (lambda: valid_config(same_class=1), "Config.same_class must be a bool"),
+        (lambda: IoU(track_box="last"), "IoU.track_box must be 'predicted' or 'last_seen'"),
+        (lambda: Match(similarity=IoU() * BBSI()), "needs exactly one IoU or BBSI"),
+        (
+            lambda: Match(similarity=BBSI()),
+            "min_similarity must be at least 1/3 with BBSI, got 0.2",
+        ),
+        (lambda: Match(min_similarity_per_tenfold=2), "per_tenfold must be between -1 and 1"),
+        (lambda: Match(prefer=Direction()), "Match.prefer must be a list or tuple"),
+        (lambda: Match(prefer=[IoU()]), r"Match.prefer\[0\] must be a Direction"),
+        (lambda: Match(prefer=[Direction()] * 2), "Match.prefer can hold only one Direction"),
+        (lambda: Direction(per_radian=11), "Direction.per_radian must be between 0 and 10"),
+        (lambda: Direction(steps=31), "Direction.steps must be between 1 and 30, got 31"),
+        (lambda: AverageVelocity(steps=0), "AverageVelocity.steps must be between 1 and 30"),
+        (lambda: AverageVelocity(steps=2.0), "AverageVelocity.steps must be a whole number"),
+        (lambda: ConstantVelocity(replay_gaps=1), "ConstantVelocity.replay_gaps must be a bool"),
+        (lambda: ScoreLevels(strong_per_tenfold=-2), "strong_per_tenfold must be between -1 and 1"),
+        (lambda: ScoreLevels(new_track_per_tenfold=2), "new_track_per_tenfold must be between"),
+        (lambda: Lifecycle(edge_margin=0.5), "Lifecycle.edge_margin must be at least 0 and below"),
+        (lambda: Lifecycle(edge_unseen_s=-1), "Lifecycle.edge_unseen_s must be at least 0"),
     ],
-    ids=range(41),
+    ids=range(57),
 )
 def test_rejects(build: Callable[[], object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
@@ -166,11 +271,26 @@ def test_weak_level_needs_a_stage() -> None:
     with pytest.raises(ConfigError) as error:
         Config(stages=[Match()])
     assert str(error.value) == (
-        "Config.scores has a weak level, but no stage matches weak detections. "
-        "Add Match(dets='weak') or set ScoreLevels.weak equal to strong"
+        "Config.scores can give weak detections, but no stage matches weak detections. "
+        "Add Match(dets='weak') or set ScoreLevels.weak equal to strong and "
+        "strong_per_tenfold to 0"
     )
     Config(stages=[Match(dets="any")])
     Config(stages=[Match(), Match(dets="weak")])
+
+
+def test_a_rising_strong_level_needs_a_weak_stage_even_without_a_weak_level() -> None:
+    # Strong rises above weak, so detections between them would be lost.
+    rising = ScoreLevels(strong=0.5, weak=0.5, strong_per_tenfold=0.1)
+    with pytest.raises(ConfigError, match="can give weak detections, but no stage"):
+        valid_config(stages=[Match()], scores=rising)
+    valid_config(stages=[Match(), Match(dets="weak")], scores=rising)
+
+
+def test_a_falling_strong_level_never_loses_detections() -> None:
+    # Strong cannot fall below weak, so with equal levels nothing is weak.
+    falling = ScoreLevels(strong=0.5, weak=0.5, strong_per_tenfold=-0.1)
+    assert valid_config(stages=[Match()], scores=falling).scores == falling
 
 
 def test_weak_stage_needs_a_weak_level() -> None:

@@ -14,14 +14,18 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from tracky import (
+    BBSI,
+    AverageVelocity,
     Config,
     ConfigError,
     ConstantVelocity,
+    Direction,
     IoU,
     Lifecycle,
     Match,
     Score,
     ScoreLevels,
+    Stationary,
     _saving,
     presets,
 )
@@ -39,47 +43,74 @@ def configs(draw: st.DrawFn) -> Config:
         confirm_hits=draw(st.integers(1, 10**6)),
         max_unseen_s=draw(st.one_of(st.just(0.0), floats(0, 1e300))),
         max_tracks=draw(st.integers(1, 10**6)),
+        edge_margin=draw(st.floats(0, 0.5, exclude_max=True)),
+        edge_unseen_s=draw(floats(0, 1e300)),
     )
-    similarity = st.builds(
-        lambda iou, scores: (
-            Match(
-                similarity=_multiply(IoU(iou), scores),
-            ).similarity
+    boxes = st.one_of(
+        st.builds(IoU, floats(0, 100), st.sampled_from(["predicted", "last_seen"])),
+        st.just(BBSI()),
+    )
+    similarity = st.builds(_multiply, boxes, st.integers(0, 3))
+    prefer = st.lists(
+        st.builds(
+            Direction,
+            per_radian=floats(0, 10),
+            steps=st.integers(1, 30),
+            min_shift=floats(0, 100),
         ),
-        floats(0, 100),
-        st.integers(0, 3),
+        max_size=1,
     )
 
     def stage(dets: str) -> Match:
+        compared = draw(similarity)
+        low = 1 / 3 if "BBSI" in repr(compared) else 0.0
         return Match(
             dets=dets,
             # "confirmed" always exists, so every such stage is possible.
             tracks=[*draw(st.sets(st.sampled_from(["tentative", "lost"]))), "confirmed"],
-            similarity=draw(similarity),
-            min_similarity=draw(st.floats(0, 1, exclude_max=True)),
+            similarity=compared,
+            min_similarity=draw(st.floats(low, 1, exclude_max=True)),
+            min_similarity_per_tenfold=draw(floats(-1, 1)),
+            prefer=draw(prefer),
         )
 
-    if weak < strong:
+    # A strong level that rises can leave weak detections, as a weak level does.
+    strong_step = draw(floats(-1, 1))
+    if weak < strong or strong_step > 0:
         dets = [draw(st.sampled_from(["weak", "any"]))]
         dets += draw(st.lists(st.sampled_from(["strong", "weak", "any"]), max_size=3))
     else:
         dets = draw(st.lists(st.sampled_from(["strong", "any"]), min_size=1, max_size=3))
     return Config(
         stages=[stage(d) for d in dets],
-        scores=ScoreLevels(strong=strong, weak=weak, new_track=draw(floats(strong, 1))),
-        motion=ConstantVelocity(
-            position_noise=draw(floats(0, 1e6)),
-            velocity_noise=draw(floats(0, 1e6)),
-            detection_noise=draw(floats(1e-6, 1e6)),
-            start_position_noise=draw(floats(1e-6, 1e6)),
-            start_velocity_noise=draw(floats(0, 1e6)),
+        scores=ScoreLevels(
+            strong=strong,
+            weak=weak,
+            new_track=draw(floats(strong, 1)),
+            strong_per_tenfold=strong_step,
+            new_track_per_tenfold=draw(floats(-1, 1)),
+        ),
+        motion=draw(
+            st.one_of(
+                st.builds(
+                    ConstantVelocity,
+                    position_noise=floats(0, 1e6),
+                    velocity_noise=floats(0, 1e6),
+                    detection_noise=floats(1e-6, 1e6),
+                    start_position_noise=floats(1e-6, 1e6),
+                    start_velocity_noise=floats(0, 1e6),
+                    replay_gaps=st.booleans(),
+                ),
+                st.builds(AverageVelocity, steps=st.integers(1, 30)),
+                st.just(Stationary()),
+            )
         ),
         lifecycle=lifecycle,
         same_class=draw(st.booleans()),
     )
 
 
-def _multiply(first: IoU, scores: int) -> Any:
+def _multiply(first: IoU | BBSI, scores: int) -> Any:
     result: Any = first
     for _ in range(scores):
         result = Score() * result
@@ -99,7 +130,7 @@ def test_round_trip(config: Config) -> None:
 
 
 @pytest.mark.parametrize("name", ["a.toml", "a.json", "A.TOML"])
-@pytest.mark.parametrize("preset", [presets.sort, presets.bytetrack])
+@pytest.mark.parametrize("preset", list(presets.PRESETS.values()))
 def test_save_and_load(tmp_path: Path, name: str, preset: Any) -> None:
     config = preset()
     config.save(tmp_path / name)
@@ -111,15 +142,35 @@ def test_file_holds_every_value() -> None:
     data = presets.bytetrack().to_dict()
     assert data["schema"] == 1
     assert set(data) == {"schema", "same_class", "scores", "motion", "lifecycle", "stages"}
-    assert data["scores"] == {"strong": 0.6, "weak": 0.1, "new_track": 0.6}
-    assert len(data["motion"]) == 5
-    assert len(data["lifecycle"]) == 3
+    assert data["scores"] == {
+        "strong": 0.6,
+        "weak": 0.1,
+        "new_track": 0.6,
+        "strong_per_tenfold": 0.0,
+        "new_track_per_tenfold": 0.0,
+    }
+    assert data["motion"]["type"] == "constant_velocity"
+    assert len(data["motion"]) == 7
+    assert len(data["lifecycle"]) == 5
     assert data["stages"][1] == {
         "dets": "weak",
         "tracks": ["tentative", "confirmed", "lost"],
-        "similarity": [{"type": "iou", "buffer": 0.0}],
+        "similarity": [{"type": "iou", "buffer": 0.0, "track_box": "predicted"}],
         "min_similarity": 0.2,
+        "min_similarity_per_tenfold": 0.0,
+        "prefer": [],
     }
+
+
+def test_file_names_the_kind_of_each_block() -> None:
+    ocsort = presets.ocsort().to_dict()
+    direction = {"type": "direction", "per_radian": 0.2, "steps": 3, "min_shift": 1.0}
+    assert ocsort["stages"][0]["prefer"] == [direction]
+    assert ocsort["stages"][1]["similarity"][0]["track_box"] == "last_seen"
+    assert presets.cbiou().to_dict()["motion"] == {"type": "average_velocity", "steps": 5}
+    sfsort = presets.sfsort().to_dict()
+    assert sfsort["motion"] == {"type": "stationary"}
+    assert sfsort["stages"][0]["similarity"] == [{"type": "bbsi"}]
 
 
 def test_toml_strings_are_escaped() -> None:
@@ -211,7 +262,7 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"], "giou"),
-            r"^stages\[0\].similarity\[0\].type must be 'iou' or 'score', got 'giou'",
+            r"^stages\[0\].similarity\[0\].type must be 'iou', 'bbsi' or 'score', got 'giou'",
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"]),
@@ -229,7 +280,41 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
             changed(["stages", 0, "similarity"], [{"type": "score", "buffer": 1}]),
             r"^stages\[0\].similarity\[0\].buffer is not a known field",
         ),
-        (changed(["stages", 1, "dets"], "strong"), "^scores has a weak level"),
+        (changed(["stages", 1, "dets"], "strong"), "^scores can give weak detections"),
+        (changed(["motion", "type"]), "^motion.type is missing"),
+        (changed(["motion", "type"], "kalman"), "^motion.type must be 'constant_velocity', "),
+        (changed(["motion", "type"], "stationary"), "^motion.position_noise is not a known field"),
+        (changed(["motion", "replay_gaps"], 1), "^motion.replay_gaps must be a bool"),
+        (changed(["scores", "strong_per_tenfold"]), "^scores.strong_per_tenfold is missing"),
+        (changed(["lifecycle", "edge_margin"], 1), "^lifecycle.edge_margin must be at least 0"),
+        (changed(["stages", 0, "prefer"]), r"^stages\[0\].prefer is missing"),
+        (changed(["stages", 0, "prefer"], {}), r"^stages\[0\].prefer must be a list"),
+        (
+            changed(["stages", 0, "prefer"], [{"type": "speed"}]),
+            r"^stages\[0\].prefer\[0\].type must be 'direction', got 'speed'",
+        ),
+        (
+            changed(["stages", 0, "prefer"], [{"type": "direction", "per_radian": 1}]),
+            r"^stages\[0\].prefer\[0\].steps is missing",
+        ),
+        (
+            changed(
+                ["stages", 0, "prefer"],
+                [{"type": "direction", "per_radian": 1, "steps": 99, "min_shift": 0.3}],
+            ),
+            r"^stages\[0\].prefer\[0\].steps must be between 1 and 30",
+        ),
+        (
+            changed(["stages", 0, "prefer"], [{"type": "direction", "per_radian": 1, "steps": 3}]),
+            r"^stages\[0\].prefer\[0\].min_shift is missing",
+        ),
+        (
+            changed(
+                ["stages", 0, "prefer"],
+                [{"type": "direction", "per_radian": 1, "steps": 3, "min_shift": 101}],
+            ),
+            r"^stages\[0\].prefer\[0\].min_shift must be between 0 and 100",
+        ),
     ],
 )
 def test_loading_is_strict(data: dict[str, Any], message: str) -> None:
