@@ -3,8 +3,8 @@
 #![allow(dead_code)] // No test crate uses all of it.
 
 use tracky_engine::{
-    ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term,
-    dets, states,
+    CameraInput, ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec,
+    Stage, Term, dets, states,
 };
 
 /// Every track, in any state.
@@ -93,7 +93,7 @@ pub fn flat(rows: &[[f32; 6]]) -> Vec<f32> {
 /// Ids reported for one frame.
 pub fn ids(engine: &mut Engine, time: f64, rows: &[[f32; 6]]) -> Vec<i64> {
     engine
-        .update(&flat(rows), time)
+        .update(&flat(rows), time, None)
         .expect("accepted")
         .ids
         .clone()
@@ -131,6 +131,40 @@ pub fn snapshot(engine: &Engine) -> Vec<u64> {
     }
     all
 }
+
+/// A camera matrix that owns its values, to lend to the engine as a [`CameraInput`].
+pub struct Matrix {
+    shape: Vec<usize>,
+    values: Vec<f64>,
+}
+
+impl Matrix {
+    /// The `[2, 3]` matrix `[[a, b, tx], [c, d, ty]]` with these values.
+    pub fn new(values: [f64; 6]) -> Self {
+        Self {
+            shape: vec![2, 3],
+            values: values.to_vec(),
+        }
+    }
+
+    /// Any shape, with these values.
+    pub fn shaped(shape: &[usize], values: &[f64]) -> Self {
+        Self {
+            shape: shape.to_vec(),
+            values: values.to_vec(),
+        }
+    }
+
+    pub fn input(&self) -> CameraInput<'_> {
+        CameraInput {
+            shape: &self.shape,
+            values: &self.values,
+        }
+    }
+}
+
+/// A pan of 20 pixels left and 5 down, as `[a, b, tx, c, d, ty]`.
+pub const PAN: [f64; 6] = [1.0, 0.0, -20.0, 0.0, 1.0, 5.0];
 
 /// `SplitMix64`.
 pub struct Rng(pub u64);

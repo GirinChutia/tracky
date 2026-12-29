@@ -732,3 +732,52 @@ def test_separate_trackers_in_separate_threads() -> None:
 
     assert not run_together([lambda seed=seed: run(seed) for seed in range(4)])
     assert [together[seed] for seed in range(4)] == alone
+
+
+def cameras() -> st.SearchStrategy[Any]:
+    """Nothing, plausible motions, and hostile values in any shape and type."""
+    number = st.sampled_from(SPECIAL) | st.floats()
+    motion = st.builds(
+        lambda scale, dx, dy: [[scale, 0.0, dx], [0.0, scale, dy]],
+        st.floats(0.1, 10),
+        st.floats(-1e5, 1e5),
+        st.floats(-1e5, 1e5),
+    )
+    grid = st.lists(st.lists(number, max_size=4), max_size=4)
+    odd = st.sampled_from([(), "abc", True, 1j, {}, [[1, 2, 3], []]])
+    return st.none() | motion | grid | st.lists(number, max_size=8) | odd
+
+
+@fuzz(EXAMPLES)
+@given(
+    name=st.sampled_from(list(tracky.presets.PRESETS)),
+    video=st.lists(st.tuples(frames, steps, cameras()), min_size=1, max_size=12),
+    on_bad_time=st.sampled_from(["raise", "skip"]),
+)
+def test_camera_streams(name: str, video: list[tuple[Any, float, Any]], on_bad_time: str) -> None:
+    """Hostile camera values: valid output or a clean error, and a refused call leaves no trace.
+
+    ``twin`` sees every call that ``tracker`` accepted, skipped ones included, with the
+    same matrix.
+    """
+    options: dict[str, Any] = {"on_bad_time": on_bad_time, "image_size": (2000, 2000)}
+    tracker, twin = Tracker(name, **options), Tracker(name, **options)
+    time = accepted = 0.0
+    for frame, step, camera in video:
+        time += step
+        dets = as_dets(frame)
+        before = dets.tobytes()
+        stats = tracker.stats
+        try:
+            tracks = tracker.update(dets, time, camera=camera)
+        except ALLOWED:
+            assert tracker.stats == stats, "a refused frame changed the counters"
+            if not (math.isfinite(time) and time > accepted):
+                time = accepted
+            continue
+        finally:
+            assert dets.tobytes() == before, "the input was modified"
+        check(tracks, len(dets), ())
+        assert snapshot(twin.update(dets, time, camera=camera)) == snapshot(tracks)
+        accepted = time
+    assert tracker.stats == twin.stats

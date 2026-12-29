@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -251,7 +252,7 @@ def test_command_line_run_and_list(
         main(["run", "--scene", "nope"])
 
 
-@pytest.mark.parametrize("name", ["bytetrack", "cbiou", "ocsort", "sfsort", "sort"])
+@pytest.mark.parametrize("name", ["botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"])
 def test_tracky_adapters_track(name: str) -> None:
     adapter = REGISTRY.get(f"tracky-{name}")
     assert REGISTRY.unavailable_reason(f"tracky-{name}") is None
@@ -259,6 +260,20 @@ def test_tracky_adapters_track(name: str) -> None:
     update = adapter.create(CONFIG)
     dets = np.array([[0, 0, 10, 10, 1, 0]], dtype=np.float32)
     assert [len(update(dets, t, None)) for t in (0.5, 0.6)][1] == 1  # type: ignore[arg-type]
+
+
+def test_only_botsort_takes_the_camera() -> None:
+    first = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    moved = np.array([[300, 0, 310, 10, 0.9, 0]], dtype=np.float32)
+    jump = np.array([[1, 0, 300], [0, 1, 0]], dtype=np.float32)
+    botsort = REGISTRY.get("tracky-botsort").create(CONFIG)
+    botsort(first, 0.5, None)
+    tracks: Any = botsort(moved, 0.6, jump)
+    assert tracks.ids.tolist() == [1]  # the pan keeps the id
+    bytetrack = REGISTRY.get("tracky-bytetrack").create(CONFIG)
+    bytetrack(first, 0.5, None)
+    tracks = bytetrack(moved, 0.6, jump)
+    assert tracks.ids.tolist() == [2]  # the camera is ignored, so a new id
 
 
 def test_long_names_stay_out_of_the_next_column(capsys: pytest.CaptureFixture[str]) -> None:

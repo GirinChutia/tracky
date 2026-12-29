@@ -73,7 +73,7 @@ fn a_stationary_track_stays_where_it_was_seen() {
     ids(&mut e, 0.0, &[at(0.0)]);
     ids(&mut e, 0.1, &[at(4.0)]);
     for time in [0.2, 0.9] {
-        let out = e.update(&[], time).unwrap();
+        let out = e.update(&[], time, None).unwrap();
         assert_eq!(out.boxes, [[4.0, 0.0, 14.0, 10.0]]);
     }
     assert_eq!(x_and_speed(&e), (9.0, 0.0));
@@ -220,7 +220,7 @@ fn turn(per_radian: Option<f32>, min_similarity: f32) -> (Vec<i64>, Vec<i32>) {
     ids(&mut e, 1.0, &[at(4.0)]);
     // IoU 0.538 and 0.527 with the predicted box at x = 8.
     let out = e
-        .update(&flat(&[at_xy(8.0, 3.0), at_xy(4.9, 0.0)]), 2.0)
+        .update(&flat(&[at_xy(8.0, 3.0), at_xy(4.9, 0.0)]), 2.0, None)
         .unwrap();
     (out.ids.clone(), out.det_index.clone())
 }
@@ -262,7 +262,11 @@ fn direction_reads_the_tracks_of_a_later_stage() {
     ids(&mut e, 1.0, &[at(100.0), at(4.0)]);
     // Track 1 is matched by stage 1, so track 2 is the only row of stage 2.
     let out = e
-        .update(&flat(&[at(100.0), at_xy(8.0, 3.0), at_xy(4.9, 0.0)]), 2.0)
+        .update(
+            &flat(&[at(100.0), at_xy(8.0, 3.0), at_xy(4.9, 0.0)]),
+            2.0,
+            None,
+        )
         .unwrap();
     assert_eq!(out.ids, [1, 2, 3]);
     assert_eq!(out.det_index, [0, 2, 1]);
@@ -285,7 +289,7 @@ fn a_short_track_direction_decides_nothing_with_min_shift() {
         ids(&mut e, 0.0, &[at_xy(0.0, 0.0)]);
         ids(&mut e, 1.0, &[at_xy(0.5, 0.0)]);
         let out = e
-            .update(&flat(&[at_xy(2.0, 5.0), at_xy(6.5, 0.0)]), 2.0)
+            .update(&flat(&[at_xy(2.0, 5.0), at_xy(6.5, 0.0)]), 2.0, None)
             .unwrap();
         // The other box is strong and unmatched, so it starts track 2.
         assert_eq!(out.ids, [1, 2]);
@@ -548,7 +552,7 @@ fn settings_at_their_boundaries_work() {
             0.65,
         )
     }));
-    let out = e.update(&flat(&rows), 0.1).unwrap();
+    let out = e.update(&flat(&rows), 0.1, None).unwrap();
     assert_eq!((&out.ids[..], &out.det_index[..]), (&[1][..], &[0][..]));
 
     // Images of any size.

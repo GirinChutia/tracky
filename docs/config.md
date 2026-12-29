@@ -91,8 +91,10 @@ tracker = tracky.Tracker(config, fps=30)
 | `ocsort` | Cao et al., "Observation-Centric SORT", 2023 |
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
+| `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, without appearance |
 
-All of them need only boxes, scores and classes.
+All of them need only boxes, scores and classes. `botsort` also takes the camera's motion
+as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
 
 ### Which preset
 
@@ -104,6 +106,7 @@ more accurate on your video, so compare them there.
 | You have no particular problem yet | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
 | Objects stop, turn or change speed while hidden | `ocsort` | It also looks where a track was last seen, and it corrects the track's speed when the track is found again | One score level: detections at or below `min_score` are ignored |
+| The camera pans, zooms or turns | `botsort` with `camera=` | Tracks move with the camera before they are predicted | Without `camera=`, it is `bytetrack` with a higher bar for new tracks |
 | Objects move irregularly, so predicted and detected boxes barely overlap | `cbiou` | Boxes are enlarged before comparing, a little first and then more | Larger boxes also overlap more wrong detections |
 | The number of objects varies a lot, or you do not want a motion model | `sfsort` | Its score levels and first limit change with the number of objects | A track stays where it was last seen, so a hidden object that moves on may not be matched again |
 
@@ -141,6 +144,28 @@ differ from the papers. The motion model tracks width and height, where the SORT
 paper tracks area and a fixed aspect ratio. Pairs below the minimum IoU are left
 out before matching, not rejected afterwards. The defaults are also not the
 settings released by the ByteTrack authors.
+
+### `botsort`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.6 | `weak_score` to 1 | paper |
+| `weak_score` | 0.1 | 0 to `strong_score` | ours |
+| `new_track_score` | 0.7 | `strong_score` to 1 | paper |
+| `min_iou` | 0.2 | 0 to below 1, both stages | paper for the first stage, ours for the second |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
+| `same_class` | `True` | `True`, `False` | ours |
+
+Two stages, as in `bytetrack`. The paper also matches appearance, which this preset does
+not use. The motion noise is [ours](motion-noise.md).
+
+The camera's motion is not a tracker option. Pass it to `update` as `camera=`, as described in
+[Moving cameras](quickstart.md#moving-cameras). Without it, `botsort` is `bytetrack` with a
+new track needing a score above 0.7 instead of 0.6, so the two differ only in new tracks.
+
+`CameraMotion` has one option of its own, `size` (default 640): the longer side, in pixels,
+that its images are shrunk to before they are measured. It takes 64 to 4096.
 
 ### `ocsort`
 
@@ -525,5 +550,5 @@ Not available yet:
 - `reconfigure()`, to change settings while tracking
 - `calibrate()`, to work out score levels for your detector
 - saving and loading the state of a running tracker
-- more presets, for example `botsort`
+- more presets, for example `deepocsort`
 - a pool for many camera streams

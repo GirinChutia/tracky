@@ -1,13 +1,16 @@
 //! Direct access to core routines for the Python tests. Built only with the
 //! `testing` feature, never into a released wheel.
 
-use numpy::ndarray::{Array2, Array4};
+use numpy::ndarray::{Array1, Array2, Array4};
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray4, PyReadonlyArray1, PyReadonlyArray2,
-    PyReadonlyArray3, PyUntypedArrayMethods,
+    PyReadonlyArray3, PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use tracky_camera::corners::Corners;
+use tracky_camera::fit::least_squares;
+use tracky_camera::pyramid::{Image, Plane, downsample, gradients, shrink};
 use tracky_core::assignment::Assigner;
 use tracky_core::boxes::Boxes;
 use tracky_core::candidates::Candidates;
@@ -206,4 +209,92 @@ pub fn _testing_filter<'py>(
         record(&tracks, s + 1, &mut out);
     }
     Ok(out.into_pyarray(py))
+}
+
+/// `shrink` of an image `[H, W]` or `[H, W, 3]` of `uint8` by a whole `factor`,
+/// as float32 grey levels `[h, w]`.
+#[pyfunction]
+pub fn _testing_shrink<'py>(
+    py: Python<'py>,
+    image: PyReadonlyArrayDyn<'py, u8>,
+    factor: usize,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    require(factor >= 1, "factor must be at least 1")?;
+    let (height, width, channels) = match *image.shape() {
+        [h, w] => (h, w, 1),
+        [h, w, c] => (h, w, c),
+        _ => return Err(PyValueError::new_err("image must be [H, W] or [H, W, 3]")),
+    };
+    let data: Vec<u8> = image.as_array().iter().copied().collect();
+    let mut out = Plane::default();
+    let mut column = Vec::new();
+    let view = Image {
+        data: &data,
+        height,
+        width,
+        channels,
+    };
+    shrink(view, factor, &mut out, &mut column);
+    Ok(plane_array(py, &out))
+}
+
+/// One `downsample` of a float32 plane `[h, w]`, giving `[h // 2, w // 2]`.
+#[pyfunction]
+pub fn _testing_downsample<'py>(
+    py: Python<'py>,
+    plane: PyReadonlyArray2<'py, f32>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let src = plane_from(&plane)?;
+    let mut out = Plane::default();
+    let mut row = Vec::new();
+    downsample(&src, &mut out, &mut row);
+    Ok(plane_array(py, &out))
+}
+
+/// The corner score of every pixel at least `border` from the edge of a float32
+/// plane `[h, w]`, zero elsewhere.
+#[pyfunction]
+pub fn _testing_corner_scores<'py>(
+    py: Python<'py>,
+    plane: PyReadonlyArray2<'py, f32>,
+    border: usize,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let mut src = plane_from(&plane)?;
+    gradients(&mut src);
+    let (h, w) = (src.height(), src.width());
+    let scores = Corners::default().scores(&src, border).to_vec();
+    Ok(Array2::from_shape_vec((h, w), scores)
+        .expect("one score per pixel")
+        .into_pyarray(py))
+}
+
+/// `least_squares` of pairs `[N, 4]` (start x, start y, end x, end y): `[a, b, tx,
+/// ty]`. Raises `ValueError` where the fit is degenerate.
+#[pyfunction]
+pub fn _testing_least_squares<'py>(
+    py: Python<'py>,
+    pairs: PyReadonlyArray2<'py, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    require(pairs.shape()[1] == 4, "pairs must have shape [N, 4]")?;
+    let rows: Vec<[f64; 4]> = pairs
+        .as_array()
+        .rows()
+        .into_iter()
+        .map(|r| [r[0], r[1], r[2], r[3]])
+        .collect();
+    let model = least_squares(&rows).ok_or_else(|| PyValueError::new_err("degenerate pairs"))?;
+    Ok(Array1::from(vec![model.a, model.b, model.tx, model.ty]).into_pyarray(py))
+}
+
+fn plane_from(array: &PyReadonlyArray2<'_, f32>) -> PyResult<Plane> {
+    let (h, w) = (array.shape()[0], array.shape()[1]);
+    let values: Vec<f32> = array.as_array().iter().copied().collect();
+    require(h >= 1 && w >= 1, "plane must not be empty")?;
+    Ok(Plane::from_values(w, h, values))
+}
+
+fn plane_array<'py>(py: Python<'py>, plane: &Plane) -> Bound<'py, PyArray2<f32>> {
+    Array2::from_shape_vec((plane.height(), plane.width()), plane.values().to_vec())
+        .expect("one value per pixel")
+        .into_pyarray(py)
 }

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Never
 
 from tracky import presets
 from tracky._core import __version__
+from tracky.camera import CameraMotion
 from tracky.config import (
     BBSI,
     AverageVelocity,
@@ -28,6 +29,7 @@ from tracky.tracks import Stats, Track, Tracks
 __all__ = [
     "BBSI",
     "AverageVelocity",
+    "CameraMotion",
     "Config",
     "ConfigError",
     "ConstantVelocity",

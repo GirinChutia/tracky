@@ -27,6 +27,7 @@ testing = ["dep:tracky-core"]
 [dependencies]
 numpy.workspace = true
 pyo3.workspace = true
+tracky-camera = { path = "../camera" }
 tracky-core = { path = "../core", optional = true }
 tracky-engine = { path = "../engine" }
 

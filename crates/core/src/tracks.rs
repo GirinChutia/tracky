@@ -18,8 +18,10 @@ use std::fmt;
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
 
+mod camera;
 mod history;
 
+pub use camera::Affine;
 pub use history::Observation;
 use history::{History, Replay};
 

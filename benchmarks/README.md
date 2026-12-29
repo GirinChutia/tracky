@@ -46,7 +46,8 @@ little, and its spread is high because of timer resolution. `greedy-iou` is an e
 tracker to compare against.
 
 The `tracky-...` adapters are tracky's presets at their default
-settings, fed with each frame's timestamp. They ignore the camera matrix.
+settings, fed with each frame's timestamp. Only `tracky-botsort` takes the camera
+matrix of each frame; the others ignore it.
 
 `compare` marks a case `slower` only if all of these are true:
 
@@ -88,6 +89,17 @@ uv pip install --python .venv-eval --no-deps \
 
 Results are in [`docs/accuracy.md`](../docs/accuracy.md). Do not tune defaults on
 MOT17: its licence is non-commercial, and it would no longer be a test.
+
+`benchmarks.camera_accuracy` makes the results with `CameraMotion()` on every frame, for
+`botsort`, `bytetrack` and `ocsort`. It reads the MOT17 images, with Pillow (`pip install
+pillow`), which tracky does not need:
+
+```sh
+python -m benchmarks.camera_accuracy IMAGES/train MOT17/train results --detector SDP
+```
+
+`benchmarks.accuracy score` then takes the folders it writes, with `--tracker botsort+camera`
+and the others.
 
 `benchmarks.motion_noise` repeats the [choice of the motion
 defaults](../docs/motion-noise.md).

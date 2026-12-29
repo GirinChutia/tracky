@@ -177,7 +177,7 @@ class GreedyIouAdapter:
 class TrackyAdapter:
     """tracky with one of its presets at default settings, timed by timestamps.
 
-    The camera matrix is ignored: tracky has no camera motion input yet.
+    Only ``botsort`` takes the scene's camera matrix. The other presets ignore it.
     """
 
     def __init__(self, preset: str) -> None:
@@ -199,6 +199,15 @@ class TrackyAdapter:
         size = (scene_config.image_width, scene_config.image_height)
         tracker = tracky.Tracker(self.preset, image_size=size)
 
+        if self.preset == "botsort":
+
+            def update_with_camera(
+                dets: NDArray[np.float32], timestamp: float, camera: NDArray[np.float32] | None
+            ) -> object:
+                return tracker.update(dets, timestamp, camera=camera)
+
+            return update_with_camera
+
         def update(
             dets: NDArray[np.float32], timestamp: float, camera: NDArray[np.float32] | None
         ) -> object:
@@ -210,5 +219,5 @@ class TrackyAdapter:
 REGISTRY = Registry()
 REGISTRY.register(NoopAdapter())
 REGISTRY.register(GreedyIouAdapter())
-for _preset in ("bytetrack", "cbiou", "ocsort", "sfsort", "sort"):
+for _preset in ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"):
     REGISTRY.register(TrackyAdapter(_preset), requires=("tracky",))

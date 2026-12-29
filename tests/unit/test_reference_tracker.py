@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 import numpy as np
 import pytest
 
-from reference.tracker import Observation, ReferenceEngine, direction_angle
+from reference.tracker import Observation, ReferenceEngine, checked_camera, direction_angle
 
 IOU = [(0, 0.0)]
 STRONG, WEAK, ANY = 1, 2, 3
@@ -838,3 +838,117 @@ def test_no_detections_with_every_new_block() -> None:
     step(subject, 1, at(200, 100))
     out = step(subject, 1.5)
     assert (out.ids, out.states, out.index) == ([1], [2], [-1])
+
+
+# Camera motion, decision 0004. Numbers checked by hand.
+
+PAN = [[1, 0, -20], [0, 1, 5]]  # the scene moves 20 px left and 5 px down
+ZOOM = [[2, 0, 0], [0, 2, 0]]
+QUARTER_TURN = [[0, -1, 0], [1, 0, 0]]  # x' = -y, y' = x
+SHEAR = [[1, 0.5, 0], [0, 1, 0]]  # column norms 1 and sqrt(1.25), row norms sqrt(1.25) and 1
+ERRORS = [
+    ([[1, 0, 0]], "shape"),
+    ([[1, 0, 0], [0, 1, np.nan]], "finite"),
+    ([[1, 0, 0], [0, -1, 0]], "mirror"),
+    ([[0, 0, 0], [0, 0, 0]], "mirror"),
+    ([[0.001, 0, 0], [0, 1, 0]], "stretch x"),
+    ([[1, 0, 0], [0, 150, 0]], "stretch y"),
+    ([[1, 0, 2e6], [0, 1, 0]], "tx must"),
+    ([[1, 0, 0], [0, 1, -1e6 - 1]], "ty must"),
+]
+
+
+def one_track(box: tuple[float, ...] = (0.0, 0.0, 100.0, 100.0)) -> ReferenceEngine:
+    subject = engine(include=LOST)
+    subject.update(np.array([[*box, 0.9, 0]], np.float32), 0.0)
+    return subject
+
+
+def test_pan_moves_the_track_and_its_observation() -> None:
+    subject = one_track()
+    subject.move_camera(checked_camera(PAN))
+    (track,) = subject.tracks
+    assert track.x.tolist() == [30.0, 55.0, 100.0, 100.0, 0, 0, 0, 0]
+    assert track.observations[0].box.tolist() == [-20.0, 5.0, 80.0, 105.0]
+    assert track.filter_at_last[0].tolist() == track.x.tolist()
+
+
+def test_zoom_scales_the_centre_sizes_and_variances() -> None:
+    subject = one_track()
+    (track,) = subject.tracks
+    before = track.p.copy()
+    subject.move_camera(checked_camera(ZOOM))
+    assert track.x.tolist() == [100.0, 100.0, 200.0, 200.0, 0, 0, 0, 0]
+    # Position variances grow with the square of the stretch, velocity ones too.
+    assert np.allclose(np.diag(track.p), 4 * np.diag(before))
+    assert np.allclose(track.p - np.diag(np.diag(track.p)), 0)
+
+
+def test_quarter_turn_moves_velocity_and_keeps_sizes() -> None:
+    subject = one_track((100.0, 50.0, 140.0, 130.0))  # centre (120, 90), 40 by 80
+    (track,) = subject.tracks
+    track.x[4:6] = [10.0, 3.0]
+    track.p[0, 0], track.p[1, 1] = 100.0, 250.0
+    subject.move_camera(checked_camera(QUARTER_TURN))
+    assert track.x.tolist() == [-90.0, 120.0, 40.0, 80.0, -3.0, 10.0, 0, 0]
+    # The new x variance is the old y one, and the covariance a turn creates is dropped.
+    assert (track.p[0, 0], track.p[1, 1]) == (250.0, 100.0)
+    assert track.p[0, 1] == track.p[1, 0] == 0.0
+
+
+def test_width_uses_the_column_of_the_matrix() -> None:
+    subject = one_track()
+    subject.move_camera(checked_camera(SHEAR))
+    (track,) = subject.tracks
+    assert track.x[2] == 100.0
+    assert track.x[3] == pytest.approx(100 * np.sqrt(1.25))
+
+
+def test_identity_changes_nothing() -> None:
+    plain, identity = one_track(), one_track()
+    identity.move_camera(checked_camera([[1, 0, 0], [0, 1, 0]]))
+    for left, right in zip(plain.tracks, identity.tracks, strict=True):
+        assert np.array_equal(left.x, right.x)
+        assert np.array_equal(left.p, right.p)
+
+
+@pytest.mark.parametrize(("camera", "problem"), ERRORS)
+def test_every_camera_error_names_the_camera_and_changes_nothing(
+    camera: list[list[float]], problem: str
+) -> None:
+    subject = one_track()
+    before = [t.x.copy() for t in subject.tracks]
+    with pytest.raises(ValueError, match=f"camera.*{problem}"):
+        subject.update(np.empty((0, 6), np.float32), 0.1, camera)
+    assert subject.time == 0.0
+    assert subject.kept is None
+    assert all(np.array_equal(a, t.x) for a, t in zip(before, subject.tracks, strict=True))
+
+
+def test_a_skipped_frame_is_kept_and_combined_with_the_next() -> None:
+    dets = np.empty((0, 6), np.float32)
+    # Times 0, 0 (skipped with PAN), then 0.1 with ZOOM: the same as one frame at 0.1
+    # that moves by ZOOM after PAN.
+    options = {"skip_bad_time": True}
+    skipped = engine(include=LOST, **options)
+    once = engine(include=LOST, **options)
+    for subject in (skipped, once):
+        subject.update(np.array([[0, 0, 100, 100, 0.9, 0]], np.float32), 0.0)
+    skipped.update(dets, 0.0, PAN)
+    assert skipped.kept is not None
+    skipped_out = skipped.update(dets, 0.1, ZOOM)
+    combined = checked_camera(ZOOM) @ checked_camera(PAN)
+    once_out = once.update(dets, 0.1, combined[:2].tolist())
+    assert skipped.kept is None
+    assert [t.x.tolist() for t in skipped.tracks] == [t.x.tolist() for t in once.tracks]
+    assert skipped_out[0].tolist() == once_out[0].tolist() == [1]
+
+
+def test_reset_forgets_the_kept_motion() -> None:
+    subject = engine(include=LOST, skip_bad_time=True)
+    subject.update(np.array([[0, 0, 100, 100, 0.9, 0]], np.float32), 0.0)
+    subject.update(np.empty((0, 6), np.float32), 0.0, PAN)
+    subject.reset()
+    subject.update(np.array([[0, 0, 100, 100, 0.9, 0]], np.float32), 0.0)
+    subject.update(np.empty((0, 6), np.float32), 0.1)
+    assert subject.tracks[0].x[0] == 50.0

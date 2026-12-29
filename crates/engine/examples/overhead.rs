@@ -504,7 +504,7 @@ fn main() {
                 };
                 let mut run_engine = || {
                     let start = Instant::now();
-                    black_box(engine.update(black_box(frame), time).expect("valid"));
+                    black_box(engine.update(black_box(frame), time, None).expect("valid"));
                     start.elapsed().as_secs_f64() * 1e6
                 };
                 let (a, b) = if (f + pass) % 2 == 0 {
@@ -533,7 +533,7 @@ fn check(frames: &[Vec<f32>]) {
     for (f, frame) in frames.iter().enumerate() {
         let time = f as f64 / 30.0;
         let a = hand.update(frame, time);
-        let b = engine.update(frame, time).expect("valid");
+        let b = engine.update(frame, time, None).expect("valid");
         assert_eq!(a.ids, b.ids, "ids at frame {f}");
         assert_eq!(a.boxes, b.boxes, "boxes at frame {f}");
         assert_eq!(a.det_index, b.det_index, "rows at frame {f}");

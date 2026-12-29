@@ -36,3 +36,12 @@ def test_sequences(dataset: Path) -> None:
     assert [path.name for path in sequences(dataset, None)] == ["A-X", "A-Y"]
     with pytest.raises(SystemExit, match="no sequences for detector 'Z'"):
         sequences(dataset, "Z")
+
+
+def test_camera_trackers_are_scored_but_not_tracked(dataset: Path, tmp_path: Path) -> None:
+    from benchmarks.accuracy import parser  # noqa: PLC0415
+
+    args = parser().parse_args(["score", str(dataset), "results", "--tracker", "botsort+camera"])
+    assert args.tracker == ["botsort+camera"]
+    with pytest.raises(SystemExit):
+        main(["track", str(dataset), str(tmp_path / "r"), "--tracker", "ocsort+camera"])

@@ -17,7 +17,9 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-TRACKERS = ("bytetrack", "cbiou", "ocsort", "sfsort", "sort")
+TRACKERS = ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort")
+# Results with the camera motion of each frame come from ``benchmarks.camera_accuracy``.
+CAMERA_TRACKERS = ("botsort+camera", "bytetrack+camera", "ocsort+camera")
 COLUMNS = ("HOTA", "DetA", "AssA", "MOTA", "IDF1", "IDSW", "FP", "FN")
 
 
@@ -119,17 +121,33 @@ def _print(scores: dict[str, dict[str, tuple[float, ...]]]) -> None:
             print(f"{name:<12}{label:<20}{shares}" + "".join(f"{value:>7.0f}" for value in row[5:]))
 
 
+def parser() -> argparse.ArgumentParser:
+    """The command line of ``python -m benchmarks.accuracy``."""
+    found = argparse.ArgumentParser(prog="python -m benchmarks.accuracy")
+    found.add_argument("step", choices=["track", "score"])
+    found.add_argument("dataset", type=Path, help="folder that holds the sequence folders")
+    found.add_argument("results", type=Path, help="folder for the tracks")
+    found.add_argument("--detector", help="only sequences whose name ends in -DETECTOR")
+    found.add_argument(
+        "--tracker",
+        action="append",
+        choices=(*TRACKERS, *CAMERA_TRACKERS),
+        help="can be repeated; the -camera ones are only scored",
+    )
+    return found
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the arguments and run one step."""
-    parser = argparse.ArgumentParser(prog="python -m benchmarks.accuracy")
-    parser.add_argument("step", choices=["track", "score"])
-    parser.add_argument("dataset", type=Path, help="folder that holds the sequence folders")
-    parser.add_argument("results", type=Path, help="folder for the tracks")
-    parser.add_argument("--detector", help="only sequences whose name ends in -DETECTOR")
-    parser.add_argument("--tracker", action="append", choices=TRACKERS, help="can be repeated")
-    args = parser.parse_args(argv)
+    cli = parser()
+    args = cli.parse_args(argv)
     trackers = args.tracker or TRACKERS
     if args.step == "track":
+        if any(name in CAMERA_TRACKERS for name in trackers):
+            cli.error(
+                "the trackers with camera motion are made by benchmarks.camera_accuracy, "
+                "not by track"
+            )
         track(args.dataset, args.results, args.detector, trackers)
     else:
         _print(score(args.dataset, args.results, args.detector, trackers))

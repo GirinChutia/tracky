@@ -24,7 +24,7 @@ from tracky.config import (
     _sequence,
 )
 
-__all__ = ["bytetrack", "cbiou", "ocsort", "sfsort", "sort"]
+__all__ = ["botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"]
 
 
 def _check_shared(
@@ -85,6 +85,56 @@ def sort(
     return Config(
         scores=ScoreLevels(strong=min_score, weak=min_score),
         stages=[Match(dets="strong", min_similarity=min_iou)],
+        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        same_class=same_class,
+    )
+
+
+def botsort(
+    *,
+    strong_score: float = 0.6,
+    weak_score: float = 0.1,
+    new_track_score: float = 0.7,
+    min_iou: float = 0.2,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    same_class: bool = True,
+) -> Config:
+    """BoT-SORT: Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022.
+
+    The paper also matches appearance, which is not used here. What is used is the
+    association with boxes and with the camera's motion. Strong detections are matched
+    first, then weak ones to the tracks left over. The camera's motion is given to
+    ``update`` as ``camera=``, which moves the tracks before they are predicted. Without
+    it, this is ``bytetrack`` with a higher bar for new tracks.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. From the paper.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. Ours. Equal to ``strong_score``, there is no second stage.
+        new_track_score: an unmatched strong detection above this starts a track,
+            ``strong_score`` to 1. From the paper.
+        min_iou: a pair must overlap more than this in both stages, at least 0 and
+            below 1. The paper's value for the first stage is 0.2; the second stage
+            uses the same value, which is ours.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
+            probation, is from the paper.
+        max_unseen_s: seconds a lost track is kept. The paper keeps it 30 frames, which
+            is 1 second at 30 frames per second.
+        same_class: only match detections of the track's class. Ours.
+    """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(botsort, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(botsort, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    stages = [Match(dets="strong", min_similarity=min_iou)]
+    if weak < strong:
+        stages.append(Match(dets="weak", min_similarity=min_iou))
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=stages,
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
     )
@@ -341,6 +391,7 @@ def sfsort(
 
 # The names `Tracker` accepts.
 PRESETS: dict[str, Callable[..., Config]] = {
+    "botsort": botsort,
     "bytetrack": bytetrack,
     "cbiou": cbiou,
     "ocsort": ocsort,

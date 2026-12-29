@@ -310,6 +310,98 @@ print(tracks.ids)
 Different trackers can run in different threads. One tracker cannot be shared: a
 call made while another thread is inside the same tracker raises `RuntimeError`.
 
+## Moving cameras
+
+If the camera pans, zooms or turns, the background moves in the image, and so do the
+objects in it. A track predicted from the last frame is then in the wrong place, and a
+fast pan can take its id away. `tracky.CameraMotion` measures how the background moved
+between two images. Pass its matrix to `update` as `camera=`, and the tracks move with
+the background before they are predicted. The `botsort` preset is built for this, and
+`camera=` works with every preset.
+
+```python
+rng = np.random.default_rng(1)
+street = np.kron(rng.integers(40, 220, (15, 20)), np.ones((16, 16))).astype(np.uint8)
+
+
+def pan_frame(pan):
+    """The street panned right by `pan` pixels, and one car in it, as a detector finds it."""
+    image = np.roll(street, pan, axis=1)
+    car = [100 + pan, 120, 160 + pan, 180]
+    return image, np.array([[*car, 0.9, 0]], dtype=np.float32)
+
+
+motion_camera = tracky.CameraMotion()
+motion_tracker = tracky.Tracker("botsort", fps=30)
+for pan in (0, 20, 40):
+    image, dets = pan_frame(pan)
+    matrix = motion_camera.update(image, boxes=dets[:, :4])
+    tracks = motion_tracker.update(dets, camera=matrix)
+    print(tracks.ids, motion_camera.ok, matrix[0, 2].round(1))
+```
+
+```text
+[1] False 0.0
+[1] True 20.0
+[1] True 20.0
+```
+
+The first frame has nothing to compare with, so `ok` is False and the matrix is the
+identity. After that, `matrix[0, 2]` is the 20 pixels the background moved right.
+
+Keep these rules:
+
+- Call `motion_camera.update` once for each frame you pass to `tracker.update`, in the
+  same order, and pass its matrix to that same call. Each matrix goes from the image of
+  the previous call to this one, so an image you leave out breaks the chain.
+- The boxes are in pixels of the image you pass to `camera.update`. Pass the detections'
+  boxes, so that no corners are taken on objects that move on their own. If you scale the
+  image for the camera, scale the boxes the same way. A box with `x2 < x1` or `y2 < y1` raises
+  in `camera.update`, even if the tracker uses `invalid="drop"`.
+- If `tracker.update` raises and you try again, reuse the matrix. `camera.update` has
+  already taken the image, and measuring the same image again gives no motion, which is
+  the identity.
+- `ok` says whether the last `update` measured a motion. It is False for the first image,
+  after `reset()`, and when too few corners agree. With a still camera and a textured
+  background, `ok` is True and the matrix is very nearly the identity.
+
+**Use the matrix only where the background has texture.** On a blank background, such as a
+plain wall, empty sky or fog, a moving object can be taken for the camera: `ok` is True and
+the matrix moves the tracks by the object's motion. Without objects in view, `ok` is False.
+On such scenes do not pass the matrix to `tracker.update`; call it without `camera=`.
+
+`CameraMotion(size=640)` shrinks each image to that longer side before it measures, which
+is fine for most video.
+
+If you already know the motion, from a gimbal, an IMU or another library, pass the matrix
+yourself. The matrix is `[[a, b, tx], [c, d, ty]]`, in pixels. It maps a point `(x, y)` of
+the previous frame to `(a x + b y + tx, c x + d y + ty)` in this frame. So a pan is `tx` and
+`ty`, a zoom is `a` and `d` (above 1 zooms in), and a turn is `b` and `c`.
+
+```python
+# The camera panned left, so the background moved 300 px to the right in the image.
+moving = tracky.Tracker("botsort", fps=30)
+moving.update(np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32))
+shifted = np.array([[300, 0, 310, 10, 0.9, 0]], dtype=np.float32)
+tracks = moving.update(shifted, camera=[[1, 0, 300], [0, 1, 0]])
+print(tracks.ids)
+```
+
+```text
+[1]
+```
+
+Without `camera=`, the same object would get a new id.
+
+A still camera needs nothing: leave `camera` out, and it costs nothing. The matrix is in
+the pixels of the frames you pass in, so scale it too if you resize them. A matrix that is
+not allowed raises `ValueError` and changes nothing. It must be `[2, 3]` with finite
+values, must not mirror or flatten the image (`a d - b c` above 0), and each stretch
+must be between 0.01 and 100. The shifts must be at most 1,000,000 pixels. The matrix of
+a frame skipped with `on_bad_time="skip"` is kept for the next frame. If the kept matrix
+and the next one combine to a matrix outside these limits, `update` raises and the frame
+changes nothing. Send `camera=None` to track with the motion kept so far, or call `reset()`.
+
 ## Find problems with stats
 
 `tracker.stats` counts what has happened since the tracker was created.

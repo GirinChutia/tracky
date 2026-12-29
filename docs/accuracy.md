@@ -10,6 +10,8 @@ them with this table.
 
 | Tracker | Detections | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
 |---|---|---:|---:|---:|---:|---:|---:|
+| `botsort` | SDP | 53.8 | 55.2 | 52.8 | 63.9 | 63.4 | 1,256 |
+| `botsort` | FRCNN | 48.0 | 45.5 | 50.9 | 49.4 | 54.8 | 927 |
 | `bytetrack` | SDP | 53.8 | 55.3 | 52.5 | 63.9 | 63.2 | 1,310 |
 | `bytetrack` | FRCNN | 48.0 | 45.5 | 50.9 | 49.3 | 54.8 | 936 |
 | `cbiou` | SDP | 51.6 | 53.5 | 50.0 | 63.4 | 62.3 | 1,196 |
@@ -24,6 +26,33 @@ them with this table.
 Higher is better, except for ID switches. HOTA weighs finding objects (DetA) and
 keeping their ids (AssA) equally. The third set of MOT17 detections, DPM, is left
 out: its scores are not between 0 and 1, which tracky requires.
+
+## Moving cameras
+
+These are the same videos, with `CameraMotion()` at its default settings on every frame,
+given the boxes of all detections of that frame. The settings were fixed before the run,
+and it was run once. Each camera row is the tracker of its name with `camera=`:
+
+| Tracker | Detections | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `botsort` | SDP | 53.8 | 55.2 | 52.8 | 63.9 | 63.4 | 1,256 |
+| `botsort` + camera | SDP | 55.2 | 55.2 | 55.3 | 64.2 | 66.0 | 979 |
+| `bytetrack` + camera | SDP | 55.0 | 55.3 | 54.8 | 64.2 | 65.6 | 1,094 |
+| `ocsort` + camera | SDP | 54.9 | 54.8 | 55.2 | 63.7 | 65.6 | 1,105 |
+| `botsort` | FRCNN | 48.0 | 45.5 | 50.9 | 49.4 | 54.8 | 927 |
+| `botsort` + camera | FRCNN | 49.2 | 45.5 | 53.4 | 49.7 | 56.8 | 595 |
+| `bytetrack` + camera | FRCNN | 49.1 | 45.5 | 53.1 | 49.7 | 56.6 | 625 |
+| `ocsort` + camera | FRCNN | 48.9 | 45.2 | 53.0 | 49.5 | 56.4 | 600 |
+
+The gain comes from the four videos with a moving camera, MOT17-05, -10, -11 and -13. HOTA
+of `botsort` with SDP went from 52.0 to 51.9 on -05, from 40.8 to 51.4 on -10, from 57.8 to 58.0
+on -11 and from 47.9 to 50.2 on -13. With FRCNN it went from 45.9 to 46.4, from 39.8 to 43.7,
+from 54.7 to 55.6 and from 43.6 to 50.0. The three videos from fixed cameras, -02, -04 and -09,
+change by at most 0.1.
+
+The measurement gave up in at most 11 of the 837 frames of one video. It needs the MOT17
+images, not only the labels: [`benchmarks/camera_accuracy.py`](../benchmarks/camera_accuracy.py)
+reads them.
 
 ## MOT17 and the defaults
 
@@ -42,9 +71,10 @@ first results changed what we did next.
 The second settings were better on most videos from fixed cameras and much worse on
 those from moving ones (HOTA 32.7 instead of 40.9 on MOT17-10 with SDP). The videos
 used for the choice had only fixed cameras, so we added camera motion to them and
-chose again. Moving cameras are still the weak spot: with SDP, 874 of the 1,310 ID
-switches of `bytetrack` are in the four videos from moving cameras, which show fewer
-people than the other three.
+chose again. Without camera motion, moving cameras were the weak spot of `bytetrack`: with
+SDP, 874 of its 1,310 ID switches are in the four videos from moving cameras, which show
+fewer people than the other three. The [moving cameras](#moving-cameras) section has the
+results with camera motion.
 
 The defaults score about the same as the placeholders. What changed is that there
 is now a reason for them.
@@ -66,8 +96,16 @@ choices, and nothing was changed after it.
 ## Reproduce
 
 Download the [MOT17 labels](https://motchallenge.net/data/MOT17/) and follow
-"Accuracy" in [`benchmarks/README.md`](../benchmarks/README.md). MOT17 is licensed
-for non-commercial use, and none of its data is in this repository.
+"Accuracy" in [`benchmarks/README.md`](../benchmarks/README.md). The camera rows need the
+MOT17 images too:
+
+```sh
+python -m benchmarks.camera_accuracy IMAGES/train MOT17/train results --detector SDP
+.venv-eval/bin/python -m benchmarks.accuracy score MOT17/train results --detector SDP \
+    --tracker botsort --tracker botsort+camera --tracker bytetrack+camera --tracker ocsort+camera
+```
+
+MOT17 is licensed for non-commercial use, and none of its data is in this repository.
 
 ## Sources
 

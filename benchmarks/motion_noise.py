@@ -138,7 +138,8 @@ def predict_all(
         vel[:, 2:][low & (vel[:, 2:] < 0)] = 0
         result[:, k] = overlap(pos, true[:, k])
         if seen[k]:
-            noise = r * variance_scale(detected[:, k])
+            # The engine scales by the predicted size, not the detected one.
+            noise = r * variance_scale(pos)
             total = p_pp + noise
             error = detected[:, k] - pos
             pos = pos + p_pp / total * error

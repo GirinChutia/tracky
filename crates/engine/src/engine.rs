@@ -1,8 +1,9 @@
 //! The frame loop and the life cycle of tracks.
 
 use tracky_core::boxes::Boxes;
-use tracky_core::tracks::{TrackState, Tracks};
+use tracky_core::tracks::{Affine, TrackState, Tracks};
 
+use crate::camera::{self, CameraInput};
 use crate::error::Error;
 use crate::input::{Detections, LARGEST_COORDINATE};
 use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Plan, dets, states};
@@ -83,6 +84,9 @@ pub struct Engine {
     tracks: Tracks,
     /// Time of the latest tracked frame.
     time: Option<f64>,
+    /// Camera motion of the frames skipped since the latest tracked one, or None.
+    /// It is kept for the next tracked frame, which starts from where these ended.
+    kept: Option<Affine>,
     stats: Stats,
     dets: Detections,
     matcher: Matcher,
@@ -111,6 +115,8 @@ pub struct Engine {
 pub struct Frame<'a> {
     engine: &'a mut Engine,
     time: f64,
+    /// The motion to apply to the tracks first, if any.
+    camera: Option<Affine>,
 }
 
 impl<'a> Frame<'a> {
@@ -123,7 +129,7 @@ impl<'a> Frame<'a> {
     /// Track the frame and return what it reports.
     #[allow(clippy::must_use_candidate)] // Tracking is the point.
     pub fn run(self) -> &'a Output {
-        self.engine.step(self.time);
+        self.engine.step(self.time, self.camera);
         &self.engine.out
     }
 }
@@ -146,6 +152,7 @@ impl Engine {
             options,
             tracks,
             time: None,
+            kept: None,
             stats: Stats::default(),
             dets: Detections::default(),
             matcher: Matcher::default(),
@@ -174,38 +181,55 @@ impl Engine {
         self.stats
     }
 
-    /// Remove all tracks and forget the time, for a new video. Ids and stats
-    /// continue.
+    /// Remove all tracks and forget the time and the camera, for a new video. Ids and
+    /// stats continue.
     pub fn reset(&mut self) {
         self.tracks.clear();
         self.time = None;
+        self.kept = None;
     }
 
     /// Check a frame and copy it in. `rows` holds
     /// `x1, y1, x2, y2, score, class_id` for each detection, and `time` is in
-    /// seconds. `None` means the frame is skipped for its time; the skip is
-    /// counted and nothing else changes.
+    /// seconds. `camera` maps the frame of the previous call to this one, or is
+    /// `None`. A frame whose time does not move forward is skipped: this returns
+    /// `None`, counts the skip, and keeps the camera for the next tracked frame.
     ///
     /// # Errors
     ///
-    /// A rejected frame changes nothing. The time is checked before the
-    /// detections.
-    pub fn load(&mut self, rows: &[f32], time: f64) -> Result<Option<Frame<'_>>, Error> {
+    /// A rejected frame changes nothing. The checks come in this order: the time,
+    /// then the camera, then the detections.
+    pub fn load(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+    ) -> Result<Option<Frame<'_>>, Error> {
         if rows.len() % 6 != 0 {
             return Err(Error::Shape { values: rows.len() });
         }
         if !time.is_finite() {
             return Err(Error::TimeNotFinite { time });
         }
-        if let Some(previous) = self.time.filter(|&previous| time <= previous) {
-            if self.options.skip_bad_time {
-                self.stats.skipped_frames += 1;
-                return Ok(None);
+        let skip = match self.time.filter(|&previous| time <= previous) {
+            Some(previous) if !self.options.skip_bad_time => {
+                return Err(Error::TimeNotAfter { time, previous });
             }
-            return Err(Error::TimeNotAfter { time, previous });
+            Some(_) => true,
+            None => false,
+        };
+        let camera = camera::effective(self.kept, camera)?;
+        if skip {
+            self.stats.skipped_frames += 1;
+            self.kept = camera;
+            return Ok(None);
         }
         self.dets.read(rows, self.options.drop_invalid)?;
-        Ok(Some(Frame { engine: self, time }))
+        Ok(Some(Frame {
+            engine: self,
+            time,
+            camera,
+        }))
     }
 
     /// [`Engine::load`] and [`Frame::run`]. A skipped frame gives empty output.
@@ -213,8 +237,13 @@ impl Engine {
     /// # Errors
     ///
     /// As [`Engine::load`].
-    pub fn update(&mut self, rows: &[f32], time: f64) -> Result<&Output, Error> {
-        if let Some(frame) = self.load(rows, time)? {
+    pub fn update(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+    ) -> Result<&Output, Error> {
+        if let Some(frame) = self.load(rows, time, camera)? {
             frame.run();
         } else {
             self.out.clear();
@@ -222,10 +251,11 @@ impl Engine {
         Ok(&self.out)
     }
 
-    fn step(&mut self, time: f64) {
+    fn step(&mut self, time: f64, camera: Option<Affine>) {
         self.stats.frames += 1;
         self.stats.invalid_boxes += self.dets.dropped as u64;
-        self.predict(time);
+        self.kept = None;
+        self.predict(time, camera);
         self.time = Some(time);
         self.split_detections();
         self.match_stages();
@@ -235,8 +265,12 @@ impl Engine {
         self.write_output(time);
     }
 
-    /// Move every track to `time` and drop those that stopped being usable.
-    fn predict(&mut self, time: f64) {
+    /// Move every track by the camera, then to `time`, and drop those that stopped
+    /// being usable.
+    fn predict(&mut self, time: f64, camera: Option<Affine>) {
+        if let Some(motion) = camera {
+            self.tracks.move_by(&motion);
+        }
         if let Some(previous) = self.time {
             // An enormous gap must not become infinite.
             let dt = ((time - previous) as f32).min(f32::MAX);

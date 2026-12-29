@@ -46,21 +46,25 @@ four random draws:
 
 | Position, velocity, start velocity noise | Chosen on | Other days |
 |---|---:|---:|
-| 0.35, 0.75, 1.0: the default | 0.5707 | 0.5555 |
-| 0.2, 0.5, 1.0: the best | 0.5732 | 0.5577 |
+| 0.35, 0.75, 1.0: the default | 0.5708 | 0.5556 |
+| 0.2, 0.5, 1.0: the best | 0.5734 | 0.5579 |
 | 0.5, 1.0, 1.0: what the rule picks | 0.5684 | 0.5533 |
 
-The default is what the rule picked in our first run, which used a single draw.
-Averaged over more draws it picks the last row. All three are nearly equal, and the
-default is closer to the best, so we kept it.
+The rule now picks the last row for fixed and moving cameras together. The default is what it picked in
+our first run, which used a single draw. All three are nearly equal, and the default is
+closer to the best, so we kept it.
 
-For fixed cameras alone, the rule picks the values above. They score 0.7935 on the
-other days, and the defaults 0.7454.
+For fixed cameras alone, the rule picks 0.05, 0.2 and 0.5, the values in the first
+section. They score 0.7940 on the other days, and the defaults 0.7455. The best setting
+for fixed cameras on the other days, 0, 0.1 and 0.5, scores 0.8035. We kept the rule's
+pick, as in the first section.
 
 `detection_noise` (0.05) is an assumption, not a measurement: MEVA has no detector. It
-means that the centre and size of a detected box are typically off by 5% of its size. With 0.03 and 0.08
-the choice for fixed cameras was the same. `start_position_noise` equals it, because a
-track starts from a detection.
+means that the centre and size of a detected box are typically off by 5% of the box
+size. The detection noise of a track is scaled by its predicted size, as in the engine.
+With 0.03 and 0.08 the choice for fixed cameras was the same. For fixed and moving cameras
+together the rule picks 0.5, 1.5 and 2 with 0.03, and 0.35, 0.75 and 1 with 0.08. `start_position_noise`
+equals it, because a track starts from a detection.
 
 ## Limits
 

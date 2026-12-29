@@ -2,9 +2,16 @@
 
 `ReferenceEngine` has the constructor and methods of ``tracky._core._Engine`` and
 follows the same rules, in float64. It is what the Rust engine is compared with.
-The rules of the motion trackers are those of ``docs/decisions/0003-motion-trackers.md``.
+The rules of the motion trackers are those of ``docs/decisions/0003-motion-trackers.md``,
+and those of camera motion are those of ``docs/decisions/0004-camera-motion.md``.
 Each track keeps every observation and has its own full 8x8 Kalman filter, and each
 stage builds its full table of similarities.
+
+Camera motion is written with full matrix algebra: a 3 by 3 homogeneous matrix for the
+camera, an 8 by 8 gain for the filter state, and ``G P G^T`` for the covariance. The
+terms that the design drops are then set to zero: the covariance between x and y, which
+a turn creates. Only the covariance between x and y is dropped; the rest is kept as
+the algebra gives it.
 
 Where float32 decides an outcome, it is used here too: score and similarity limits
 (a score equal to a limit is not above it), the limits adapted to the number of
@@ -20,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 from numpy.typing import NDArray
 
 from reference.assignment import best_matching
@@ -177,6 +185,89 @@ def invalid_message(index: int, row: NDArray[np.float32]) -> str:
     )
 
 
+CAMERA_MIN_STRETCH = 0.01  # along x or y
+CAMERA_MAX_STRETCH = 100.0
+CAMERA_MAX_SHIFT = 1e6  # pixels
+COMBINED_CAMERA = (
+    "camera: the skipped frames since the last tracked frame combine to a matrix outside "
+    "the limits, so this frame is refused and changes nothing. Send camera=None to track "
+    "with the motion kept so far, or call reset()"
+)
+
+
+def checked_camera(camera: npt.ArrayLike) -> FloatArray:
+    """``camera`` as a 3 by 3 homogeneous matrix. Raises ValueError if it is not allowed."""
+    matrix = np.asarray(camera, dtype=np.float64)
+    if matrix.shape != (2, 3):
+        got = matrix.shape if matrix.ndim == 2 else f"{matrix.ndim} dimensions"
+        raise ValueError(f"camera must have shape [2, 3], got {got}")
+    if not np.isfinite(matrix).all():
+        raise ValueError(f"camera must hold finite numbers, got {matrix.tolist()}")
+    a, b, tx = matrix[0]
+    c, d, ty = matrix[1]
+    if not a * d - b * c > 0:
+        det = a * d - b * c
+        raise ValueError(
+            f"camera must not mirror or collapse the image: a*d - b*c must be above 0, got {det!r}"
+        )
+    for axis, name in ((0, "x"), (1, "y")):
+        stretch = float(np.linalg.norm(matrix[:, axis]))  # the column (a, c) or (b, d)
+        if not CAMERA_MIN_STRETCH <= stretch <= CAMERA_MAX_STRETCH:
+            raise ValueError(f"camera stretch {name} must be between 0.01 and 100, got {stretch!r}")
+    for name, shift in (("tx", tx), ("ty", ty)):
+        if abs(shift) > CAMERA_MAX_SHIFT:
+            raise ValueError(f"camera {name} must be between -1000000 and 1000000, got {shift!r}")
+    return np.vstack([matrix, [0.0, 0.0, 1.0]])
+
+
+def within_camera_limits(matrix: FloatArray) -> bool:
+    """Whether a 3 by 3 matrix is finite, with stretches and shifts in range."""
+    if not np.isfinite(matrix).all():
+        return False
+    stretches = np.linalg.norm(matrix[:2, :2], axis=0)
+    return bool(
+        ((stretches >= CAMERA_MIN_STRETCH) & (stretches <= CAMERA_MAX_STRETCH)).all()
+        and abs(matrix[0, 2]) <= CAMERA_MAX_SHIFT
+        and abs(matrix[1, 2]) <= CAMERA_MAX_SHIFT
+    )
+
+
+def clamp_sizes(x: FloatArray) -> None:
+    """Hold each size at the smallest one. A size that is held stops shrinking."""
+    for size in (2, 3):
+        if x[size] < MIN_SIZE:
+            x[size] = MIN_SIZE
+            x[size + 4] = max(x[size + 4], 0.0)
+
+
+def moved_state(
+    gain: FloatArray, shift: FloatArray, x: FloatArray, p: FloatArray
+) -> tuple[FloatArray, FloatArray]:
+    """A filter state ``x [8]`` and ``p [8, 8]`` after the camera, by ``x' = G x + t``."""
+    x = gain @ x + shift
+    p = gain @ p @ gain.T
+    # x and y are independent in the filter. A turn mixes them, and the covariance it
+    # creates between them is dropped, as decision 0004 says.
+    x_rows, y_rows = [0, 4], [1, 5]
+    p[np.ix_(x_rows, y_rows)] = 0.0
+    p[np.ix_(y_rows, x_rows)] = 0.0
+    clamp_sizes(x)
+    return x, p
+
+
+def moved_box(box: FloatArray, linear: FloatArray, offset: FloatArray) -> FloatArray:
+    """An observed box ``[x1, y1, x2, y2]`` after the camera.
+
+    Its centre moves by the matrix, and its sizes by the stretches of its columns, not below
+    the smallest size.
+    """
+    cx, cy, w, h = centre_size(box)
+    centre = linear @ np.array([cx, cy]) + offset
+    sx, sy = np.linalg.norm(linear, axis=0)
+    w, h = max(sx * w, MIN_SIZE), max(sy * h, MIN_SIZE)
+    return np.array([centre[0] - w / 2, centre[1] - h / 2, centre[0] + w / 2, centre[1] + h / 2])
+
+
 class ReferenceEngine:
     """The engine of one video stream. See ``tracky._core._Engine``."""
 
@@ -231,6 +322,8 @@ class ReferenceEngine:
 
         self.tracks: list[Track] = []  # always in id order
         self.time: float | None = None
+        # Camera motion since the latest tracked frame, from skipped frames; None if none.
+        self.kept: FloatArray | None = None
         self.next_id = 1
         self.frames = 0
         self.skipped_frames = 0
@@ -241,11 +334,26 @@ class ReferenceEngine:
         self.tracks_refused = 0
         self.limits = self.adapted_limits(0)  # those of the latest tracked frame
 
-    def update(self, dets: NDArray[np.float32], time: float) -> tuple[Any, ...]:
-        """Track one frame of ``dets [N, 6]`` at ``time`` seconds."""
-        # Every check comes before any change.
-        if not self.check_time(dets, time):
+    def update(
+        self, dets: NDArray[np.float32], time: float, camera: npt.ArrayLike | None = None
+    ) -> tuple[Any, ...]:
+        """Track one frame of ``dets [N, 6]`` at ``time`` seconds.
+
+        ``camera`` is the matrix ``[[a, b, tx], [c, d, ty]]`` from the frame of the
+        previous call to this one, or None.
+        """
+        # Every check comes before any change: the time, then the camera, then the boxes.
+        self.check_types(dets, time)
+        skip = self.time is not None and time <= self.time
+        if skip and not self.skip_bad_time:
+            raise ValueError(
+                f"timestamp {time} is not after the previous frame at {self.time}. "
+                "Use Tracker(..., on_bad_time='skip') to skip such frames"
+            )
+        motion = self.camera_motion(camera)
+        if skip:
             self.skipped_frames += 1
+            self.kept = motion  # the next call starts from this frame
             return self.output([], time)
         rows = dets.astype(np.float64)
         valid = [is_valid(row) for row in rows]
@@ -256,6 +364,10 @@ class ReferenceEngine:
         # The frame is accepted.
         self.frames += 1
         self.invalid_boxes += valid.count(False)
+        self.kept = None
+        # Tracks have no time before the first frame, so they have nothing to move then.
+        if motion is not None:
+            self.move_camera(motion)
         if self.time is not None:
             with np.errstate(over="ignore"):  # a huge gap is infinite in float32
                 dt = float(np.float32(time - self.time))
@@ -277,22 +389,55 @@ class ReferenceEngine:
         wanted = CONFIRMED | self.include
         return self.output([t for t in self.tracks if t.state & wanted], time)
 
-    def check_time(self, dets: NDArray[np.float32], time: float) -> bool:
-        """Check the shape and the time. False means: skip this frame."""
+    def check_types(self, dets: NDArray[np.float32], time: float) -> None:
+        """Check the type and shape of the boxes, and that the time is finite."""
         if dets.dtype != np.float32:
             raise TypeError(f"dets must be float32, got {dets.dtype}")
         if dets.ndim != 2 or dets.shape[1] != 6:
             raise ValueError(f"dets must have shape [N, 6], got {dets.shape}")
         if not math.isfinite(time):
             raise ValueError(f"timestamp must be finite, got {time}")
-        if self.time is not None and time <= self.time:
-            if not self.skip_bad_time:
-                raise ValueError(
-                    f"timestamp {time} is not after the previous frame at {self.time}. "
-                    "Use Tracker(..., on_bad_time='skip') to skip such frames"
-                )
-            return False
-        return True
+
+    def camera_motion(self, camera: npt.ArrayLike | None) -> FloatArray | None:
+        """The camera motion since the latest tracked frame, once this call's is added.
+
+        Raises ValueError, and changes nothing, if the matrix or its combination is
+        not allowed. Without a matrix, the motion kept so far still applies.
+        """
+        if camera is None:
+            return self.kept
+        matrix = checked_camera(camera)
+        if self.kept is None:
+            return matrix
+        # This matrix starts from the frame of the skipped call, so it comes second.
+        combined: FloatArray = matrix @ self.kept
+        if not within_camera_limits(combined):
+            raise ValueError(COMBINED_CAMERA)
+        return combined
+
+    def move_camera(self, matrix: FloatArray) -> None:
+        """Move every track by a 3 by 3 camera matrix, from the previous call to this one.
+
+        The filter state moves by ``G``: centre by the 2 by 2 part, velocity by the same
+        part, sizes by the stretch of their column (``x' = G x + t``). The covariance
+        moves by ``G P G^T``. Observed boxes and the state kept for replays move the
+        same way, see ``moved_state`` and ``moved_box``.
+        """
+        linear, offset = matrix[:2, :2], matrix[:2, 2]
+        sx, sy = np.linalg.norm(linear, axis=0)
+        gain = np.eye(8)
+        gain[:2, :2] = linear  # centre
+        gain[4:6, 4:6] = linear  # velocity of the centre
+        gain[2, 2] = gain[6, 6] = sx  # width and its velocity
+        gain[3, 3] = gain[7, 7] = sy  # height and its velocity
+        shift = np.zeros(8)
+        shift[:2] = offset
+        for track in self.tracks:
+            track.x, track.p = moved_state(gain, shift, track.x, track.p)
+            track.filter_at_last = moved_state(gain, shift, *track.filter_at_last)
+            track.observations = [
+                Observation(moved_box(o.box, linear, offset), o.time) for o in track.observations
+            ]
 
     def above_weak(self, rows: FloatArray, valid: list[bool]) -> list[int]:
         """The valid detections that are not ignored."""
@@ -344,11 +489,7 @@ class ReferenceEngine:
             track.x, track.p = predict(track.x, track.p, dt, self.q_pos * s2, self.q_vel * s2)
         else:
             track.x[:4] += track.x[4:] * dt
-        # A size stops at the minimum and stops shrinking.
-        for size in (2, 3):
-            if track.x[size] < MIN_SIZE:
-                track.x[size] = MIN_SIZE
-                track.x[size + 4] = max(track.x[size + 4], 0.0)
+        clamp_sizes(track.x)
 
     def match(self, rows: FloatArray, level: dict[int, int]) -> dict[int, int]:
         """Run the stages. Returns ``{track position: detection row}``.
@@ -563,6 +704,7 @@ class ReferenceEngine:
         """Remove all tracks and forget the time. Ids and stats continue."""
         self.tracks = []
         self.time = None
+        self.kept = None
 
     def stats(self) -> tuple[int, int, int, int, int, int, int]:
         """Frames, skipped, invalid, ignored, started, evicted and refused."""

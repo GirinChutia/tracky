@@ -18,12 +18,14 @@
 //!
 //! After warm-up nothing allocates, unless a frame is larger than any before it.
 
+mod camera;
 mod engine;
 mod error;
 mod input;
 mod plan;
 mod stage;
 
+pub use camera::CameraInput;
 pub use engine::{Engine, Frame, Options, Output, Stats};
 pub use error::Error;
 pub use plan::{

@@ -9,6 +9,7 @@
 
 use pyo3::prelude::*;
 
+mod camera;
 mod engine;
 #[cfg(feature = "testing")]
 mod testing;
@@ -24,11 +25,16 @@ mod _core {
     use pyo3::prelude::*;
 
     #[pymodule_export]
+    use crate::camera::PyCameraMotion;
+    #[pymodule_export]
     use crate::engine::PyEngine;
 
     #[cfg(feature = "testing")]
     #[pymodule_export]
-    use crate::testing::{_testing_assign, _testing_filter, _testing_overlap};
+    use crate::testing::{
+        _testing_assign, _testing_corner_scores, _testing_downsample, _testing_filter,
+        _testing_least_squares, _testing_overlap, _testing_shrink,
+    };
 
     #[pymodule_export]
     #[allow(non_upper_case_globals)]

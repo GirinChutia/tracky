@@ -305,9 +305,9 @@ Each milestone starts only after the previous one passes its gate.
 
 ### M4: Oriented boxes and moving cameras, release v0.3
 - [ ] Oriented overlap, angle filtering, and all motion-only presets on oriented boxes
-- [ ] Camera motion from our own optical flow and robust fitting
-- [ ] Supplied camera matrices
-- [ ] Preset: `botsort` without appearance
+- [x] Camera motion from our own optical flow and robust fitting
+- [x] Supplied camera matrices
+- [x] Preset: `botsort` without appearance
 
 **Gate:** oriented overlap matches the reference, including wraparound. Camera motion improves HOTA on moving-camera videos and changes static ones by less than 0.2.
 

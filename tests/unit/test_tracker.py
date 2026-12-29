@@ -324,9 +324,9 @@ def test_reserved_names() -> None:
     subject = tracker()
     with pytest.raises(NotImplementedError, match=r"v0.2"):
         subject.reconfigure(max_unseen_s=1)
-    for name in ("camera", "embeddings"):
-        with pytest.raises(TypeError):
-            subject.update(dets(), **{name: None})
+    # `camera` is an argument now (see test_camera.py); `embeddings` is still reserved.
+    with pytest.raises(TypeError):
+        subject.update(dets(), embeddings=None)
 
 
 def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:

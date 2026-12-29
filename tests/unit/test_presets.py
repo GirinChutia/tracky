@@ -35,6 +35,24 @@ def test_sort() -> None:
     )
 
 
+def test_botsort() -> None:
+    assert presets.botsort() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        stages=[
+            Match(dets="strong", min_similarity=0.2),
+            Match(dets="weak", min_similarity=0.2),
+        ],
+        lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
+        same_class=True,
+    )
+
+
+def test_botsort_without_a_camera_is_bytetrack_with_a_higher_bar() -> None:
+    # The only difference is the level above which an unmatched detection starts a track.
+    assert presets.botsort() == presets.bytetrack(new_track_score=0.7)
+    assert presets.botsort().scores.new_track != presets.bytetrack().scores.new_track
+
+
 def test_bytetrack() -> None:
     assert presets.bytetrack() == Config(
         scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.6),
@@ -87,6 +105,23 @@ def test_sfsort() -> None:
         motion=Stationary(),
         lifecycle=Lifecycle(max_unseen_s=1.0, edge_margin=0.1, edge_unseen_s=0.7),
     )
+
+
+def test_botsort_options() -> None:
+    config = presets.botsort(
+        strong_score=0.5,
+        weak_score=0.2,
+        new_track_score=0.8,
+        min_iou=0.3,
+        confirm_hits=2,
+        max_unseen_s=2,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.5, weak=0.2, new_track=0.8)
+    assert [s.min_similarity for s in config.stages] == [0.3, 0.3]
+    assert config.lifecycle == Lifecycle(confirm_hits=2, max_unseen_s=2)
+    assert config.same_class is False
+    assert len(presets.botsort(weak_score=0.6).stages) == 1
 
 
 def test_ocsort_options() -> None:
@@ -241,9 +276,9 @@ def test_unknown_option_message() -> None:
 
 
 def test_unknown_preset() -> None:
-    allowed = "bytetrack, cbiou, ocsort, sfsort, sort"
-    with pytest.raises(ConfigError, match=rf"unknown preset 'botsort'\. Allowed: {allowed}"):
-        Tracker("botsort")
+    allowed = "botsort, bytetrack, cbiou, ocsort, sfsort, sort"
+    with pytest.raises(ConfigError, match=rf"unknown preset 'deepsort'\. Allowed: {allowed}"):
+        Tracker("deepsort")
 
 
 def test_options_need_a_preset_name() -> None:

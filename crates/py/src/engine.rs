@@ -8,8 +8,8 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
-    ConstantVelocity, Direction, Engine, Error, Lifecycle, Motion, Options, Output, Plan,
-    ScoreLevels, Spec, Stage, Term,
+    CameraInput, ConstantVelocity, Direction, Engine, Error, Lifecycle, Motion, Options, Output,
+    Plan, ScoreLevels, Spec, Stage, Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -210,12 +210,15 @@ impl PyEngine {
     }
 
     /// Track one frame of `[N, 6]` detections at `time` seconds, which must be
-    /// given exactly if the engine has no `fps`.
+    /// given exactly if the engine has no `fps`. `camera` is the `[2, 3]` matrix from
+    /// the previous call to this one, or None.
+    #[pyo3(signature = (dets, time, camera=None))]
     fn update<'py>(
         &self,
         py: Python<'py>,
         dets: PyReadonlyArrayDyn<'py, f32>,
         time: Option<f64>,
+        camera: Option<PyReadonlyArrayDyn<'py, f64>>,
     ) -> PyResult<OutputTuple<'py>> {
         let shape = dets.shape();
         if shape.len() != 2 || shape[1] != 6 {
@@ -256,7 +259,27 @@ impl PyEngine {
             }
         };
         let size = engine.tracks().len() + dets.shape()[0];
-        let frame = engine.load(dets.as_slice()?, time).map_err(value_error)?;
+        // The shape is checked by the engine, after the time, so a frame with a bad
+        // time reports the time. Any memory layout is read in order.
+        let (shape, values) = match &camera {
+            None => (Vec::new(), Vec::new()),
+            Some(matrix) => {
+                let shape = matrix.shape().to_vec();
+                let values = if shape == [2, 3] {
+                    matrix.as_array().iter().copied().collect()
+                } else {
+                    Vec::new()
+                };
+                (shape, values)
+            }
+        };
+        let input = camera.is_some().then_some(CameraInput {
+            shape: &shape,
+            values: &values,
+        });
+        let frame = engine
+            .load(dets.as_slice()?, time, input)
+            .map_err(value_error)?;
         *count += 1;
         // The array is read; other threads may now change it.
         drop(dets);

@@ -71,6 +71,21 @@ pub enum Error {
     TimeNotFinite { time: f64 },
     /// The timestamp does not move forward.
     TimeNotAfter { time: f64, previous: f64 },
+    /// `camera` is not a `[2, 3]` array. `ndim` counts its dimensions and `dims`
+    /// holds its first two sizes, 0 where there are none.
+    CameraShape { ndim: usize, dims: [usize; 2] },
+    /// A value of `camera` is not finite.
+    CameraValue { value: f64 },
+    /// `a * d - b * c` of `camera` is not above 0: the image would be mirrored or
+    /// flattened.
+    CameraDeterminant { value: f64 },
+    /// A stretch of `camera` outside its range. `axis` is `"x"` or `"y"`.
+    CameraStretch { axis: &'static str, value: f64 },
+    /// `tx` or `ty` of `camera` beyond its range.
+    CameraShift { name: &'static str, value: f64 },
+    /// The matrices of skipped frames since the last tracked frame, multiplied
+    /// together, leave their range.
+    CameraCombined,
     /// A box with a non-finite or huge coordinate, or without positive size.
     InvalidBox { row: usize, values: [f32; 4] },
     /// A score outside 0 to 1.
@@ -199,6 +214,38 @@ impl fmt::Display for Error {
                 f,
                 "timestamp {time:?} is not after the previous frame at {previous:?}. \
                  Use Tracker(..., on_bad_time='skip') to skip such frames"
+            ),
+            Self::CameraShape { ndim, dims } => {
+                if ndim == 2 {
+                    write!(
+                        f,
+                        "camera must have shape [2, 3], got [{}, {}]",
+                        dims[0], dims[1]
+                    )
+                } else {
+                    write!(f, "camera must have shape [2, 3], got {ndim} dimensions")
+                }
+            }
+            Self::CameraValue { value } => {
+                write!(f, "camera must hold finite numbers, got {value:?}")
+            }
+            Self::CameraDeterminant { value } => write!(
+                f,
+                "camera must not mirror or collapse the image: a*d - b*c must be above 0, \
+                 got {value:?}"
+            ),
+            Self::CameraStretch { axis, value } => write!(
+                f,
+                "camera stretch {axis} must be between 0.01 and 100, got {value:?}"
+            ),
+            Self::CameraShift { name, value } => write!(
+                f,
+                "camera {name} must be between -1000000 and 1000000, got {value:?}"
+            ),
+            Self::CameraCombined => f.write_str(
+                "camera: the skipped frames since the last tracked frame combine to a matrix \
+                 outside the limits, so this frame is refused and changes nothing. Send \
+                 camera=None to track with the motion kept so far, or call reset()",
             ),
             Self::InvalidBox { row, values } => {
                 write!(f, "dets[{row}] is not a valid box: {values:?}. {DROP}")

@@ -63,9 +63,9 @@ We have not measured other machines yet. To measure yours, see the
 ## Status
 
 Early development: settings and names may still change between versions. The
-[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has the
-`sort`, `bytetrack`, `ocsort`, `cbiou` and `sfsort` trackers, for upright boxes and without appearance matching
-or camera motion compensation.
+[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has six
+trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort` and `botsort`, for upright boxes. It has camera motion
+compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has no appearance matching.
 
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 

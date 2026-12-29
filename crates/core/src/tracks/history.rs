@@ -2,6 +2,7 @@
 //!
 //! Nothing here costs anything for a storage made by [`Tracks::new`].
 
+use super::camera::{Affine, move_box};
 use super::{Column, MIN_SIZE, Tracks, at_least_min, clamp_size, predict_box};
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
@@ -41,6 +42,16 @@ impl History {
         let count = self.count[row] as usize;
         assert!(k < count.min(self.depth), "observation {k} is not stored");
         self.slots[row * self.depth + (count - 1 - k) % self.depth]
+    }
+}
+
+impl History {
+    /// Move every stored observation by the camera. Slots that are not used yet are
+    /// moved as well; nothing reads them.
+    pub(super) fn move_by(&mut self, m: &Affine) {
+        for observation in &mut self.slots {
+            observation.bbox = move_box(observation.bbox, m);
+        }
     }
 }
 
@@ -145,6 +156,19 @@ fn state_of(c: &Coord, row: usize) -> [f32; 5] {
         c.p_pp[row],
         c.p_pv[row],
         c.p_vv[row],
+    ]
+}
+
+/// `cx, cy, w, h` of a box in `f64`. A centre in `f32` rounds by up to 3e-5 px near 1000
+/// px, and a velocity over a gap of tens of microseconds turns that into px/s, so a
+/// velocity is taken from these.
+fn measured64([x1, y1, x2, y2]: [f32; 4]) -> [f64; 4] {
+    let (x1, y1, x2, y2) = (f64::from(x1), f64::from(y1), f64::from(x2), f64::from(y2));
+    [
+        f64::midpoint(x1, x2),
+        f64::midpoint(y1, y2),
+        x2 - x1,
+        y2 - y1,
     ]
 }
 
@@ -259,15 +283,16 @@ impl Tracks {
             let row = row as usize;
             let k = steps.min(self.history.count[row] as usize - 1);
             let (new, old) = (self.history.get(row, 0), self.history.get(row, k));
-            let (to, from) = (measured(new.bbox), measured(old.bbox));
+            let (to, from) = (measured64(new.bbox), measured64(old.bbox));
             let time = new.time - old.time;
             let coords = [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h];
             for (i, c) in coords.into_iter().enumerate() {
-                c.pos[row] = if i < 2 { to[i] } else { to[i].max(MIN_SIZE) };
+                let pos = to[i] as f32;
+                c.pos[row] = if i < 2 { pos } else { pos.max(MIN_SIZE) };
                 c.vel[row] = if k == 0 {
                     0.0
                 } else {
-                    (f64::from(to[i] - from[i]) / time) as f32
+                    ((to[i] - from[i]) / time) as f32
                 };
             }
         }
@@ -432,6 +457,25 @@ mod tests {
         t.w.vel[0] = -100.0;
         t.advance(1.0);
         assert_eq!((t.w().pos[0], t.w().vel[0]), (MIN_SIZE, 0.0));
+    }
+
+    /// The velocity over a gap of 15 microseconds comes from exact centres. Centres
+    /// rounded to `f32` near 500 px are off by up to 3e-5 px, which this gap turns into
+    /// several px/s.
+    #[test]
+    fn velocity_over_a_short_gap_comes_from_exact_centres() {
+        let (old, new) = (
+            [521.2304, 289.032, 605.4408, 400.7007],
+            [522.963, 289.3935, 607.1734, 401.0621],
+        );
+        let (old_time, new_time) = (8.1, 8.100_015_361);
+        let mut t = Tracks::with_history(1, 2, false);
+        t.add(old, 0.9, 0, 0, old_time, NOISE).unwrap();
+        t.observe(&[0], one(new).as_ref(), &[0], new_time);
+        t.follow(&[0], 1);
+        let centre = |b: [f32; 4]| f64::midpoint(f64::from(b[0]), f64::from(b[2]));
+        let expected = (centre(new) - centre(old)) / (new_time - old_time);
+        assert_eq!(t.cx().vel[0], expected as f32);
     }
 
     /// A replay is the same as tracking the virtual detections frame by frame.

@@ -39,8 +39,8 @@ class Tracker:
     """Tracks the objects of one video stream.
 
     Args:
-        config: a `Config`, or the name of a preset: ``"bytetrack"``, ``"cbiou"``,
-            ``"ocsort"``, ``"sfsort"`` or ``"sort"``.
+        config: a `Config`, or the name of a preset: ``"botsort"``, ``"bytetrack"``,
+            ``"cbiou"``, ``"ocsort"``, ``"sfsort"`` or ``"sort"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
@@ -70,6 +70,25 @@ class Tracker:
         min_iou: float = 0.3,
         confirm_hits: int = 2,
         max_unseen_s: float = 0.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["botsort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float = 0.7,
+        min_iou: float = 0.2,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
         same_class: bool = True,
     ) -> None: ...
 
@@ -241,6 +260,7 @@ class Tracker:
         boxes: npt.ArrayLike | None = None,
         scores: npt.ArrayLike | None = None,
         class_ids: npt.ArrayLike | None = None,
+        camera: npt.ArrayLike | None = None,
     ) -> Tracks:
         """Track one frame.
 
@@ -260,10 +280,20 @@ class Tracker:
             boxes: ``[N, 4]``, instead of ``dets``: x1, y1, x2, y2 in pixels.
             scores: ``[N]``, 0 to 1.
             class_ids: ``[N]``, whole numbers. 0 if not given.
+            camera: the ``[2, 3]`` matrix ``[[a, b, tx], [c, d, ty]]`` from the frame
+                of the previous call to this one, in pixels. A point ``(x, y)`` of the
+                previous frame is at ``(a x + b y + tx, c x + d y + ty)`` in this one,
+                so a pan has ``tx`` and ``ty``, a zoom has ``a`` and ``d``, and a turn
+                has ``b`` and ``c``. Tracks are moved by it before they are predicted.
+                ``None``, the default, means the camera did not move. Nothing is
+                computed for it then. Any array of numbers works. The ``botsort`` preset
+                is built for moving cameras. The matrix of a skipped frame is kept for
+                the next one.
 
         Raises:
             ValueError: bad input or a bad time. Nothing changes then.
         """
+        matrix = None if camera is None else _camera(camera)
         rounded = None
         if (
             type(dets) is np.ndarray
@@ -279,7 +309,9 @@ class Tracker:
         else:
             array, rounded = _convert(dets, boxes, scores, class_ids)
         try:
-            return Tracks(self._engine.update(array, timestamp))
+            if matrix is None:
+                return Tracks(self._engine.update(array, timestamp))
+            return Tracks(self._engine.update(array, timestamp, matrix))
         except OverflowError:
             raise ValueError("timestamp must be finite, got a number too large for that") from None
         except ValueError as error:
@@ -410,6 +442,20 @@ def _compile(
         edge_unseen_s=config.lifecycle.edge_unseen_s,
         image_size=image_size,
     )
+
+
+def _camera(value: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """The camera matrix as float64. The engine checks its shape and values."""
+    try:
+        array = np.asarray(value)
+    except ValueError as error:  # ragged, such as [[1, 0, 0], [0, 1]]
+        raise ValueError(f"camera must be a [2, 3] array of numbers, got {value!r}") from error
+    if array.dtype.kind not in "fiu":
+        raise ValueError(
+            f"camera must hold numbers, got dtype {array.dtype}. "
+            "Pass a [2, 3] array such as [[a, b, tx], [c, d, ty]]"
+        )
+    return np.asarray(array, dtype=np.float64)
 
 
 def _numbers(name: str, value: npt.ArrayLike) -> npt.NDArray[Any]:

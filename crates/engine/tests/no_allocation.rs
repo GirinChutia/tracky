@@ -9,7 +9,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
-use common::{KALMAN, scene, spec, stage, with_options};
+use common::{KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{ConstantVelocity, Direction, Motion, Options, Spec, Term, dets, states};
 
 thread_local! {
@@ -120,17 +120,30 @@ fn check(s: &Spec) {
         rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
     }
     let mut engine = with_options(s, options);
+    // A camera on every frame: a pan, then a zoom on the second call, which is skipped
+    // and keeps its matrix for the next frame.
+    let pans = [
+        Matrix::new([1.0, 0.0, 1.5, 0.0, 1.0, -0.5]),
+        Matrix::new([1.0, 0.0, -2.0, 0.0, 1.0, 0.25]),
+    ];
+    let zoom = Matrix::new([1.01, 0.0, 0.0, 0.0, 0.99, 0.0]);
     // Warm-up is one full run, so every buffer has met its largest frame.
     for (f, rows) in frames.iter().enumerate() {
-        engine.update(rows, f as f64 / 30.0).unwrap();
+        let time = f as f64 / 30.0;
+        engine
+            .update(rows, time, Some(pans[f % 2].input()))
+            .unwrap();
+        engine.update(rows, time, Some(zoom.input())).unwrap();
     }
     engine.reset();
 
     for (f, rows) in frames.iter().enumerate() {
         let time = f as f64 / 30.0;
         let before = allocations();
-        engine.update(rows, time).unwrap();
-        engine.update(rows, time).unwrap();
+        engine
+            .update(rows, time, Some(pans[f % 2].input()))
+            .unwrap();
+        engine.update(rows, time, Some(zoom.input())).unwrap();
         assert_eq!(allocations() - before, 0, "frame {f}");
     }
     let stats = engine.stats();

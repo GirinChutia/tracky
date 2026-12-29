@@ -94,6 +94,11 @@ mypy_path = ["python", "tests", "."]
 files = ["python/tracky", "tests/reference", "benchmarks", "tools"]
 explicit_package_bases = true
 
+# Only benchmarks/camera_accuracy.py reads images, so Pillow is not in the dev group.
+[[tool.mypy.overrides]]
+module = "PIL.*"
+ignore_missing_imports = true
+
 [tool.pytest]
 minversion = "9.0"
 testpaths = ["tests", "benchmarks/tests"]
