@@ -1,0 +1,215 @@
+"""Config classes: what they accept, how they store it and what they reject."""
+
+# Test helpers pass values of many types through.
+# ruff: noqa: ANN401
+
+import ast
+import dataclasses
+import inspect
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pytest
+
+import tracky
+from tracky import (
+    Config,
+    ConfigError,
+    ConstantVelocity,
+    IoU,
+    Lifecycle,
+    Match,
+    Score,
+    ScoreLevels,
+    config,
+)
+
+ONE_LEVEL = ScoreLevels(strong=0.5, weak=0.5)
+
+
+def valid_config(**changes: Any) -> Config:
+    return Config(**{"stages": [Match()], "scores": ONE_LEVEL} | changes)
+
+
+def test_defaults() -> None:
+    assert ScoreLevels() == ScoreLevels(strong=0.6, weak=0.1, new_track=0.6)
+    assert Match() == Match(
+        dets="strong",
+        tracks=("tentative", "confirmed", "lost"),
+        similarity=IoU(buffer=0.0),
+        min_similarity=0.2,
+    )
+    assert Lifecycle() == Lifecycle(confirm_hits=1, max_unseen_s=1.0, max_tracks=1000)
+    assert ConstantVelocity() == ConstantVelocity(
+        position_noise=0.25,
+        velocity_noise=1.0,
+        detection_noise=0.05,
+        start_position_noise=0.1,
+        start_velocity_noise=2.0,
+    )
+    assert valid_config().same_class is True
+
+
+def test_new_track_follows_strong() -> None:
+    assert ScoreLevels(strong=0.8).new_track == 0.8
+    assert ScoreLevels(strong=0.8, new_track=0.9).new_track == 0.9
+
+
+@pytest.mark.parametrize(
+    "cls", [Config, ScoreLevels, Match, Lifecycle, ConstantVelocity, IoU, Score]
+)
+def test_frozen_and_slotted(cls: type) -> None:
+    value = valid_config() if cls is Config else cls()
+    assert not hasattr(value, "__dict__")
+    for field in dataclasses.fields(value):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(value, field.name, getattr(value, field.name))
+
+
+@pytest.mark.parametrize("cls", [Config, ScoreLevels, Match, Lifecycle, ConstantVelocity])
+def test_keyword_only(cls: type) -> None:
+    parameters = inspect.signature(cls).parameters.values()
+    assert all(p.kind is p.KEYWORD_ONLY for p in parameters)
+
+
+def test_iou_buffer_may_be_positional() -> None:
+    assert IoU(0.3) == IoU(buffer=0.3)
+
+
+def test_every_class_and_field_is_documented() -> None:
+    classes = [n for n in ast.parse(inspect.getsource(config)).body if isinstance(n, ast.ClassDef)]
+    assert len(classes) >= 8
+    for node in classes:
+        assert ast.get_docstring(node), node.name
+        for before, after in zip(node.body, [*node.body[1:], None], strict=True):
+            if isinstance(before, ast.AnnAssign):
+                value = after.value if isinstance(after, ast.Expr) else None
+                documented = isinstance(value, ast.Constant) and isinstance(value.value, str)
+                assert documented, f"{node.name}.{ast.unparse(before.target)}"
+
+
+def test_ints_and_numpy_numbers_are_stored_as_plain_numbers() -> None:
+    levels = ScoreLevels(strong=1, weak=np.float32(0.5))
+    assert [type(v) for v in (levels.strong, levels.weak, levels.new_track)] == [float] * 3
+    lifecycle = Lifecycle(confirm_hits=np.int64(3), max_unseen_s=2, max_tracks=np.int32(5))
+    assert type(lifecycle.confirm_hits) is type(lifecycle.max_tracks) is int
+    assert type(lifecycle.max_unseen_s) is float
+    assert Lifecycle(max_unseen_s=2) == Lifecycle(max_unseen_s=2.0)
+
+
+def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
+    stage = Match(tracks=["lost", "tentative"])
+    assert stage.tracks == ("tentative", "lost")
+    built = valid_config(stages=[stage])
+    assert built.stages == (stage,)
+    assert hash(built) == hash(valid_config(stages=(stage,)))
+
+
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        (lambda: ScoreLevels(strong=1.5), "ScoreLevels.strong must be between 0 and 1, got 1.5"),
+        (lambda: ScoreLevels(weak=-0.1), "ScoreLevels.weak must be between 0 and 1, got -0.1"),
+        (lambda: ScoreLevels(strong=True), "ScoreLevels.strong must be a number, got True"),
+        (lambda: ScoreLevels(strong=np.True_), "ScoreLevels.strong must be a number"),
+        (lambda: ScoreLevels(strong="0.5"), "ScoreLevels.strong must be a number, got '0.5'"),
+        (lambda: ScoreLevels(strong=float("nan")), "ScoreLevels.strong must be finite, got nan"),
+        (lambda: ScoreLevels(weak=0.7), "ScoreLevels.weak must not be above"),
+        (lambda: ScoreLevels(new_track=0.5), "ScoreLevels.new_track must not be below"),
+        (lambda: ScoreLevels(new_track=1.5), "ScoreLevels.new_track must be between 0 and 1"),
+        (lambda: IoU(-0.1), "IoU.buffer must be between 0 and 100, got -0.1"),
+        (lambda: IoU(float("inf")), "IoU.buffer must be finite"),
+        (lambda: Match(dets="all"), "Match.dets must be 'strong', 'weak' or 'any', got 'all'"),
+        (lambda: Match(tracks="lost"), "Match.tracks must be a list or tuple"),
+        (lambda: Match(tracks=()), "Match.tracks must hold one or more"),
+        (lambda: Match(tracks=("new",)), "Match.tracks must hold one or more"),
+        (lambda: Match(tracks=("lost", "lost")), "each once"),
+        (lambda: Match(similarity=0.5), "Match.similarity must be a Similarity"),
+        (lambda: Match(similarity=Score()), "Match.similarity needs exactly one IoU"),
+        (lambda: Match(similarity=Score() * Score()), "needs exactly one IoU"),
+        (lambda: Match(similarity=IoU() * IoU()), "needs exactly one IoU"),
+        (lambda: Match(similarity=IoU() * Score() * IoU()), "needs exactly one IoU"),
+        (lambda: Match(min_similarity=1.0), "Match.min_similarity must be at least 0 and below 1"),
+        (lambda: Match(min_similarity=-0.1), "Match.min_similarity must be at least 0"),
+        (lambda: Lifecycle(confirm_hits=0), "Lifecycle.confirm_hits must be between 1 and"),
+        (lambda: Lifecycle(confirm_hits=2.0), "Lifecycle.confirm_hits must be a whole number"),
+        (lambda: Lifecycle(confirm_hits=True), "Lifecycle.confirm_hits must be a whole number"),
+        (lambda: Lifecycle(max_tracks=0), "Lifecycle.max_tracks must be between 1 and"),
+        (lambda: Lifecycle(max_tracks=10**7), "Lifecycle.max_tracks must be between 1 and"),
+        (lambda: Lifecycle(max_unseen_s=-1), "Lifecycle.max_unseen_s must be at least 0"),
+        (lambda: Lifecycle(max_unseen_s=10**400), "Lifecycle.max_unseen_s must be finite"),
+        (lambda: ConstantVelocity(position_noise=-1), "ConstantVelocity.position_noise must be"),
+        (lambda: ConstantVelocity(detection_noise=0), "ConstantVelocity.detection_noise must be"),
+        (lambda: ConstantVelocity(start_position_noise=0), "start_position_noise must be"),
+        (lambda: ConstantVelocity(velocity_noise=1e7), "ConstantVelocity.velocity_noise must be"),
+        (lambda: valid_config(stages=[]), "Config.stages must hold at least one Match"),
+        (lambda: valid_config(stages=Match()), "Config.stages must be a list or tuple"),
+        (lambda: valid_config(stages=[Match(), IoU()]), r"Config.stages\[1\] must be a Match"),
+        (lambda: valid_config(scores=None), "Config.scores must be a ScoreLevels"),
+        (lambda: valid_config(motion={}), "Config.motion must be a ConstantVelocity"),
+        (lambda: valid_config(lifecycle=1), "Config.lifecycle must be a Lifecycle"),
+        (lambda: valid_config(same_class=1), "Config.same_class must be a bool"),
+    ],
+    ids=range(41),
+)
+def test_rejects(build: Callable[[], object], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        build()
+
+
+def test_config_error_is_a_value_error() -> None:
+    assert issubclass(ConfigError, ValueError)
+
+
+def test_weak_level_needs_a_stage() -> None:
+    with pytest.raises(ConfigError) as error:
+        Config(stages=[Match()])
+    assert str(error.value) == (
+        "Config.scores has a weak level, but no stage matches weak detections. "
+        "Add Match(dets='weak') or set ScoreLevels.weak equal to strong"
+    )
+    Config(stages=[Match(dets="any")])
+    Config(stages=[Match(), Match(dets="weak")])
+
+
+def test_weak_stage_needs_a_weak_level() -> None:
+    with pytest.raises(ConfigError, match=r"stages\[1\] matches weak detections"):
+        valid_config(stages=[Match(), Match(dets="weak")])
+    valid_config(stages=[Match(dets="any")])
+
+
+@pytest.mark.parametrize(
+    ("state", "lifecycle"),
+    [("lost", Lifecycle(max_unseen_s=0)), ("tentative", Lifecycle(confirm_hits=1))],
+)
+def test_stage_needs_tracks_that_can_exist(state: str, lifecycle: Lifecycle) -> None:
+    stage = Match(tracks=(state,))
+    with pytest.raises(ConfigError, match=rf"stages\[0\] matches only {state} tracks"):
+        valid_config(stages=[stage], lifecycle=lifecycle)
+    valid_config(stages=[stage], lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=1))
+
+
+def test_products_work_in_any_order() -> None:
+    assert IoU(0.1) * Score() == Score() * IoU(0.1)
+    assert Match(similarity=Score() * IoU()) == Match(similarity=IoU() * Score())
+    longer = Score() * IoU() * Score()
+    assert longer == Score() * (Score() * IoU())
+    assert Match(similarity=longer).similarity == longer
+    assert repr(Score() * IoU(0.1)) == "IoU(buffer=0.1) * Score()"
+
+
+@pytest.mark.parametrize("other", [2, None, "score"])
+def test_product_with_other_things(other: object) -> None:
+    with pytest.raises(TypeError):
+        IoU() * other  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("name", ["calibrate", "Custom"])
+def test_later_names_raise(name: str) -> None:
+    with pytest.raises(AttributeError, match=r"comes in v0.2"):
+        getattr(tracky, name)
+
+
+def test_exports() -> None:
+    assert all(hasattr(tracky, name) for name in tracky.__all__)

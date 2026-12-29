@@ -2,21 +2,60 @@
 
 Fast, configurable object tracking for Python.
 
-tracky is a 2D multi-object tracker with a Rust core and a Python API.
+tracky is a 2D multi-object tracker with a Rust core and a Python API. You give
+it the boxes that your object detector finds in each video frame, and it gives each
+object an id that stays the same from frame to frame. It works with any detector,
+because it only reads boxes, scores and class numbers.
+
+tracky is not published yet. You have to [build it from source](#install).
+
+```python
+import numpy as np
+import tracky
+
+tracker = tracky.Tracker("bytetrack", fps=30)
+for frame in range(3):
+    # One row per detection: x1, y1, x2, y2, score, class
+    x = 100 + 5 * frame
+    dets = np.array([[x, 50, x + 40, 130, 0.9, 0]], dtype=np.float32)
+    tracks = tracker.update(dets)
+    print(tracks.ids, tracks.boxes.shape)
+```
+
+```text
+[1] (1, 4)
+[1] (1, 4)
+[1] (1, 4)
+```
+
+## Install
+
+You need Rust 1.85 or newer and Python 3.11 or newer. Get a copy of the source,
+and in its top folder run:
+
+```sh
+python -m venv .venv
+source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install .
+```
+
+## Guides
+
+- [Quickstart](docs/quickstart.md): input, output, time and common problems.
+- [Configuration](docs/config.md): what each setting does, and which one to change.
 
 ## Status
 
-Early development. **There is no tracker yet.** The Rust building blocks
-(box overlap, motion filter, matching and track storage) work and are tested, but
-the Python package only installs and reports its version. Nothing is published to
-PyPI or crates.io.
+Early development. The `sort` and `bytetrack` trackers work. The default motion
+settings are provisional until they have been tuned on real videos, so tracking
+results may change when the defaults do. Nothing is published to PyPI or
+crates.io.
 
 The plan is in [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Build and test
 
-You need Rust 1.85 or newer, [uv](https://docs.astral.sh/uv/) and Python 3.11 or
-newer.
+For work on tracky itself you also need [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv venv

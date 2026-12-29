@@ -3,7 +3,7 @@
 > **Name:** `tracky` (unregistered on PyPI and crates.io on 2026-12-28)
 > **License:** `MIT OR Apache-2.0`
 > **Stack:** Rust core, Python API (PyO3 + maturin)
-> **Status:** draft for approval. Replaces v1.
+> **Status:** approved, M2 in progress. Replaces v1. The v0.1 API is fixed in `decisions/0002-python-api.md`.
 
 ## 1. Goal
 
@@ -47,7 +47,7 @@ ByteTrack, OC-SORT, BoT-SORT and the rest are presets: named configs for this en
 ```python
 import tracky
 
-tracker = tracky.Tracker("bytetrack", lost_after_s=2.0)
+tracker = tracky.Tracker("bytetrack", max_unseen_s=2.0)
 tracks = tracker.update(dets, timestamp=t)      # dets: [N, 6]
 ```
 
@@ -55,15 +55,15 @@ tracks = tracker.update(dets, timestamp=t)      # dets: [N, 6]
 
 ```python
 config = tracky.Config(
+    scores=tracky.ScoreLevels(strong=0.6, weak=0.1),
     motion=tracky.ConstantVelocity(),
     stages=[
-        tracky.Match(tracks="confirmed", dets="strong",
-                     similarity=tracky.IoU(buffer=0.1) * tracky.Score(), min_similarity=0.2),
-        tracky.Match(tracks="recent", dets="weak",
-                     similarity=tracky.IoU(), min_similarity=0.5),
+        tracky.Match(dets="strong", similarity=tracky.IoU(buffer=0.1) * tracky.Score(),
+                     min_similarity=0.2),
+        tracky.Match(dets="weak", tracks=("confirmed",), min_similarity=0.5),
     ],
-    lifecycle=tracky.Lifecycle(confirm_hits=2, lost_after_s=1.0),
-    per_class={2: {"lost_after_s": 3.0}},
+    lifecycle=tracky.Lifecycle(confirm_hits=2, max_unseen_s=1.0),
+    per_class={2: {"max_unseen_s": 3.0}},       # from v0.2
 )
 tracker = tracky.Tracker(config)
 ```
@@ -72,7 +72,7 @@ tracker = tracky.Tracker(config)
 
 ```python
 def same_lane(tracks, dets, pairs):             # pairs: [K, 2]
-    return (lane(tracks.box[pairs[:, 0]]) == lane(dets.box[pairs[:, 1]])).astype("f4")
+    return (lane(tracks.boxes[pairs[:, 0]]) == lane(dets.boxes[pairs[:, 1]])).astype("f4")
 
 tracky.Match(..., similarity=tracky.IoU() * tracky.Custom(same_lane))
 ```
@@ -154,7 +154,7 @@ To claim "fastest", publish a benchmark anyone can rerun: same detections, one t
 
 - Separate arrays (`boxes=, scores=, class_ids=`) are also accepted. Embeddings are always a separate `[N, D]` array.
 - **Angles** are in radians, counter-clockwise as seen in the image, and normalized to `[-pi/2, pi/2)`. A box turned by 180 degrees is the same box, and so is one turned by 90 degrees with `w` and `h` swapped. Motion and matching handle both.
-- **Invalid boxes** (NaN, infinite, zero or negative size) raise an error. `invalid="drop"` removes them and counts them in the stats.
+- **Invalid detections** raise an error. `invalid="drop"` removes them and counts them in the stats. `decisions/0002-python-api.md` lists what counts as invalid.
 
 ### 4.2 Output
 
@@ -162,11 +162,11 @@ To claim "fastest", publish a benchmark anyone can rerun: same detections, one t
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | `i64` | never reused by the same tracker |
-| `box` | `f32 [M, 4 or 5]` | filtered box |
-| `score`, `class_id` | `f32`, `i32` | from the latest matched detection |
+| `ids` | `i64` | never reused by the same tracker |
+| `boxes` | `f32 [M, 4 or 5]` | filtered box |
+| `scores`, `class_ids` | `f32`, `i32` | from the latest matched detection |
 | `det_index` | `i32` | row in this frame's input; `-1` if not matched this frame |
-| `state` | `u8` | tentative, confirmed or lost |
+| `states` | `u8` | tentative, confirmed or lost |
 | `age_s`, `unseen_s` | `f32` | seconds since the track started and since it was last matched |
 
 By default only confirmed tracks matched in this frame are returned. `include=` adds the others.
@@ -182,7 +182,7 @@ By default only confirmed tracks matched in this frame are returned. `include=` 
 
 - State is stored as separate `f32` arrays per field (SoA). Input is read without an intermediate copy, then unpacked into that layout.
 - `max_tracks` caps memory. When full, the longest-unseen lost track is removed first, and the stats count it.
-- The Python lock is released only after inputs are safely read, so another thread changing the array can't corrupt a frame.
+- The Python lock is released only for large frames (1,000 or more detections and tracks together). Taking it back from a busy thread costs milliseconds, far more than a small frame. It is released only after inputs are safely read, so another thread changing the array can't corrupt a frame.
 - One tracker serves one stream and rejects simultaneous `update()` calls.
 - The same input and config give the same output on the same platform, for any thread count.
 
@@ -268,14 +268,30 @@ Each milestone starts only after the previous one passes its gate.
 | 500 | 0.076 ms | 0.108 ms |
 
 ### M2: Configurable engine, release v0.1
-- [ ] Config types, validation, TOML/JSON, `explain()`
-- [ ] Plan compiler and match stages
-- [ ] Input, output and time contracts from section 4
-- [ ] Presets: `sort`, `bytetrack`
+- [x] Config types, validation, TOML/JSON, `explain()`
+- [x] Plan compiler and match stages
+- [x] Input, output and time contracts from section 4
+- [x] Presets: `sort`, `bytetrack`
 - [ ] Accuracy setup with TrackEval
-- [ ] Quick start and config guide
+- [x] Quick start and config guide
 
 **Gate:** meets the speed targets in 3.2, the 5% rule in 2.5, and the fuzz and soak tests.
+
+**Gate status (2026-12-29):** passed on the M5. Not yet run on Linux or Windows. The accuracy setup is still open, and with it the motion noise defaults, which are placeholders until they are tuned.
+
+- Speed: full `bytetrack` from Python, slower of two benchmark runs. p99 stayed below 1.5x the median.
+
+| Boxes | Median | Target |
+|---|---:|---:|
+| 30 | 0.0027 ms | 0.02 ms |
+| 100 | 0.0072 ms | 0.05 ms |
+| 200 | 0.016 ms | 0.10 ms |
+| 500 | 0.048 ms | 0.40 ms |
+
+- The engine is 1.4% to 2.9% slower than a hand-written `bytetrack`; the limit is 5%.
+- Against the Python reference: 2.0 million random frames without a mismatch, apart from 28 frames where two matchings were equally good to within `f32` rounding.
+- Fuzz tests pass. The soak test's 100,000 frames stay within its 1 MB growth limit.
+- Known limit: after a gap of many seconds, `f32` loses precision in the filter. With process noise it recovers. Without any, boxes can stay off by a few percent of their size.
 
 ### M3: Full configurability, release v0.2
 - [ ] Python and Rust custom blocks

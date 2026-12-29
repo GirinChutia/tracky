@@ -1,0 +1,129 @@
+//! Reading a frame of detections into one array per field.
+
+// The checks use `&` on purpose: a branch per comparison would stop the loop
+// from vectorising.
+#![allow(clippy::needless_bitwise_bool, clippy::manual_range_contains)]
+
+use tracky_core::boxes::Boxes;
+
+use crate::error::Error;
+
+/// Largest coordinate, in pixels, in absolute value.
+pub(crate) const LARGEST_COORDINATE: f32 = 1e6;
+/// Largest class in absolute value: every whole `f32` up to here is exact.
+const LARGEST_CLASS: f32 = 16_777_216.0;
+
+/// The detections of one frame, without the invalid ones.
+#[derive(Debug, Default)]
+pub(crate) struct Detections {
+    pub(crate) boxes: Boxes,
+    pub(crate) score: Vec<f32>,
+    pub(crate) class_id: Vec<i32>,
+    /// Input row of each detection. Only filled if some were dropped.
+    source: Vec<u32>,
+    pub(crate) dropped: usize,
+}
+
+impl Detections {
+    pub(crate) fn len(&self) -> usize {
+        self.score.len()
+    }
+
+    /// Row of detection `i` in the input.
+    pub(crate) fn source(&self, i: usize) -> i32 {
+        if self.dropped == 0 {
+            i as i32
+        } else {
+            self.source[i] as i32
+        }
+    }
+
+    /// Replace the contents with `rows`, flat rows of
+    /// `x1, y1, x2, y2, score, class_id`.
+    pub(crate) fn read(&mut self, rows: &[f32], drop_invalid: bool) -> Result<(), Error> {
+        let n = rows.len() / 6;
+        if rows.len() % 6 != 0 || i32::try_from(n).is_err() {
+            return Err(Error::Shape { values: rows.len() });
+        }
+        let Boxes { x1, y1, x2, y2 } = &mut self.boxes;
+        for v in [&mut *x1, y1, x2, y2, &mut self.score] {
+            v.resize(n, 0.0);
+        }
+        self.class_id.resize(n, 0);
+        self.dropped = 0;
+
+        let (x1, y1) = (&mut x1[..n], &mut y1[..n]);
+        let (x2, y2) = (&mut x2[..n], &mut y2[..n]);
+        let score = &mut self.score[..n];
+        let class_id = &mut self.class_id[..n];
+        // No branch per row: nearly every frame is wholly valid.
+        let mut all_valid = true;
+        for (i, row) in rows.chunks_exact(6).enumerate().take(n) {
+            let row: &[f32; 6] = row.try_into().expect("chunks of 6");
+            [x1[i], y1[i], x2[i], y2[i], score[i]] = [row[0], row[1], row[2], row[3], row[4]];
+            class_id[i] = row[5] as i32;
+            all_valid &= valid_box(row) & valid_score(row[4]) & valid_class(row[5]);
+        }
+        if all_valid {
+            Ok(())
+        } else {
+            self.sort_out(rows, drop_invalid)
+        }
+    }
+
+    /// The rare case of a frame with invalid rows: name the first, or drop all.
+    #[cold]
+    fn sort_out(&mut self, rows: &[f32], drop_invalid: bool) -> Result<(), Error> {
+        self.source.clear();
+        for (row, values) in rows.chunks_exact(6).enumerate() {
+            let values: &[f32; 6] = values.try_into().expect("chunks of 6");
+            let [x1, y1, x2, y2, score, class] = *values;
+            let error = if !valid_box(values) {
+                Error::InvalidBox {
+                    row,
+                    values: [x1, y1, x2, y2],
+                }
+            } else if !valid_score(score) {
+                Error::InvalidScore { row, score }
+            } else if !valid_class(class) {
+                Error::InvalidClass { row, class }
+            } else {
+                let kept = self.source.len();
+                let b = &mut self.boxes;
+                [b.x1[kept], b.y1[kept], b.x2[kept], b.y2[kept]] = [x1, y1, x2, y2];
+                self.score[kept] = score;
+                self.class_id[kept] = class as i32;
+                self.source.push(row as u32);
+                continue;
+            };
+            if !drop_invalid {
+                return Err(error);
+            }
+        }
+        let kept = self.source.len();
+        self.dropped = rows.len() / 6 - kept;
+        let b = &mut self.boxes;
+        for v in [&mut b.x1, &mut b.y1, &mut b.x2, &mut b.y2, &mut self.score] {
+            v.truncate(kept);
+        }
+        self.class_id.truncate(kept);
+        Ok(())
+    }
+}
+
+// The comparisons are all false for NaN, so no separate finiteness test.
+
+fn valid_box(&[x1, y1, x2, y2, _, _]: &[f32; 6]) -> bool {
+    let near = |v: f32| v.abs() <= LARGEST_COORDINATE;
+    (x2 > x1) & (y2 > y1) & near(x1) & near(y1) & near(x2) & near(y2)
+}
+
+fn valid_score(score: f32) -> bool {
+    (score >= 0.0) & (score <= 1.0)
+}
+
+fn valid_class(class: f32) -> bool {
+    #[allow(clippy::float_cmp)] // Exact: is it a whole number?
+    let whole = class.trunc() == class;
+    whole & (class.abs() <= LARGEST_CLASS)
+}

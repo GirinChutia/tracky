@@ -251,6 +251,26 @@ def test_command_line_run_and_list(
         main(["run", "--scene", "nope"])
 
 
+@pytest.mark.parametrize("name", ["tracky-bytetrack", "tracky-sort"])
+def test_tracky_adapters_track(name: str) -> None:
+    adapter = REGISTRY.get(name)
+    assert REGISTRY.unavailable_reason(name) is None
+    assert adapter.version
+    update = adapter.create(CONFIG)
+    dets = np.array([[0, 0, 10, 10, 1, 0]], dtype=np.float32)
+    assert [len(update(dets, t, None)) for t in (0.5, 0.6)][1] == 1  # type: ignore[arg-type]
+
+
+def test_long_names_stay_out_of_the_next_column(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["run", "--adapter", "tracky-bytetrack", "--scene", "empty", "--repeats", "1"]
+    assert main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    header = next(line for line in lines if line.startswith("adapter"))
+    row = next(line for line in lines if line.startswith("tracky-bytetrack"))
+    assert row.split()[:2] == ["tracky-bytetrack", "empty"]
+    assert header.index("scene") == row.index("empty")
+
+
 def test_example_tracker_keeps_ids() -> None:
     tracker = GreedyIouTracker()
     dets = np.array([[0, 0, 10, 10, 1, 0], [50, 50, 60, 60, 1, 0]], dtype=np.float32)

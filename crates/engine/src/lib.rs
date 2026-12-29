@@ -1,4 +1,25 @@
 //! The tracking engine of tracky.
 //!
-//! This crate will hold the config compiler, match stages, track lifecycle,
-//! track state and the stream pool. It is empty until milestone M2.
+//! A [`Plan`] is built once from a [`Spec`]: it checks every value and resolves
+//! what can be resolved before the first frame. An [`Engine`] owns a plan, the
+//! tracks and all buffers, and runs one frame at a time:
+//!
+//! predict, split detections by score, match stage by stage, correct, apply the
+//! life cycle, start new tracks, write the output.
+//!
+//! A frame is taken in two steps. [`Engine::load`] checks the input and copies
+//! it into the engine; a rejected input changes nothing. [`Frame::run`] then
+//! tracks it. Splitting them lets a caller release its hold on the input
+//! before the work starts. [`Engine::update`] does both.
+//!
+//! After warm-up nothing allocates, unless a frame is larger than any before it.
+
+mod engine;
+mod error;
+mod input;
+mod plan;
+mod stage;
+
+pub use engine::{Engine, Frame, Options, Output, Stats};
+pub use error::Error;
+pub use plan::{Lifecycle, Motion, Plan, ScoreLevels, Spec, Stage, Term, dets, states};

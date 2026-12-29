@@ -1,0 +1,349 @@
+"""The tracker: checks and converts input, and runs the native engine."""
+
+from collections.abc import Sequence
+from typing import Any, Literal, cast, overload
+
+import numpy as np
+import numpy.typing as npt
+
+from tracky import _core
+from tracky.config import Config, ConfigError, _number
+from tracky.presets import PRESETS
+from tracky.tracks import Stats, Tracks
+
+__all__ = ["Tracker"]
+
+Invalid = Literal["raise", "drop"]
+OnBadTime = Literal["raise", "skip"]
+Include = Sequence[Literal["tentative", "lost"]]
+
+_FLOAT32 = np.dtype(np.float32)
+_DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
+_STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
+_TERM_KINDS = {"IoU": 0, "Score": 1}
+# The largest float32 below 1. A higher limit would round to 1, and a similarity is
+# above one exactly if it is above the other.
+_HIGHEST_MIN_SIMILARITY = 1 - 2**-24
+
+
+class Tracker:
+    """Tracks the objects of one video stream.
+
+    Args:
+        config: a `Config`, or the name of a preset, ``"bytetrack"`` or ``"sort"``.
+        fps: frames per second, above 0. With it, call `update` for every frame,
+            including empty ones, and pass no timestamps.
+        invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
+        on_bad_time: ``"raise"`` on a timestamp that does not advance, or ``"skip"``
+            that frame.
+        include: states returned besides confirmed: ``"tentative"``, ``"lost"``.
+        **options: the preset's keyword arguments, only with a preset name. See
+            `tracky.presets`.
+
+    Raises:
+        ConfigError: an unknown preset or option, or a value that is not allowed.
+    """
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["sort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        min_score: float = 0.5,
+        min_iou: float = 0.3,
+        confirm_hits: int = 2,
+        max_unseen_s: float = 0.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["bytetrack"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float | None = None,
+        min_iou: float = 0.2,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    # A Config, or a name only known at run time. No options: with `**options`
+    # here a misspelt option would pass the type check through this overload.
+    @overload
+    def __init__(
+        self,
+        config: Config | str,
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+    ) -> None: ...
+
+    def __init__(
+        self,
+        config: Config | str,
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        **options: Any,
+    ) -> None:
+        """Compile the config into a native engine."""
+        preset = None
+        if isinstance(config, str):
+            preset, config = config, _from_preset(config, options)
+        elif not isinstance(cast(object, config), Config):
+            raise ConfigError(f"config must be a Config or a preset name, got {config!r}")
+        elif options:
+            raise ConfigError(
+                f"option {next(iter(options))!r} needs a preset name. "
+                "To change a Config, use dataclasses.replace"
+            )
+        if fps is not None:
+            fps = _number("fps", fps, 0.0)
+            if fps == 0:
+                raise ConfigError("fps must be above 0, got 0")
+        if invalid not in ("raise", "drop"):
+            raise ConfigError(f"invalid must be 'raise' or 'drop', got {invalid!r}")
+        if on_bad_time not in ("raise", "skip"):
+            raise ConfigError(f"on_bad_time must be 'raise' or 'skip', got {on_bad_time!r}")
+        states = (include,) if isinstance(include, str) else tuple(include)
+        if isinstance(include, str) or any(s not in ("tentative", "lost") for s in states):
+            raise ConfigError(
+                "include must hold only 'tentative' and 'lost' (confirmed tracks are always "
+                f"returned), got {include!r}"
+            )
+        self._config = config
+        self._preset = preset
+        self._fps = fps
+        self._invalid = invalid
+        self._on_bad_time = on_bad_time
+        self._include = tuple(s for s in _STATE_BITS if s in states)
+        self._engine = _compile(config, self._include, invalid, on_bad_time, fps)
+
+    @property
+    def config(self) -> Config:
+        """The config in use, with every value resolved."""
+        return self._config
+
+    @property
+    def stats(self) -> Stats:
+        """Counts since the tracker was created."""
+        return Stats(*self._engine.stats())
+
+    def update(
+        self,
+        dets: npt.ArrayLike | None = None,
+        timestamp: float | None = None,
+        *,
+        boxes: npt.ArrayLike | None = None,
+        scores: npt.ArrayLike | None = None,
+        class_ids: npt.ArrayLike | None = None,
+    ) -> Tracks:
+        """Track one frame.
+
+        Pass either ``dets`` or ``boxes`` and ``scores``. A contiguous ``float32``
+        array is the fast path; other number types and layouts are converted. The
+        input is not modified.
+
+        With ``fps``, the frame's time is ``frame_index / fps``. The index starts at
+        0 and advances each time this returns. A call that raises does not count,
+        so after skipping a bad frame, pass an empty one in its place.
+
+        Args:
+            dets: ``[N, 6]``: x1, y1, x2, y2 (pixels), score (0 to 1), class (a
+                whole number).
+            timestamp: seconds, later than the previous frame's. Required without
+                ``fps``, not allowed with it.
+            boxes: ``[N, 4]``, instead of ``dets``: x1, y1, x2, y2 in pixels.
+            scores: ``[N]``, 0 to 1.
+            class_ids: ``[N]``, whole numbers. 0 if not given.
+
+        Raises:
+            ValueError: bad input or a bad time. Nothing changes then.
+        """
+        rounded = None
+        if (
+            type(dets) is np.ndarray
+            and dets.dtype is _FLOAT32
+            and dets.ndim == 2
+            and dets.shape[1] == 6
+            and dets.flags.aligned
+            and boxes is None
+            and scores is None
+            and class_ids is None
+        ):
+            array = dets
+        else:
+            array, rounded = _convert(dets, boxes, scores, class_ids)
+        try:
+            return Tracks(self._engine.update(array, timestamp))
+        except OverflowError:
+            raise ValueError("timestamp must be finite, got a number too large for that") from None
+        except ValueError as error:
+            # The engine saw NaN for a class that float32 would have rounded.
+            if rounded is None or not str(error).startswith(f"dets[{rounded[0]}] "):
+                raise
+            raise ValueError(
+                f"dets[{rounded[0]}] has class {rounded[1]!r}, which is not a whole number of "
+                "at most 16777216. Use Tracker(..., invalid='drop') to ignore such boxes"
+            ) from None
+
+    def reset(self) -> None:
+        """Forget all tracks and the time, for a new video. Ids and stats continue."""
+        self._engine.reset()
+
+    def explain(self) -> str:
+        """The whole pipeline as text, marking what differs from the preset."""
+        from tracky._explain import explain  # noqa: PLC0415 (not needed to track)
+
+        time = "timestamp on every call" if self._fps is None else f"fps = {self._fps}"
+        return explain(
+            self._config,
+            self._preset,
+            {
+                "time": time,
+                "invalid": self._invalid,
+                "on_bad_time": self._on_bad_time,
+                "include": ", ".join(self._include) or "none",
+            },
+        )
+
+    def reconfigure(self, **options: object) -> None:
+        """Not in v0.1.
+
+        Raises:
+            NotImplementedError: always.
+        """
+        raise NotImplementedError("reconfigure() comes in v0.2. Create a new Tracker instead")
+
+
+def _from_preset(name: str, options: dict[str, Any]) -> Config:
+    preset = PRESETS.get(name)
+    if preset is None:
+        raise ConfigError(f"unknown preset {name!r}. Allowed: {', '.join(PRESETS)}")
+    allowed = preset.__kwdefaults__ or {}
+    for option in options:
+        if option not in allowed:
+            raise ConfigError(
+                f"unknown option {option!r} for preset {name!r}. Allowed: {', '.join(allowed)}"
+            )
+    return preset(**options)
+
+
+def _compile(
+    config: Config, include: tuple[str, ...], invalid: str, on_bad_time: str, fps: float | None
+) -> "_core._Engine":
+    motion = config.motion
+    stages = []
+    for stage in config.stages:
+        terms = getattr(stage.similarity, "terms", (stage.similarity,))
+        stages.append(
+            (
+                _DETECTION_BITS[stage.dets],
+                sum(_STATE_BITS[s] for s in stage.tracks),
+                [(_TERM_KINDS[type(t).__name__], getattr(t, "buffer", 0.0)) for t in terms],
+                min(stage.min_similarity, _HIGHEST_MIN_SIMILARITY),
+            )
+        )
+    assert config.scores.new_track is not None
+    return _core._Engine(
+        strong=config.scores.strong,
+        weak=config.scores.weak,
+        new_track=config.scores.new_track,
+        motion=(
+            motion.position_noise,
+            motion.velocity_noise,
+            motion.detection_noise,
+            motion.start_position_noise,
+            motion.start_velocity_noise,
+        ),
+        stages=stages,
+        confirm_hits=config.lifecycle.confirm_hits,
+        max_unseen_s=config.lifecycle.max_unseen_s,
+        max_tracks=config.lifecycle.max_tracks,
+        same_class=config.same_class,
+        include=sum(_STATE_BITS[s] for s in include),
+        drop_invalid=invalid == "drop",
+        skip_bad_time=on_bad_time == "skip",
+        fps=fps,
+    )
+
+
+def _numbers(name: str, value: npt.ArrayLike) -> npt.NDArray[Any]:
+    array = np.asarray(value)
+    if array.dtype.kind not in "fiu":
+        raise ValueError(f"{name} must hold numbers, got dtype {array.dtype}")
+    return array
+
+
+def _shaped(name: str, value: npt.ArrayLike, columns: int) -> npt.NDArray[Any]:
+    """``[N, columns]``; an empty 1D input such as ``[]`` counts as no rows."""
+    array = _numbers(name, value)
+    if array.shape == (0,):
+        return array.reshape(0, columns)
+    if array.ndim != 2 or array.shape[1] != columns:
+        raise ValueError(f"{name} must have shape [N, {columns}], got {array.shape}")
+    return array
+
+
+def _column(name: str, value: npt.ArrayLike, rows: int) -> npt.NDArray[Any]:
+    array = _numbers(name, value)
+    if array.shape != (rows,):
+        raise ValueError(f"{name} must have shape [{rows}], one per box, got {array.shape}")
+    return array
+
+
+def _convert(
+    dets: npt.ArrayLike | None,
+    boxes: npt.ArrayLike | None,
+    scores: npt.ArrayLike | None,
+    class_ids: npt.ArrayLike | None,
+) -> tuple[npt.NDArray[np.float32], tuple[int, float] | None]:
+    """The input as ``[N, 6]`` float32.
+
+    A class that float32 would round is never a valid one, but could round to one,
+    so it becomes NaN and the engine rejects or drops it. The second result is then
+    the first such row and its class.
+    """
+    # Too large for float32 becomes infinite, which the engine rejects.
+    with np.errstate(over="ignore"):
+        if dets is not None:
+            if boxes is not None or scores is not None or class_ids is not None:
+                raise ValueError("pass either dets or boxes=, scores= and class_ids=, not both")
+            given = _shaped("dets", dets, 6)
+            classes = given[:, 5]
+            array = np.asarray(given, dtype=np.float32)
+        else:
+            if boxes is None or scores is None:
+                raise ValueError("update() needs dets, or boxes= and scores=")
+            corners = _shaped("boxes", boxes, 4)
+            rows = len(corners)
+            array = np.zeros((rows, 6), dtype=np.float32)
+            array[:, :4] = corners
+            array[:, 4] = _column("scores", scores, rows)
+            classes = array[:, 5]
+            if class_ids is not None:
+                classes = _column("class_ids", class_ids, rows)
+                array[:, 5] = classes
+    changed = (array[:, 5] != classes) & ~np.isnan(array[:, 5])
+    if not changed.any():
+        return array, None
+    # A float32 input cannot get here, so this never writes to the caller's array.
+    row = int(changed.argmax())
+    value = classes[row].item()
+    array[changed, 5] = np.nan
+    return array, (row, value)

@@ -9,17 +9,22 @@
 
 use pyo3::prelude::*;
 
+mod engine;
 #[cfg(feature = "testing")]
 mod testing;
 
 /// The `tracky._core` extension module.
 ///
-/// `gil_used = false` declares the module safe without the GIL. It has no
-/// shared mutable state. Recheck this before adding any.
+/// `gil_used = false` declares the module safe without the GIL. Its only shared
+/// mutable state is inside `_Engine`, behind a lock. Recheck this before adding
+/// any.
 #[pymodule(gil_used = false)]
 mod _core {
     use numpy::{PyArray1, PyReadonlyArray1, PyUntypedArrayMethods};
     use pyo3::prelude::*;
+
+    #[pymodule_export]
+    use crate::engine::PyEngine;
 
     #[cfg(feature = "testing")]
     #[pymodule_export]

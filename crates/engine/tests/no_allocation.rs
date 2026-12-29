@@ -1,0 +1,103 @@
+//! After warm-up, a frame must not touch the heap.
+
+// A counting global allocator cannot be written without `unsafe`.
+#![allow(unsafe_code)]
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::hint::black_box;
+
+use common::{scene, spec, stage, with_options};
+use tracky_engine::{Options, Term, dets, states};
+
+thread_local! {
+    /// Allocations made by this thread. Constant initialisers and no
+    /// destructor, so reading it inside the allocator cannot allocate.
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+fn count() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+}
+
+// SAFETY: every call is passed on unchanged to the system allocator.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: same contract as this function.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: same contract as this function.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count();
+        // SAFETY: same contract as this function.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: same contract as this function.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn allocations() -> usize {
+    ALLOCATIONS.with(Cell::get)
+}
+
+#[test]
+fn frames_do_not_allocate_after_warm_up() {
+    let before = allocations();
+    drop(black_box(Vec::<u8>::with_capacity(1)));
+    assert!(allocations() > before, "the counter does not count");
+
+    // Everything that needs a buffer: subsets, factors, classes, several
+    // stages, eviction, refusal, dropped rows and both sizes of overlap.
+    let mut s = spec();
+    s.stages[0].similarity = vec![Term::Iou { buffer: 0.2 }, Term::Score];
+    s.stages
+        .push(stage(dets::STRONG | dets::WEAK, states::LOST, 0.1));
+    s.lifecycle.confirm_hits = 3;
+    s.lifecycle.max_tracks = 150;
+    let options = Options {
+        include: states::TENTATIVE | states::LOST,
+        drop_invalid: true,
+        skip_bad_time: true,
+    };
+    let mut frames = scene(1, 200, 200, 3);
+    for rows in frames.iter_mut().step_by(5) {
+        rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+    }
+    let mut engine = with_options(&s, options);
+    // Warm-up is one full run, so every buffer has met its largest frame.
+    for (f, rows) in frames.iter().enumerate() {
+        engine.update(rows, f as f64 / 30.0).unwrap();
+    }
+    engine.reset();
+
+    for (f, rows) in frames.iter().enumerate() {
+        let time = f as f64 / 30.0;
+        let before = allocations();
+        engine.update(rows, time).unwrap();
+        engine.update(rows, time).unwrap();
+        assert_eq!(allocations() - before, 0, "frame {f}");
+    }
+    let stats = engine.stats();
+    assert!(
+        stats.tracks_evicted > 0 && stats.tracks_refused > 0,
+        "{stats:?}"
+    );
+    assert!(stats.invalid_boxes > 0 && stats.skipped_frames > 0);
+}

@@ -1,0 +1,333 @@
+# Quickstart
+
+This guide is for you if you have detections from an object detector and want
+each object to keep the same id across video frames. You need Python and NumPy.
+First [install tracky from source](../README.md#install).
+
+The Python examples run in order, as one program.
+
+## Input
+
+A detector finds boxes in one frame at a time. Give tracky one array per frame,
+with one row per box:
+
+| Column | Meaning |
+|---|---|
+| 0, 1 | `x1`, `y1`: top left corner, in pixels |
+| 2, 3 | `x2`, `y2`: bottom right corner, in pixels |
+| 4 | score (the detector's confidence), 0 to 1 |
+| 5 | class, a whole number |
+
+The shape is `[N, 6]`. `N` can be 0. A contiguous `float32` array is used as it
+is. Other number types and layouts are converted. tracky never changes your array.
+
+## Your first tracker
+
+```python
+import numpy as np
+import tracky
+
+tracker = tracky.Tracker("bytetrack", fps=30)
+
+dets = np.array(
+    [
+        [100, 50, 140, 130, 0.9, 0],
+        [300, 60, 360, 200, 0.8, 2],
+    ],
+    dtype=np.float32,
+)
+tracks = tracker.update(dets)
+```
+
+Call `update` once for each frame, in order. It returns the tracks seen in that
+frame. A track is one object followed over time.
+
+`"bytetrack"` is a preset, a ready-made set of settings. The other preset is
+`"sort"`. [Configuration](config.md) explains both.
+
+## Read the results
+
+As arrays, with one entry per track:
+
+```python
+print(tracks.ids)
+print(tracks.class_ids)
+print(tracks.boxes)
+```
+
+```text
+[1 2]
+[0 2]
+[[100.  50. 140. 130.]
+ [300.  60. 360. 200.]]
+```
+
+Or one track at a time:
+
+```python
+for track in tracks:
+    print(track.id, track.class_id, track.state, track.box.tolist())
+```
+
+```text
+1 0 confirmed [100.0, 50.0, 140.0, 130.0]
+2 2 confirmed [300.0, 60.0, 360.0, 200.0]
+```
+
+| Array | In a loop | Meaning |
+|---|---|---|
+| `ids` | `id` | starts at 1 and is never reused by the same tracker |
+| `boxes` | `box` | `x1, y1, x2, y2`, smoothed by the tracker, so not exactly your input box |
+| `scores` | `score` | score of the latest detection matched to the track |
+| `class_ids` | `class_id` | class of that detection |
+| `det_index` | `det_index` | row of this frame's input, or -1 |
+| `states` | `state` | 0, 1, 2 in the array; `tentative`, `confirmed`, `lost` in a loop |
+| `age_s` | `age_s` | seconds since the track started |
+| `unseen_s` | `unseen_s` | seconds since the track was last matched |
+
+Ids can have gaps. A track that never gets confirmed still uses up a number.
+
+A `Tracks` result keeps its own arrays. Later calls do not change them.
+
+## Match results to your detections
+
+Tracks come in id order, not in the order of your input, and some detections have
+no track. Use `det_index` to find the input row behind each track. This is how
+you carry along data that tracky does not take, such as names, masks or
+keypoints.
+
+```python
+names = np.array(["bus", "person"])
+dets = np.array(
+    [
+        [301, 60, 361, 200, 0.8, 2],
+        [102, 50, 142, 130, 0.9, 0],
+    ],
+    dtype=np.float32,
+)
+tracks = tracker.update(dets)
+print(tracks.ids)
+print(tracks.det_index)
+print(names[tracks.det_index])
+```
+
+```text
+[1 2]
+[1 0]
+['person' 'bus']
+```
+
+A `det_index` of -1 means the track was not matched in this frame. That only
+happens if you ask for [lost tracks](#show-lost-tracks). NumPy reads -1 as "the
+last row", so filter those out first with `tracks.det_index >= 0`.
+
+## Time
+
+The tracker needs to know how much time passed between frames. It uses this to
+predict where each object has moved, and to decide when to forget an object.
+There are two ways, and you must pick one. There is no default, because a wrong
+guess would give wrong results without any error.
+
+**A fixed frame rate.** Pass `fps`, as above. Then call `update` for every frame,
+also the empty ones and the ones where the detector found nothing. Each call
+moves time forward by `1 / fps`. If you skip a call, the tracker thinks no time
+passed.
+
+```python
+empty = np.zeros((0, 6), dtype=np.float32)
+tracks = tracker.update(empty)
+print(len(tracks))
+```
+
+```text
+0
+```
+
+**Timestamps.** Leave out `fps` and pass the time of each frame in seconds. Use
+this for live cameras, which may drop frames, and for video with a changing frame
+rate. Only the differences between timestamps matter.
+
+```python
+live = tracky.Tracker("bytetrack")
+live.update(dets, timestamp=10.00)
+tracks = live.update(dets, timestamp=10.20)  # five frames were dropped
+print(tracks.ids, tracks.age_s.round(2))
+```
+
+```text
+[1 2] [0.2 0.2]
+```
+
+Each timestamp must be later than the one before. Otherwise `update` raises an
+error. With `Tracker(..., on_bad_time="skip")` it skips that frame instead,
+returns no tracks and counts it in `stats.skipped_frames`.
+
+With `fps`, a call that raises an error does not count as a frame. If you catch
+the error and move on, pass an empty array in place of the bad frame.
+
+## Convert your detector's output
+
+Plain NumPy is enough. Here are the common cases.
+
+Boxes given as centre and size, `cx, cy, w, h`:
+
+```python
+xywh = np.array([[120.0, 90.0, 40.0, 80.0]])
+centre, size = xywh[:, :2], xywh[:, 2:]
+boxes = np.hstack([centre - size / 2, centre + size / 2])
+print(boxes)
+```
+
+```text
+[[100.  50. 140. 130.]]
+```
+
+Boxes given as top left corner and size, `x, y, w, h`:
+
+```python
+xywh = np.array([[100.0, 50.0, 40.0, 80.0]])
+boxes = np.hstack([xywh[:, :2], xywh[:, :2] + xywh[:, 2:]])
+print(boxes)
+```
+
+```text
+[[100.  50. 140. 130.]]
+```
+
+Separate arrays for boxes, scores and classes need no joining. `class_ids` is
+optional and is 0 if you leave it out.
+
+```python
+scores = np.array([0.9])
+class_ids = np.array([0])
+converted = tracky.Tracker("bytetrack", fps=30)
+tracks = converted.update(boxes=boxes, scores=scores, class_ids=class_ids)
+print(tracks.ids)
+```
+
+```text
+[1]
+```
+
+If your boxes are fractions of the image (0 to 1), multiply `x` by the image
+width and `y` by the image height. If your scores are percentages, divide them by
+100.
+
+tracky also takes anything that `np.asarray` can read, including many tensors
+held in CPU memory. A tensor on a GPU, or one that records gradients, has to be
+turned into a plain CPU array first. In PyTorch that is
+`tensor.detach().cpu().numpy()`.
+
+## Invalid input
+
+A detection is invalid if:
+
+- a value is NaN or infinite,
+- `x2 <= x1` or `y2 <= y1`,
+- a coordinate is beyond 1,000,000 pixels in either direction,
+- the score is outside 0 to 1, or
+- the class is not a whole number of at most 16,777,216 in size.
+
+By default `update` raises `ValueError` and nothing changes. The message names the
+first bad row.
+
+```python
+bad = np.array([[100, 50, 90, 130, 0.9, 0]], dtype=np.float32)
+try:
+    converted.update(bad)
+except ValueError as error:
+    print(error)
+```
+
+```text
+dets[0] is not a valid box: [100.0, 50.0, 90.0, 130.0]. Use Tracker(..., invalid='drop') to ignore such boxes
+```
+
+With `invalid="drop"` the tracker leaves bad rows out and counts them.
+`det_index` still refers to the rows of the array you passed.
+
+```python
+forgiving = tracky.Tracker("bytetrack", fps=30, invalid="drop")
+tracks = forgiving.update(np.vstack([bad, [100, 50, 140, 130, 0.9, 0]]))
+print(tracks.det_index, forgiving.stats.invalid_boxes)
+```
+
+```text
+[1] 1
+```
+
+An array with the wrong shape always raises.
+
+## Show lost tracks
+
+When an object is not found in a frame, its track becomes lost. The tracker keeps
+it for a while (1 second in `bytetrack`) in case the object returns. Lost tracks
+are left out of the results unless you ask for them.
+
+```python
+shown = tracky.Tracker("bytetrack", fps=30, include=("lost",))
+shown.update(np.array([[100, 50, 140, 130, 0.9, 0]], dtype=np.float32))
+tracks = shown.update(empty)
+for track in tracks:
+    print(track.id, track.state, track.det_index, round(track.unseen_s, 3))
+```
+
+```text
+1 lost -1 0.033
+```
+
+The box of a lost track is a prediction, not something the detector saw.
+
+`include` can also hold `"tentative"`: new tracks that have not yet been matched
+often enough to be confirmed. `sort` has these, and `bytetrack` has them only if
+you set `confirm_hits` above 1.
+
+`sort` removes a track at its first miss, so it has no lost tracks unless you set
+`max_unseen_s` above 0.
+
+## One tracker per video
+
+A tracker remembers the objects of one video stream. Make one tracker for each
+video or camera. Do not feed frames from two videos into the same tracker.
+
+To reuse a tracker for a new video, call `reset()`. It forgets all tracks and the
+time. Ids and stats carry on, so ids stay unique across both videos.
+
+```python
+tracker.reset()
+tracks = tracker.update(dets)
+print(tracks.ids)
+```
+
+```text
+[3 4]
+```
+
+Different trackers can run in different threads. One tracker cannot be shared: a
+call made while another thread is inside the same tracker raises `RuntimeError`.
+
+## Find problems with stats
+
+`tracker.stats` counts what has happened since the tracker was created.
+
+```python
+print(forgiving.stats)
+```
+
+```text
+Stats(frames=1, skipped_frames=0, invalid_boxes=1, ignored_boxes=0, tracks_started=1, tracks_evicted=0, tracks_refused=0)
+```
+
+| Count | Meaning | If it is high, check |
+|---|---|---|
+| `frames` | frames processed | if it is lower than your frame count, frames are not reaching the tracker |
+| `skipped_frames` | frames with a time that did not move forward | your timestamps: repeated, out of order or in the wrong unit |
+| `invalid_boxes` | bad rows dropped with `invalid="drop"` | your box format, for example `x, y, w, h` passed as corners |
+| `ignored_boxes` | scores at or below the weak level (0.1 in `bytetrack`, 0.5 in `sort`) | the score column and the score settings |
+| `tracks_started` | new tracks, confirmed or not | far more than the objects in the video means ids keep changing, or false detections |
+| `tracks_evicted` | lost tracks removed to make room | `max_tracks` is too small |
+| `tracks_refused` | new tracks not created for lack of room | `max_tracks` is too small |
+
+The last two do not raise an error, so look at them if objects go missing in busy
+scenes. [Configuration](config.md#which-setting-to-change) lists symptoms and the
+settings that help.

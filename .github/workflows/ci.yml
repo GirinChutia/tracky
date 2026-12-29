@@ -109,7 +109,8 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
         python: ["3.11", "3.14"]
         include:
-          - { os: ubuntu-24.04, python: "3.12" }
+          # The one job that also runs the slow tests.
+          - { os: ubuntu-24.04, python: "3.12", slow: true }
           - { os: ubuntu-24.04, python: "3.13" }
           - { os: ubuntu-24.04, python: "3.14t" }
     runs-on: ${{ matrix.os }}
@@ -127,4 +128,4 @@ jobs:
       - run: uv pip install --group dev .
         env:
           MATURIN_PEP517_ARGS: --features testing
-      - run: pytest
+      - run: pytest -m "${{ matrix.slow && 'slow or not slow' || 'not slow' }}"

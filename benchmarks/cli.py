@@ -43,25 +43,35 @@ def _compare(args: argparse.Namespace) -> int:
         return 2
     for note in notes:
         print(f"note: {note}")
-    print(f"{'adapter':<14}{'scene':<14}{'old ms':>10}{'new ms':>10}{'change':>9}  verdict")
+    adapter_width = _column("adapter", [row.adapter for row in rows])
+    scene_width = _column("scene", [row.scene for row in rows])
+    header = f"{'adapter':<{adapter_width}}{'scene':<{scene_width}}"
+    print(f"{header}{'old ms':>10}{'new ms':>10}{'change':>9}  verdict")
     for row in rows:
         print(
-            f"{row.adapter:<14}{row.scene:<14}{row.old_ns / 1e6:>10.4f}"
+            f"{row.adapter:<{adapter_width}}{row.scene:<{scene_width}}{row.old_ns / 1e6:>10.4f}"
             f"{row.new_ns / 1e6:>10.4f}{row.change:>+9.1%}  {row.verdict}"
         )
     return int(any(row.verdict == "slower" for row in rows))
 
 
+def _column(title: str, values: Sequence[str]) -> int:
+    """Width of a left-aligned column that leaves a space after its longest entry."""
+    return max(14, *(len(value) + 2 for value in [title, *values]))
+
+
 def _list() -> int:
     registry = adapters.REGISTRY
     print("adapters:")
+    width = _column("", registry.names())
     for name in registry.names():
         reason = registry.unavailable_reason(name)
         status = f"unavailable ({reason})" if reason else registry.get(name).version
-        print(f"  {name:<14}{status}")
+        print(f"  {name:<{width}}{status}")
     print("scenes:")
+    width = _column("", list(scenes.PRESETS))
     for name, config in scenes.PRESETS.items():
-        print(f"  {name:<14}{config.n_objects} objects, {config.n_frames} frames")
+        print(f"  {name:<{width}}{config.n_objects} objects, {config.n_frames} frames")
     return 0
 
 
@@ -73,11 +83,13 @@ def _print_report(report: runner.Report) -> None:
         print(f"WARNING: {message}")
     titles = (("dets", 8), ("median ms", 11), ("p99 ms", 10), ("mean ms", 10), ("spread", 8))
     header = "".join(f"{title:>{width}}" for title, width in titles)
-    print(f"{'adapter':<14}{'scene':<14}{header}")
+    adapter_width = _column("adapter", [row["adapter"] for row in report["results"]])
+    scene_width = _column("scene", [row["scene"] for row in report["results"]])
+    print(f"{'adapter':<{adapter_width}}{'scene':<{scene_width}}{header}")
     for row in report["results"]:
         flag = "" if row["p99_reliable"] else "  p99 unreliable"
         print(
-            f"{row['adapter']:<14}{row['scene']:<14}"
+            f"{row['adapter']:<{adapter_width}}{row['scene']:<{scene_width}}"
             f"{report['scenes'][row['scene']]['mean_detections']:>8.1f}"
             f"{row['median_ns'] / 1e6:>11.4f}"
             f"{row['p99_ns'] / 1e6:>10.4f}{row['mean_ns'] / 1e6:>10.4f}"

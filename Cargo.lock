@@ -224,6 +224,9 @@ version = "0.0.1"
 [[package]]
 name = "tracky-engine"
 version = "0.0.1"
+dependencies = [
+ "tracky-core",
+]
 
 [[package]]
 name = "tracky-eval"
@@ -236,6 +239,7 @@ dependencies = [
  "numpy",
  "pyo3",
  "tracky-core",
+ "tracky-engine",
 ]
 
 [[package]]

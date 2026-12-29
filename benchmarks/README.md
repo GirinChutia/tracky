@@ -45,6 +45,9 @@ The `noop` adapter shows the cost of the harness itself. Times close to it say
 little, and its spread is high because of timer resolution. `greedy-iou` is an example that gives the rig work to do. It is not a
 tracker to compare against.
 
+`tracky-bytetrack` and `tracky-sort` are tracky's presets at their default
+settings, fed with each frame's timestamp. They ignore the camera matrix.
+
 `compare` marks a case `slower` only if all of these are true:
 
 1. The new median is more than the threshold above the old one.

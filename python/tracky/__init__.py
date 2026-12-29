@@ -1,5 +1,47 @@
-"""Fast, configurable object tracking for Python."""
+"""Fast, configurable object tracking for Python.
 
+``Tracker("bytetrack", fps=30).update(dets)`` with ``dets`` as ``[N, 6]``:
+x1, y1, x2, y2, score, class.
+"""
+
+from typing import TYPE_CHECKING, Never
+
+from tracky import presets
 from tracky._core import __version__
+from tracky.config import (
+    Config,
+    ConfigError,
+    ConstantVelocity,
+    IoU,
+    Lifecycle,
+    Match,
+    Score,
+    ScoreLevels,
+)
+from tracky.tracker import Tracker
+from tracky.tracks import Stats, Track, Tracks
 
-__all__ = ["__version__"]
+__all__ = [
+    "Config",
+    "ConfigError",
+    "ConstantVelocity",
+    "IoU",
+    "Lifecycle",
+    "Match",
+    "Score",
+    "ScoreLevels",
+    "Stats",
+    "Track",
+    "Tracker",
+    "Tracks",
+    "__version__",
+    "presets",
+]
+
+# Hidden from type checkers, which would otherwise accept any attribute name.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Never:
+        if name in ("Custom", "calibrate"):
+            raise AttributeError(f"tracky.{name} comes in v0.2")
+        raise AttributeError(f"module 'tracky' has no attribute {name!r}")

@@ -28,6 +28,7 @@ testing = ["dep:tracky-core"]
 numpy.workspace = true
 pyo3.workspace = true
 tracky-core = { path = "../core", optional = true }
+tracky-engine = { path = "../engine" }
 
 [lints]
 workspace = true
