@@ -48,3 +48,21 @@ features stay on when it is added.
 
 The Rust bindings need a Python 3.11 or newer interpreter at build time. Activate
 the virtual environment first, or set `PYO3_PYTHON`.
+
+## Release
+
+1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and add
+   a `## VERSION` section to `CHANGELOG.md`.
+2. Check that the crates listed in `THIRD_PARTY_NOTICES.md` match `Cargo.lock`.
+3. Run the similarity scan. Unpack the source of other trackers into one folder per
+   project, outside this repository and without reading it, then run
+   `python tools/similarity.py FOLDER`. Look only at our lines that it lists.
+   Rewrite anything that is more than a standard formula or boilerplate, and record
+   the result in `PROVENANCE.md`.
+4. Merge to `main`, and start the Release workflow by hand on `main`. It builds and
+   checks everything without publishing.
+5. Push the tag `vVERSION`. The same workflow then publishes to PyPI and creates the
+   GitHub release. A version on PyPI can never be replaced, only followed by a new one.
+
+Only files built by the workflow are published. PyPI trusts the workflow
+`release.yml` with the environment `pypi`, so there is no token.

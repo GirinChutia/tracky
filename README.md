@@ -7,7 +7,9 @@ it the boxes that your object detector finds in each video frame, and it gives e
 object an id that stays the same from frame to frame. It works with any detector,
 because it only reads boxes, scores and class numbers.
 
-tracky is not published yet. You have to [build it from source](#install).
+```sh
+pip install tracky
+```
 
 ```python
 import numpy as np
@@ -30,33 +32,47 @@ for frame in range(3):
 
 ## Install
 
-You need Rust 1.85 or newer and Python 3.11 or newer. Get a copy of the source,
-and in its top folder run:
+tracky needs Python 3.11 or newer, and installs NumPy if you do not have it. There
+are ready-made wheels for Linux (x86_64 and aarch64, glibc 2.28 or newer), macOS on
+Apple silicon and Windows (x86_64). On other systems pip builds tracky from source,
+which needs Rust 1.85 or newer.
 
-```sh
-python -m venv .venv
-source .venv/bin/activate    # Windows: .venv\Scripts\activate
-pip install .
-```
+## Speed
+
+Median time of one `update()` call with the `bytetrack` preset, called from Python
+on an Apple M5, one thread, synthetic scenes:
+
+| Boxes per frame | Time |
+|---:|---:|
+| 30 | 0.003 ms |
+| 100 | 0.007 ms |
+| 200 | 0.016 ms |
+| 500 | 0.048 ms |
+
+We have not measured other machines yet. To measure yours, see the
+[benchmarks](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md).
 
 ## Guides
 
-- [Quickstart](docs/quickstart.md): input, output, time and common problems.
-- [Configuration](docs/config.md): what each setting does, and which one to change.
-- [Accuracy](docs/accuracy.md): results on MOT17.
-- [Motion noise](docs/motion-noise.md): where the motion defaults come from, and
+- [Quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md): input, output, time and common problems.
+- [Configuration](https://github.com/GirinChutia/tracky/blob/main/docs/config.md): what each setting does, and which one to change.
+- [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md): results on MOT17.
+- [Motion noise](https://github.com/GirinChutia/tracky/blob/main/docs/motion-noise.md): where the motion defaults come from, and
   better ones for fixed cameras.
 
 ## Status
 
-Early development. The `sort` and `bytetrack` trackers work. Nothing is
-published to PyPI or crates.io.
+Early development: settings and names may still change between versions. The
+[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has the
+`sort` and `bytetrack` trackers, for upright boxes and without appearance matching
+or camera motion compensation.
 
-The plan is in [`docs/PLAN.md`](docs/PLAN.md).
+The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 
 ## Build and test
 
-For work on tracky itself you also need [uv](https://docs.astral.sh/uv/).
+For work on tracky itself you need Rust 1.85 or newer and
+[uv](https://docs.astral.sh/uv/). In a copy of the repository, run:
 
 ```sh
 uv venv
@@ -69,13 +85,13 @@ pytest
 Run `maturin develop` again after changing Rust code. Add `--release` before
 measuring speed.
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md) lists every check that a change must pass.
+[`CONTRIBUTING.md`](https://github.com/GirinChutia/tracky/blob/main/CONTRIBUTING.md) lists every check that a change must pass.
 
 ## Licence
 
-Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
-[MIT licence](LICENSE-MIT), at your option. See
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+Licensed under either of the [Apache License, Version 2.0](https://github.com/GirinChutia/tracky/blob/main/LICENSE-APACHE) or the
+[MIT licence](https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT), at your option. See
+[`THIRD_PARTY_NOTICES.md`](https://github.com/GirinChutia/tracky/blob/main/THIRD_PARTY_NOTICES.md) for bundled dependencies.
 
 Unless you say otherwise, any contribution you submit for inclusion in tracky, as
 defined in the Apache-2.0 licence, is dual licensed as above, without any extra

@@ -13,13 +13,29 @@ license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "The tracky authors" }]
 keywords = ["object-tracking", "multi-object-tracking", "computer-vision"]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Image Recognition",
     "Typing :: Typed",
 ]
 dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Documentation = "https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md"
+Source = "https://github.com/GirinChutia/tracky"
+Changelog = "https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md"
+Issues = "https://github.com/GirinChutia/tracky/issues"
 
 [dependency-groups]
 dev = [
@@ -75,7 +91,7 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 mypy_path = ["python", "tests", "."]
-files = ["python/tracky", "tests/reference", "benchmarks"]
+files = ["python/tracky", "tests/reference", "benchmarks", "tools"]
 explicit_package_bases = true
 
 [tool.pytest]

@@ -52,3 +52,12 @@ above were checked against the text of both papers.
 
 The papers and books for the core algorithms are cited from general knowledge of the
 methods. No source code of other trackers or solvers was consulted.
+
+## Similarity scans
+
+`tools/similarity.py` compares our code with that of other projects, without anyone
+reading theirs.
+
+| Version | Compared with | Result |
+|---|---|---|
+| 0.1.0 | 34 trackers, assignment solvers and filter libraries from PyPI, crates.io and GitHub, 2026-12-29 | 14 short stretches, the longest 74 tokens: the overlap formula, corner and centre conversions, argument parsing, imports and lists of array slices. Nothing to rewrite. As a check, the scan found 155 tokens in a row between two projects known to share code. |

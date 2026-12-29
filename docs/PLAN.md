@@ -3,7 +3,7 @@
 > **Name:** `tracky` (unregistered on PyPI and crates.io on 2026-12-28)
 > **License:** `MIT OR Apache-2.0`
 > **Stack:** Rust core, Python API (PyO3 + maturin)
-> **Status:** approved, M2 in progress. Replaces v1. The v0.1 API is fixed in `decisions/0002-python-api.md`.
+> **Status:** approved, M2 done, v0.1 being released. Replaces v1. The v0.1 API is fixed in `decisions/0002-python-api.md`.
 
 ## 1. Goal
 

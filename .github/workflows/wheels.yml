@@ -1,10 +1,9 @@
-# Builds and checks wheels. It does not publish them.
+# Builds and checks the wheels and the source archive. release.yml publishes them.
 name: Wheels
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
     paths:
       - ".github/workflows/wheels.yml"
@@ -14,12 +13,13 @@ on:
       - "python/**"
       - "pyproject.toml"
   workflow_dispatch:
+  workflow_call: # by release.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: wheels-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -99,4 +99,29 @@ jobs:
         with:
           name: wheel-${{ matrix.platform.name }}-py${{ matrix.python }}
           path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: uvx "maturin@$MATURIN_VERSION" sdist --out dist
+      - name: Build and test from the source archive
+        run: |
+          files=(dist/*.tar.gz)
+          sdist="$PWD/${files[0]}"
+          work="$(mktemp -d)"
+          cp tests/unit/test_package.py "$work/"
+          cd "$work"
+          uv venv --python 3.13 venv
+          uv pip install --python venv/bin/python pytest "$sdist"
+          venv/bin/python -m pytest -W error -p no:cacheprovider test_package.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
           if-no-files-found: error
