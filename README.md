@@ -6,8 +6,10 @@ tracky is a 2D multi-object tracker with a Rust core and a Python API.
 
 ## Status
 
-Early development. **There is no tracker yet.** The package only builds,
-installs and reports its version. Nothing is published to PyPI or crates.io.
+Early development. **There is no tracker yet.** The Rust building blocks
+(box overlap, motion filter, matching and track storage) work and are tested, but
+the Python package only installs and reports its version. Nothing is published to
+PyPI or crates.io.
 
 The plan is in [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -20,7 +22,7 @@ newer.
 uv venv
 source .venv/bin/activate    # Windows: .venv\Scripts\activate
 uv pip install --group dev
-maturin develop
+maturin develop --features testing    # the tests need this feature
 pytest
 ```
 

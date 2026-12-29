@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from importlib.metadata import version
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -37,6 +38,14 @@ def test_copy_array_returns_owned_copy(step: int) -> None:
 def test_copy_array_rejects_wrong_dtype() -> None:
     with pytest.raises(TypeError):
         _core._copy_array(np.zeros(3, dtype=np.float64))
+
+
+def test_wheel_has_no_testing_hooks() -> None:
+    # The wheel job copies this file alone into an empty directory. In a checkout
+    # the build may well have the `testing` feature.
+    if Path(__file__).with_name("test_core_matches_reference.py").exists():
+        pytest.skip("only checked against a wheel, away from the checkout")
+    assert not [name for name in dir(_core) if name.startswith("_testing")]
 
 
 def test_import_loads_no_heavy_modules() -> None:

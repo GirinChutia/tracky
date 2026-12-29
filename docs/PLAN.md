@@ -242,21 +242,30 @@ Each milestone starts only after the previous one passes its gate.
 ### M0: Foundations
 - [ ] Check `tracky` for trademark and GitHub conflicts, then reserve it on PyPI and crates.io
 - [x] Install Rust; set up the workspace, licenses, `PROVENANCE.md` and CI
-- [ ] Build wheels for Linux x86_64/aarch64, macOS arm64 and Windows; decide how to ship free-threaded wheels
+- [x] Build wheels for Linux x86_64/aarch64, macOS arm64 and Windows; decide how to ship free-threaded wheels
 - [x] Benchmark rig and synthetic scene generator
 - [x] Python reference versions of the filter, overlap and assignment
 
 **Gate:** an empty package installs from a wheel on every platform, and the benchmark rig gives repeatable results.
 
-**Gate status (2026-12-28):** open. The wheel is proven on macOS arm64 only; Linux and Windows need a first CI run. Repeatability needs a run on a quiet machine.
+**Gate status (2026-12-29):** passed. Wheels install and pass their test on every platform in CI. Three back-to-back benchmark runs on a quiet M5 stayed within 6.3% in every scene, with no false "slower" verdict. The name check and registration above are still open; they don't block M1.
 
 ### M1: Core
-- [ ] Axis-aligned geometry with sorted gating, choosing the method by size
-- [ ] Per-coordinate, time-aware filter
-- [ ] Sparse assignment
-- [ ] Track storage with a fixed capacity
+- [x] Axis-aligned geometry with sorted gating, choosing the method by size
+- [x] Per-coordinate, time-aware filter
+- [x] Sparse assignment
+- [x] Track storage with a fixed capacity
 
 **Gate:** matches the references on random tests. One association step on the M5 is no slower than the prototype table.
+
+**Gate status (2026-12-29):** passed on the M5. The Linux x86_64 baseline from 3.2 is still to be recorded. Median time of one association step, alternating with the C++ prototype on the same 3,000 scenes per size (1,200 at 500), middle of three runs. Both chose identical matches in every scene:
+
+| Boxes | Rust | C++ prototype |
+|---|---:|---:|
+| 30 | 0.0022 ms | 0.0031 ms |
+| 100 | 0.0082 ms | 0.0139 ms |
+| 200 | 0.022 ms | 0.034 ms |
+| 500 | 0.076 ms | 0.108 ms |
 
 ### M2: Configurable engine, release v0.1
 - [ ] Config types, validation, TOML/JSON, `explain()`

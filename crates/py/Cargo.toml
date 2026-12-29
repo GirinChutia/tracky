@@ -21,10 +21,13 @@ doctest = false
 default = ["abi3", "abi3t"]
 abi3 = ["pyo3/abi3-py311"]
 abi3t = ["pyo3/abi3t-py315"]
+# Private hooks for the Python tests. Off by default, so wheels never have them.
+testing = ["dep:tracky-core"]
 
 [dependencies]
 numpy.workspace = true
 pyo3.workspace = true
+tracky-core = { path = "../core", optional = true }
 
 [lints]
 workspace = true

@@ -1,4 +1,13 @@
-//! Core building blocks of tracky.
+//! Core building blocks of tracky: box overlap, motion filter, assignment and
+//! track storage.
 //!
-//! This crate will hold 2D box geometry (axis-aligned and oriented), motion
-//! filters, gating and assignment. It is empty until milestone M1.
+//! Everything here works on `f32` arrays with one array per field, and reuses
+//! the caller's buffers. After warm-up nothing allocates, unless a frame is
+//! larger than any before it.
+
+pub mod assignment;
+pub mod boxes;
+pub mod candidates;
+pub mod filter;
+pub mod overlap;
+pub mod tracks;

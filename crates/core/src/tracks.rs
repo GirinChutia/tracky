@@ -1,0 +1,833 @@
+//! Track storage with a fixed capacity and one array per field.
+//!
+//! Rows `0..len` are live and stay in creation order, so they are also in id
+//! order and output order is stable. Every buffer is allocated by
+//! [`Tracks::new`] and never grows.
+//!
+//! # Errors
+//!
+//! A full storage is a normal condition and returns [`TracksFull`]. Everything
+//! else is a bug in the caller and panics: zero capacity, slices of different
+//! lengths, or a row or detection index out of range.
+
+use std::fmt;
+
+use crate::boxes::{Boxes, BoxesRef};
+use crate::filter::{Coord, Noise};
+
+/// Smallest width and height of a track, in pixels. It keeps sizes positive when
+/// a box shrinks, and keeps `x2 > x1` in `f32` for coordinates up to about
+/// 100,000. A smaller detection is stored at this size.
+pub const MIN_SIZE: f32 = 0.01;
+
+/// Where a track is in its life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TrackState {
+    /// New and not yet confirmed.
+    Tentative = 0,
+    /// Confirmed and recently matched.
+    Confirmed = 1,
+    /// Confirmed and currently unmatched.
+    Lost = 2,
+}
+
+/// No free row is left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TracksFull {
+    /// The fixed capacity.
+    pub capacity: usize,
+}
+
+impl fmt::Display for TracksFull {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "track storage is full ({} tracks)", self.capacity)
+    }
+}
+
+impl std::error::Error for TracksFull {}
+
+/// All tracks of one tracker.
+#[derive(Debug)]
+pub struct Tracks {
+    capacity: usize,
+    next_id: i64,
+
+    cx: Coord,
+    cy: Coord,
+    w: Coord,
+    h: Coord,
+    id: Vec<i64>,
+    state: Vec<TrackState>,
+    score: Vec<f32>,
+    class_id: Vec<i32>,
+    det_index: Vec<i32>,
+    hits: Vec<u32>,
+    start_time: Vec<f64>,
+    last_seen: Vec<f64>,
+
+    // Scratch.
+    keep: Vec<u32>,
+    size_w: Vec<f32>,
+    size_h: Vec<f32>,
+    z_cx: Vec<f32>,
+    z_cy: Vec<f32>,
+    z_w: Vec<f32>,
+    z_h: Vec<f32>,
+}
+
+impl Tracks {
+    /// Empty storage for up to `capacity` tracks.
+    ///
+    /// # Panics
+    ///
+    /// If `capacity` is 0 or does not fit in a `u32`.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        assert!(
+            capacity > 0 && u32::try_from(capacity).is_ok(),
+            "capacity must be between 1 and u32::MAX, got {capacity}"
+        );
+        Self {
+            capacity,
+            next_id: 1,
+            cx: Coord::with_capacity(capacity),
+            cy: Coord::with_capacity(capacity),
+            w: Coord::with_capacity(capacity),
+            h: Coord::with_capacity(capacity),
+            id: Vec::with_capacity(capacity),
+            state: Vec::with_capacity(capacity),
+            score: Vec::with_capacity(capacity),
+            class_id: Vec::with_capacity(capacity),
+            det_index: Vec::with_capacity(capacity),
+            hits: Vec::with_capacity(capacity),
+            start_time: Vec::with_capacity(capacity),
+            last_seen: Vec::with_capacity(capacity),
+            keep: Vec::with_capacity(capacity),
+            size_w: Vec::with_capacity(capacity),
+            size_h: Vec::with_capacity(capacity),
+            z_cx: Vec::with_capacity(capacity),
+            z_cy: Vec::with_capacity(capacity),
+            z_w: Vec::with_capacity(capacity),
+            z_h: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Number of tracks.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.id.len()
+    }
+
+    /// Whether there are no tracks.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    /// Most tracks that fit.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Filter state of the box centre x.
+    #[must_use]
+    pub fn cx(&self) -> &Coord {
+        &self.cx
+    }
+
+    /// Filter state of the box centre y.
+    #[must_use]
+    pub fn cy(&self) -> &Coord {
+        &self.cy
+    }
+
+    /// Filter state of the box width.
+    #[must_use]
+    pub fn w(&self) -> &Coord {
+        &self.w
+    }
+
+    /// Filter state of the box height.
+    #[must_use]
+    pub fn h(&self) -> &Coord {
+        &self.h
+    }
+
+    /// Track ids, strictly increasing with the row.
+    #[must_use]
+    pub fn id(&self) -> &[i64] {
+        &self.id
+    }
+
+    /// Life cycle states.
+    #[must_use]
+    pub fn state(&self) -> &[TrackState] {
+        &self.state
+    }
+
+    /// Life cycle states, for the caller's rules to change.
+    pub fn state_mut(&mut self) -> &mut [TrackState] {
+        &mut self.state
+    }
+
+    /// Score of the latest matched detection.
+    #[must_use]
+    pub fn score(&self) -> &[f32] {
+        &self.score
+    }
+
+    /// Class of the latest matched detection.
+    #[must_use]
+    pub fn class_id(&self) -> &[i32] {
+        &self.class_id
+    }
+
+    /// Row of the matched detection in this frame's input, or -1.
+    #[must_use]
+    pub fn det_index(&self) -> &[i32] {
+        &self.det_index
+    }
+
+    /// Detection rows, for the caller to reset to -1 at the start of a frame.
+    pub fn det_index_mut(&mut self) -> &mut [i32] {
+        &mut self.det_index
+    }
+
+    /// Number of detections matched so far, counting the first.
+    #[must_use]
+    pub fn hits(&self) -> &[u32] {
+        &self.hits
+    }
+
+    /// Time each track was added, in seconds.
+    #[must_use]
+    pub fn start_time(&self) -> &[f64] {
+        &self.start_time
+    }
+
+    /// Time of the latest match, in seconds.
+    #[must_use]
+    pub fn last_seen(&self) -> &[f64] {
+        &self.last_seen
+    }
+
+    /// Remove all tracks. Ids are not reused afterwards.
+    pub fn clear(&mut self) {
+        self.keep.clear();
+        self.compact(0);
+    }
+
+    /// Add a tentative track from a detection box `[x1, y1, x2, y2]` in pixels
+    /// and return its row. `time` is in seconds.
+    ///
+    /// # Errors
+    ///
+    /// [`TracksFull`] if there is no free row; nothing changes then.
+    pub fn add(
+        &mut self,
+        [x1, y1, x2, y2]: [f32; 4],
+        score: f32,
+        class_id: i32,
+        det_index: i32,
+        time: f64,
+        noise: Noise,
+    ) -> Result<usize, TracksFull> {
+        let row = self.len();
+        if row == self.capacity {
+            return Err(TracksFull {
+                capacity: self.capacity,
+            });
+        }
+        let w = at_least_min(x2 - x1);
+        let h = at_least_min(y2 - y1);
+        for (c, pos, size) in [
+            (&mut self.cx, f32::midpoint(x1, x2), w),
+            (&mut self.cy, f32::midpoint(y1, y2), h),
+            (&mut self.w, w, w),
+            (&mut self.h, h, h),
+        ] {
+            for v in [
+                &mut c.pos,
+                &mut c.vel,
+                &mut c.p_pp,
+                &mut c.p_pv,
+                &mut c.p_vv,
+            ] {
+                v.push(0.0);
+            }
+            c.set_initial(row, pos, size, noise);
+        }
+        self.id.push(self.next_id);
+        self.next_id += 1;
+        self.state.push(TrackState::Tentative);
+        self.score.push(score);
+        self.class_id.push(class_id);
+        self.det_index.push(det_index);
+        self.hits.push(1);
+        self.start_time.push(time);
+        self.last_seen.push(time);
+        Ok(row)
+    }
+
+    /// Record that `row` matched a detection at `time` seconds: set score, class
+    /// and detection row, and count the hit. The filter and the state are not
+    /// changed.
+    pub fn set_match(&mut self, row: usize, score: f32, class_id: i32, det_index: i32, time: f64) {
+        self.score[row] = score;
+        self.class_id[row] = class_id;
+        self.det_index[row] = det_index;
+        self.hits[row] = self.hits[row].saturating_add(1);
+        self.last_seen[row] = time;
+    }
+
+    /// Remove one row. Later rows move down by one and keep their order.
+    ///
+    /// # Panics
+    ///
+    /// If `row` is out of range.
+    pub fn remove(&mut self, row: usize) {
+        assert!(row < self.len(), "row {row} out of range");
+        self.for_each_array(|a| a.remove(row));
+    }
+
+    /// Keep the rows for which `keep` returns true, in their order. `keep` is
+    /// called once per row, in order, and always sees the storage unchanged.
+    pub fn retain(&mut self, mut keep: impl FnMut(&Self, usize) -> bool) {
+        let mut kept = std::mem::take(&mut self.keep);
+        kept.clear();
+        let n = self.len();
+        kept.extend((0..n as u32).filter(|&i| keep(self, i as usize)));
+        // Rows before the first removed one do not move.
+        let first = kept
+            .iter()
+            .enumerate()
+            .position(|(new, &old)| new != old as usize)
+            .unwrap_or(kept.len());
+        self.keep = kept;
+        if self.keep.len() < n {
+            self.compact(first);
+        }
+    }
+
+    /// Move row `keep[i]` to row `i` for `i >= first` and drop the rest.
+    fn compact(&mut self, first: usize) {
+        let kept = std::mem::take(&mut self.keep);
+        self.for_each_array(|a| a.gather(&kept, first));
+        self.keep = kept;
+    }
+
+    /// Apply `f` to every per-track array.
+    fn for_each_array(&mut self, mut f: impl FnMut(&mut dyn Column)) {
+        for c in [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h] {
+            f(&mut c.pos);
+            f(&mut c.vel);
+            f(&mut c.p_pp);
+            f(&mut c.p_pv);
+            f(&mut c.p_vv);
+        }
+        f(&mut self.id);
+        f(&mut self.state);
+        f(&mut self.score);
+        f(&mut self.class_id);
+        f(&mut self.det_index);
+        f(&mut self.hits);
+        f(&mut self.start_time);
+        f(&mut self.last_seen);
+    }
+
+    /// The lost track seen longest ago, the one to evict when full. Ties go to
+    /// the oldest id. `None` if no track is lost.
+    #[must_use]
+    pub fn longest_unseen_lost(&self) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for row in 0..self.len() {
+            // Strictly earlier only: the first of a tie has the lowest id.
+            if self.state[row] == TrackState::Lost
+                && best.is_none_or(|b| self.last_seen[row] < self.last_seen[b])
+            {
+                best = Some(row);
+            }
+        }
+        best
+    }
+
+    /// Move every track forward by `dt >= 0` seconds. Process noise of `cx` and
+    /// `w` scales with the width before this call, that of `cy` and `h` with the
+    /// height. A size that would fall below [`MIN_SIZE`] stops there and stops
+    /// shrinking.
+    pub fn predict(&mut self, dt: f32, noise: Noise) {
+        self.cx.predict(dt, noise, &self.w.pos);
+        self.cy.predict(dt, noise, &self.h.pos);
+        for (c, before) in [
+            (&mut self.w, &mut self.size_w),
+            (&mut self.h, &mut self.size_h),
+        ] {
+            before.clear();
+            before.extend_from_slice(&c.pos);
+            c.predict(dt, noise, before);
+            clamp_size(&mut c.pos, &mut c.vel);
+        }
+    }
+
+    /// Correct the filters of `rows` with their matched detections: entry `k`
+    /// matches row `rows[k]` to box `det_cols[k]` of `dets`, and `r_scale[k] > 0`
+    /// scales its measurement variance. Noise scales with the track's size
+    /// before this call. Only filter state changes; see [`Tracks::set_match`].
+    ///
+    /// Precondition: the rows are unique.
+    ///
+    /// # Panics
+    ///
+    /// If the slice lengths differ, there are more matches than tracks, or a
+    /// row or detection index is out of range.
+    pub fn correct(
+        &mut self,
+        rows: &[u32],
+        dets: BoxesRef<'_>,
+        det_cols: &[u32],
+        r_scale: &[f32],
+        noise: Noise,
+    ) {
+        let m = rows.len();
+        assert!(
+            det_cols.len() == m && r_scale.len() == m,
+            "rows, det_cols and r_scale must have the same length"
+        );
+        // Unique rows cannot outnumber the tracks, so the scratch never grows.
+        assert!(m <= self.len(), "more matches than tracks");
+        debug_assert!(
+            (1..m).all(|k| !rows[..k].contains(&rows[k])),
+            "rows must be unique"
+        );
+        let n = dets.len();
+        let (x1, y1) = (&dets.x1[..n], &dets.y1[..n]);
+        let (x2, y2) = (&dets.x2[..n], &dets.y2[..n]);
+
+        self.z_cx.clear();
+        self.z_cy.clear();
+        self.z_w.clear();
+        self.z_h.clear();
+        for &d in det_cols {
+            let d = d as usize;
+            self.z_cx.push(f32::midpoint(x1[d], x2[d]));
+            self.z_cy.push(f32::midpoint(y1[d], y2[d]));
+            self.z_w.push(x2[d] - x1[d]);
+            self.z_h.push(y2[d] - y1[d]);
+        }
+        self.size_w.clear();
+        self.size_h.clear();
+        for &row in rows {
+            self.size_w.push(self.w.pos[row as usize]);
+            self.size_h.push(self.h.pos[row as usize]);
+        }
+
+        let (sw, sh) = (&self.size_w, &self.size_h);
+        self.cx.correct(rows, &self.z_cx, sw, r_scale, noise);
+        self.cy.correct(rows, &self.z_cy, sh, r_scale, noise);
+        self.w.correct(rows, &self.z_w, sw, r_scale, noise);
+        self.h.correct(rows, &self.z_h, sh, r_scale, noise);
+        for &row in rows {
+            let row = row as usize;
+            self.w.pos[row] = at_least_min(self.w.pos[row]);
+            self.h.pos[row] = at_least_min(self.h.pos[row]);
+        }
+    }
+
+    /// Replace `out` with the box of every track, in row order.
+    pub fn write_boxes(&self, out: &mut Boxes) {
+        edges(&self.cx.pos, &self.w.pos, &mut out.x1, -0.5);
+        edges(&self.cy.pos, &self.h.pos, &mut out.y1, -0.5);
+        edges(&self.cx.pos, &self.w.pos, &mut out.x2, 0.5);
+        edges(&self.cy.pos, &self.h.pos, &mut out.y2, 0.5);
+    }
+}
+
+fn edges(center: &[f32], size: &[f32], out: &mut Vec<f32>, half: f32) {
+    out.clear();
+    out.extend(center.iter().zip(size).map(|(&c, &s)| c + half * s));
+}
+
+fn at_least_min(size: f32) -> f32 {
+    if size < MIN_SIZE { MIN_SIZE } else { size }
+}
+
+/// Clamp sizes after a prediction and stop the shrinking of clamped ones.
+fn clamp_size(pos: &mut [f32], vel: &mut [f32]) {
+    let n = pos.len();
+    let vel = &mut vel[..n];
+    for i in 0..n {
+        let low = pos[i] < MIN_SIZE;
+        pos[i] = if low { MIN_SIZE } else { pos[i] };
+        vel[i] = if low && vel[i] < 0.0 { 0.0 } else { vel[i] };
+    }
+}
+
+/// What removal needs from a per-track array, whatever its element type.
+trait Column {
+    fn remove(&mut self, row: usize);
+    /// Move element `keep[i]` to `i` for `i >= first`, then truncate.
+    fn gather(&mut self, keep: &[u32], first: usize);
+}
+
+impl<T: Copy> Column for Vec<T> {
+    fn remove(&mut self, row: usize) {
+        Vec::remove(self, row);
+    }
+
+    fn gather(&mut self, keep: &[u32], first: usize) {
+        // `keep` is increasing, so each source is at or after its target.
+        for (new, &old) in keep.iter().enumerate().skip(first) {
+            self[new] = self[old as usize];
+        }
+        self.truncate(keep.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOISE: Noise = Noise {
+        q_pos: 0.01,
+        q_vel: 0.05,
+        r: 0.0025,
+        var_pos: 0.01,
+        var_vel: 1.0,
+    };
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn range(&mut self, lo: f32, hi: f32) -> f32 {
+            lo + (hi - lo) * ((self.next() >> 40) as f32 / (1u64 << 24) as f32)
+        }
+        fn bbox(&mut self) -> [f32; 4] {
+            let (x, y) = (self.range(0.0, 1900.0), self.range(0.0, 1000.0));
+            [x, y, x + self.range(5.0, 200.0), y + self.range(5.0, 300.0)]
+        }
+    }
+
+    /// One track of the obviously correct version: a struct per row.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Row {
+        /// `[pos, vel, p_pp, p_pv, p_vv]` for cx, cy, w, h.
+        filter: [[f32; 5]; 4],
+        id: i64,
+        state: TrackState,
+        score: f32,
+        class_id: i32,
+        det_index: i32,
+        hits: u32,
+        start_time: f64,
+        last_seen: f64,
+    }
+
+    fn rows_of(t: &Tracks) -> Vec<Row> {
+        let n = t.len();
+        for c in [t.cx(), t.cy(), t.w(), t.h()] {
+            for v in [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv] {
+                assert_eq!(v.len(), n);
+            }
+        }
+        (0..n)
+            .map(|i| Row {
+                filter: [t.cx(), t.cy(), t.w(), t.h()]
+                    .map(|c| [c.pos[i], c.vel[i], c.p_pp[i], c.p_pv[i], c.p_vv[i]]),
+                id: t.id()[i],
+                state: t.state()[i],
+                score: t.score()[i],
+                class_id: t.class_id()[i],
+                det_index: t.det_index()[i],
+                hits: t.hits()[i],
+                start_time: t.start_time()[i],
+                last_seen: t.last_seen()[i],
+            })
+            .collect()
+    }
+
+    fn one(c: [f32; 5]) -> Coord {
+        Coord {
+            pos: vec![c[0]],
+            vel: vec![c[1]],
+            p_pp: vec![c[2]],
+            p_pv: vec![c[3]],
+            p_vv: vec![c[4]],
+        }
+    }
+
+    fn unpack(c: &Coord) -> [f32; 5] {
+        [c.pos[0], c.vel[0], c.p_pp[0], c.p_pv[0], c.p_vv[0]]
+    }
+
+    fn predict_row(row: &mut Row, dt: f32) {
+        let size = [row.filter[2][0], row.filter[3][0]];
+        for k in 0..4 {
+            let mut c = one(row.filter[k]);
+            c.predict(dt, NOISE, &[size[k % 2]]);
+            row.filter[k] = unpack(&c);
+            if k >= 2 && row.filter[k][0] < MIN_SIZE {
+                row.filter[k][0] = MIN_SIZE;
+                row.filter[k][1] = row.filter[k][1].max(0.0);
+            }
+        }
+    }
+
+    fn correct_row(row: &mut Row, [x1, y1, x2, y2]: [f32; 4], scale: f32) {
+        let size = [row.filter[2][0], row.filter[3][0]];
+        let z = [
+            f32::midpoint(x1, x2),
+            f32::midpoint(y1, y2),
+            x2 - x1,
+            y2 - y1,
+        ];
+        for k in 0..4 {
+            let mut c = one(row.filter[k]);
+            c.correct(&[0], &[z[k]], &[size[k % 2]], &[scale], NOISE);
+            row.filter[k] = unpack(&c);
+            if k >= 2 {
+                row.filter[k][0] = row.filter[k][0].max(MIN_SIZE);
+            }
+        }
+    }
+
+    fn add(t: &mut Tracks, b: [f32; 4]) -> Result<usize, TracksFull> {
+        t.add(b, 0.9, 1, 0, 0.0, NOISE)
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn random_operations_match_a_vector_of_structs() {
+        let mut rng = Rng(1);
+        for capacity in [1, 2, 3, 4, 5, 8, 9, 17, 64] {
+            let mut t = Tracks::new(capacity);
+            let mut model: Vec<Row> = Vec::new();
+            let mut next_id = 1;
+            let buffers = (t.cx.pos.capacity(), t.id.capacity(), t.z_w.capacity());
+            for step in 0..3000 {
+                let time = f64::from(step);
+                match rng.below(10) {
+                    0..=2 => {
+                        let [x1, y1, x2, y2] = rng.bbox();
+                        let score = rng.range(0.0, 1.0);
+                        let class = rng.below(5) as i32;
+                        let got = t.add([x1, y1, x2, y2], score, class, 3, time, NOISE);
+                        if model.len() == capacity {
+                            assert_eq!(got, Err(TracksFull { capacity }));
+                        } else {
+                            assert_eq!(got, Ok(model.len()));
+                            let (w, h) = (x2 - x1, y2 - y1);
+                            let start = |pos, s: f32| {
+                                let s2 = s * s;
+                                [pos, 0.0, NOISE.var_pos * s2, 0.0, NOISE.var_vel * s2]
+                            };
+                            model.push(Row {
+                                filter: [
+                                    start(f32::midpoint(x1, x2), w),
+                                    start(f32::midpoint(y1, y2), h),
+                                    start(w, w),
+                                    start(h, h),
+                                ],
+                                id: next_id,
+                                state: TrackState::Tentative,
+                                score,
+                                class_id: class,
+                                det_index: 3,
+                                hits: 1,
+                                start_time: time,
+                                last_seen: time,
+                            });
+                            next_id += 1;
+                        }
+                    }
+                    3 => {
+                        let dt = rng.range(0.0, 0.5);
+                        t.predict(dt, NOISE);
+                        for row in &mut model {
+                            predict_row(row, dt);
+                        }
+                    }
+                    4 => {
+                        let mut dets = Boxes::default();
+                        let raw: Vec<[f32; 4]> = (0..model.len() + 2).map(|_| rng.bbox()).collect();
+                        for &b in &raw {
+                            dets.push(b);
+                        }
+                        let rows: Vec<u32> = (0..model.len() as u32)
+                            .rev()
+                            .filter(|_| rng.below(3) != 0)
+                            .collect();
+                        let cols: Vec<u32> =
+                            rows.iter().map(|&r| r + rng.below(3) as u32).collect();
+                        let scale: Vec<f32> = rows.iter().map(|_| rng.range(0.5, 2.0)).collect();
+                        t.correct(&rows, dets.as_ref(), &cols, &scale, NOISE);
+                        for (k, &row) in rows.iter().enumerate() {
+                            correct_row(&mut model[row as usize], raw[cols[k] as usize], scale[k]);
+                        }
+                    }
+                    5 if !model.is_empty() => {
+                        let row = rng.below(model.len());
+                        t.set_match(row, 0.5, 7, 2, time);
+                        model[row].score = 0.5;
+                        model[row].class_id = 7;
+                        model[row].det_index = 2;
+                        model[row].hits += 1;
+                        model[row].last_seen = time;
+                    }
+                    6 if !model.is_empty() => {
+                        let row = rng.below(model.len());
+                        let state = [TrackState::Confirmed, TrackState::Lost][rng.below(2)];
+                        t.state_mut()[row] = state;
+                        model[row].state = state;
+                        t.det_index_mut()[row] = -1;
+                        model[row].det_index = -1;
+                    }
+                    7 if !model.is_empty() => {
+                        let row = rng.below(model.len());
+                        t.remove(row);
+                        model.remove(row);
+                    }
+                    8 => {
+                        let modulus = 1 + rng.below(6) as i64;
+                        let before = rows_of(&t);
+                        let mut seen = Vec::new();
+                        t.retain(|s, i| {
+                            assert_eq!(rows_of(s), before);
+                            seen.push(i);
+                            s.id()[i] % modulus != 0
+                        });
+                        assert_eq!(seen, (0..model.len()).collect::<Vec<_>>());
+                        model.retain(|r| r.id % modulus != 0);
+                    }
+                    9 if rng.below(20) == 0 => {
+                        t.clear();
+                        model.clear();
+                    }
+                    _ => {}
+                }
+                assert_eq!(rows_of(&t), model, "capacity {capacity}, step {step}");
+                let expected = model
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.state == TrackState::Lost)
+                    .min_by(|a, b| {
+                        a.1.last_seen
+                            .total_cmp(&b.1.last_seen)
+                            .then(a.1.id.cmp(&b.1.id))
+                    })
+                    .map(|(i, _)| i);
+                assert_eq!(t.longest_unseen_lost(), expected);
+                let mut boxes = Boxes::default();
+                t.write_boxes(&mut boxes);
+                assert_eq!(boxes.x1.len(), model.len());
+                for (i, r) in model.iter().enumerate() {
+                    let [cx, cy, w, h] = r.filter.map(|c| c[0]);
+                    assert_eq!(boxes.x1[i], cx - w / 2.0);
+                    assert_eq!(boxes.y1[i], cy - h / 2.0);
+                    assert_eq!(boxes.x2[i], cx + w / 2.0);
+                    assert_eq!(boxes.y2[i], cy + h / 2.0);
+                }
+            }
+            assert_eq!(
+                buffers,
+                (t.cx.pos.capacity(), t.id.capacity(), t.z_w.capacity())
+            );
+        }
+    }
+
+    #[test]
+    fn ties_in_last_seen_go_to_the_oldest_id() {
+        let mut t = Tracks::new(4);
+        for _ in 0..4 {
+            add(&mut t, [0.0, 0.0, 10.0, 10.0]).unwrap();
+        }
+        assert_eq!(t.longest_unseen_lost(), None);
+        t.state_mut()[1..].fill(TrackState::Lost);
+        assert_eq!(t.longest_unseen_lost(), Some(1));
+    }
+
+    #[test]
+    fn shrinking_sizes_stop_at_the_minimum() {
+        let mut t = Tracks::new(1);
+        add(&mut t, [100.0, 100.0, 200.0, 200.0]).unwrap();
+        t.w.vel[0] = -1000.0;
+        t.h.vel[0] = -1000.0;
+        t.predict(1.0, NOISE);
+        assert_eq!((t.w.pos[0], t.h.pos[0]), (MIN_SIZE, MIN_SIZE));
+        assert_eq!((t.w.vel[0], t.h.vel[0]), (0.0, 0.0));
+        let mut b = Boxes::default();
+        t.write_boxes(&mut b);
+        assert!(b.x2[0] > b.x1[0] && b.y2[0] > b.y1[0]);
+
+        // A tiny measurement cannot push the size below the minimum either.
+        let mut dets = Boxes::default();
+        dets.push([150.0, 150.0, 150.001, 150.001]);
+        for _ in 0..50 {
+            t.correct(&[0], dets.as_ref(), &[0], &[1e-6], NOISE);
+        }
+        assert_eq!((t.w.pos[0], t.h.pos[0]), (MIN_SIZE, MIN_SIZE));
+
+        // A growing size at the minimum keeps its velocity.
+        t.w.pos[0] = 0.0;
+        t.w.vel[0] = 0.001;
+        t.predict(1.0, NOISE);
+        assert_eq!(t.w.vel[0], 0.001);
+    }
+
+    #[test]
+    fn empty_storage_is_fine() {
+        let mut t = Tracks::new(3);
+        t.predict(1.0, NOISE);
+        t.correct(&[], Boxes::default().as_ref(), &[], &[], NOISE);
+        t.retain(|_, _| false);
+        t.clear();
+        let mut b = Boxes::default();
+        b.push([0.0, 0.0, 1.0, 1.0]);
+        t.write_boxes(&mut b);
+        assert!(b.x1.is_empty() && b.y2.is_empty());
+        assert!(t.is_empty() && t.longest_unseen_lost().is_none());
+    }
+
+    #[test]
+    fn ids_continue_after_clear() {
+        let mut t = Tracks::new(2);
+        add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        t.clear();
+        add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        assert_eq!(t.id(), [2]);
+        add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        let err = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap_err();
+        assert_eq!(err.to_string(), "track storage is full (2 tracks)");
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity")]
+    fn zero_capacity_panics() {
+        let _ = Tracks::new(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "same length")]
+    fn mismatched_correct_panics() {
+        let mut t = Tracks::new(1);
+        add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        t.correct(&[0], Boxes::default().as_ref(), &[], &[1.0], NOISE);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn removing_a_missing_row_panics() {
+        Tracks::new(1).remove(0);
+    }
+}

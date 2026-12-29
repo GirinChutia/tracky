@@ -2,6 +2,9 @@
 
 Times one `update()` call per frame on synthetic scenes.
 
+To time the parts of one association step in the Rust core alone, run
+`cargo run --release -p tracky-core --example step`.
+
 ## Run
 
 From the repository root, with NumPy installed:

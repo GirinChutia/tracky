@@ -1,0 +1,209 @@
+//! Direct access to core routines for the Python tests. Built only with the
+//! `testing` feature, never into a released wheel.
+
+use numpy::ndarray::{Array2, Array4};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyArray4, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyUntypedArrayMethods,
+};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use tracky_core::assignment::Assigner;
+use tracky_core::boxes::Boxes;
+use tracky_core::candidates::Candidates;
+use tracky_core::filter::Noise;
+use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
+use tracky_core::tracks::Tracks;
+
+fn require(ok: bool, message: &str) -> PyResult<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(PyValueError::new_err(message.to_owned()))
+    }
+}
+
+fn boxes(array: &PyReadonlyArray2<'_, f32>) -> PyResult<Boxes> {
+    require(array.shape()[1] == 4, "boxes must have shape [N, 4]")?;
+    let mut out = Boxes::default();
+    for row in array.as_array().rows() {
+        let b = [row[0], row[1], row[2], row[3]];
+        require(
+            b.iter().all(|v| v.is_finite()) && b[2] > b[0] && b[3] > b[1],
+            "boxes must be finite with positive size",
+        )?;
+        out.push(b);
+    }
+    Ok(out)
+}
+
+type CandidateArrays<'py> = (
+    Bound<'py, PyArray1<u32>>,
+    Bound<'py, PyArray1<u32>>,
+    Bound<'py, PyArray1<f32>>,
+);
+
+/// `iou_candidates` on boxes `[N, 4]` and `[M, 4]`. Returns
+/// `(row_start, col, gain)`. `gating` is `auto`, `all_pairs` or `sorted`.
+#[pyfunction]
+pub fn _testing_overlap<'py>(
+    py: Python<'py>,
+    tracks: PyReadonlyArray2<'py, f32>,
+    dets: PyReadonlyArray2<'py, f32>,
+    min_iou: f32,
+    buffer: f32,
+    gating: &str,
+) -> PyResult<CandidateArrays<'py>> {
+    require((0.0..1.0).contains(&min_iou), "min_iou must be in [0, 1)")?;
+    require(buffer >= 0.0 && buffer.is_finite(), "buffer must be >= 0")?;
+    let gating = match gating {
+        "auto" => Gating::Auto,
+        "all_pairs" => Gating::AllPairs,
+        "sorted" => Gating::Sorted,
+        _ => return Err(PyValueError::new_err("unknown gating")),
+    };
+    let (tracks, dets) = (boxes(&tracks)?, boxes(&dets)?);
+    let mut out = Candidates::default();
+    iou_candidates(
+        tracks.as_ref(),
+        dets.as_ref(),
+        min_iou,
+        buffer,
+        gating,
+        &mut OverlapScratch::default(),
+        &mut out,
+    );
+    Ok((
+        PyArray1::from_vec(py, out.row_start),
+        PyArray1::from_vec(py, out.col),
+        PyArray1::from_vec(py, out.gain),
+    ))
+}
+
+/// `Assigner::solve` on candidate arrays. Returns pairs `[K, 2]`.
+#[pyfunction]
+pub fn _testing_assign<'py>(
+    py: Python<'py>,
+    row_start: PyReadonlyArray1<'py, u32>,
+    col: PyReadonlyArray1<'py, u32>,
+    gain: PyReadonlyArray1<'py, f32>,
+    cols: usize,
+) -> PyResult<Bound<'py, PyArray2<u32>>> {
+    let c = Candidates {
+        row_start: row_start.as_array().to_vec(),
+        col: col.as_array().to_vec(),
+        gain: gain.as_array().to_vec(),
+        cols,
+    };
+    require(c.col.len() == c.gain.len(), "col and gain differ in length")?;
+    require(
+        c.row_start.first() == Some(&0)
+            && c.row_start.last().map(|&n| n as usize) == Some(c.col.len())
+            && c.row_start.windows(2).all(|w| w[0] <= w[1]),
+        "row_start must ascend from 0 to len(col)",
+    )?;
+    require(
+        c.row_start.windows(2).all(|w| {
+            let row = &c.col[w[0] as usize..w[1] as usize];
+            row.windows(2).all(|p| p[0] < p[1]) && row.iter().all(|&j| (j as usize) < cols)
+        }),
+        "columns must be below cols and ascend within a row",
+    )?;
+    require(c.gain.iter().all(|g| g.is_finite()), "gains must be finite")?;
+
+    let mut pairs = Vec::new();
+    Assigner::default().solve(&c, &mut pairs);
+    let flat = pairs.iter().flat_map(|&(r, j)| [r, j]).collect();
+    let out = Array2::from_shape_vec((pairs.len(), 2), flat).expect("two values per pair");
+    Ok(out.into_pyarray(py))
+}
+
+/// Run [`Tracks`] over a given sequence of steps.
+///
+/// `initial [N, 4]` holds the first box of each track. `noise` is
+/// `[q_pos, q_vel, r, var_pos, var_vel]`. Step `s` predicts by `dt[s]`, then
+/// corrects the tracks with `matched[s, i] != 0` using box `measured[s, i]` and
+/// `r_scale[s, i]`. Returns `[S + 1, N, 4, 5]`: the state before the first step
+/// and after each one, for `cx, cy, w, h`, as `pos, vel, p_pp, p_pv, p_vv`.
+#[pyfunction]
+pub fn _testing_filter<'py>(
+    py: Python<'py>,
+    initial: PyReadonlyArray2<'py, f32>,
+    noise: PyReadonlyArray1<'py, f32>,
+    dt: PyReadonlyArray1<'py, f32>,
+    measured: PyReadonlyArray3<'py, f32>,
+    matched: PyReadonlyArray2<'py, u8>,
+    r_scale: PyReadonlyArray2<'py, f32>,
+) -> PyResult<Bound<'py, PyArray4<f32>>> {
+    let initial = boxes(&initial)?;
+    let n = initial.x1.len();
+    let steps = dt.len();
+    require(n > 0, "at least one track is needed")?;
+    require(noise.len() == 5, "noise must have 5 values")?;
+    require(
+        measured.shape() == [steps, n, 4]
+            && matched.shape() == [steps, n]
+            && r_scale.shape() == [steps, n],
+        "measured must be [S, N, 4], matched and r_scale [S, N]",
+    )?;
+    let noise = noise.as_array();
+    let noise = Noise {
+        q_pos: noise[0],
+        q_vel: noise[1],
+        r: noise[2],
+        var_pos: noise[3],
+        var_vel: noise[4],
+    };
+    let (measured, matched) = (measured.as_array(), matched.as_array());
+    let (dt, r_scale) = (dt.as_array(), r_scale.as_array());
+    require(
+        dt.iter().all(|&d| d >= 0.0 && d.is_finite()),
+        "dt must be >= 0",
+    )?;
+    require(r_scale.iter().all(|&r| r > 0.0), "r_scale must be positive")?;
+
+    let mut tracks = Tracks::new(n);
+    for i in 0..n {
+        let b = [initial.x1[i], initial.y1[i], initial.x2[i], initial.y2[i]];
+        tracks
+            .add(b, 1.0, 0, -1, 0.0, noise)
+            .expect("capacity is n");
+    }
+    let mut out = Array4::zeros((steps + 1, n, 4, 5));
+    let record = |tracks: &Tracks, s: usize, out: &mut Array4<f32>| {
+        for (k, c) in [tracks.cx(), tracks.cy(), tracks.w(), tracks.h()]
+            .into_iter()
+            .enumerate()
+        {
+            for (f, values) in [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv]
+                .into_iter()
+                .enumerate()
+            {
+                for (i, &v) in values.iter().enumerate() {
+                    out[[s, i, k, f]] = v;
+                }
+            }
+        }
+    };
+    record(&tracks, 0, &mut out);
+    for s in 0..steps {
+        tracks.predict(dt[s], noise);
+        let (mut rows, mut dets, mut scales) = (Vec::new(), Boxes::default(), Vec::new());
+        for i in 0..n {
+            if matched[[s, i]] != 0 {
+                let b = [0, 1, 2, 3].map(|k| measured[[s, i, k]]);
+                require(
+                    b.iter().all(|v| v.is_finite()) && b[2] > b[0] && b[3] > b[1],
+                    "measured boxes must be finite with positive size",
+                )?;
+                rows.push(i as u32);
+                dets.push(b);
+                scales.push(r_scale[[s, i]]);
+            }
+        }
+        let cols: Vec<u32> = (0..rows.len() as u32).collect();
+        tracks.correct(&rows, dets.as_ref(), &cols, &scales, noise);
+        record(&tracks, s + 1, &mut out);
+    }
+    Ok(out.into_pyarray(py))
+}

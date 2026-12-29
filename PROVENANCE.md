@@ -38,3 +38,10 @@ package. We do not write a neural-network runtime.
 
 | Algorithm | Paper | Equations used | Choices where the paper is unclear | Reference implementation |
 |---|---|---|---|---|
+| Box overlap (IoU), with buffer | Jaccard 1912; buffered IoU: Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances?", WACV 2023 | intersection / union; each side grown by `buffer` times the box's own width or height | keep a pair only if IoU is strictly above the threshold, compared in `f32` | `tests/reference/geometry.py` |
+| Sorted gating | sort and sweep: Ericson, *Real-Time Collision Detection*, 2005, 7.5 | sort by left edge, bound windows by the running maximum of right edges | window bounds from a table of equal cells; boxes over 4 times the mean width are checked against every track; the switch between methods is measured | all-pairs search in the same file, bit for bit |
+| Per-coordinate Kalman filter | Kalman 1960; continuous white-noise model: Bar-Shalom, Li and Kirubarajan, *Estimation with Applications to Tracking and Navigation*, 2001 | the 8x8 filter splits into four 2-state filters; process noise is the exact integral over `dt` | noise scales with box width (x) or height (y); velocity variance is held at its exact lower bound `p_vv * r / (p_pp + r)`, which keeps the covariance valid in `f32`; sizes stop at 0.01 px | `tests/reference/kalman.py` |
+| Sparse assignment | Kuhn 1955; Dijkstra 1959; Jonker and Volgenant 1987; Ahuja, Magnanti and Orlin, *Network Flows*, 1993 | successive shortest augmenting paths with column prices | staying unmatched is worth 0; greedy start at price 0; `f64` prices; ties go to the first free column in row order | `tests/reference/assignment.py` |
+
+These papers and books are cited from general knowledge of the methods. No source
+code of other trackers or solvers was consulted.

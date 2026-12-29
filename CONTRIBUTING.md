@@ -33,14 +33,18 @@ Set up once as described in the [README](README.md), then run:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked --features tracky-py/testing -- -D warnings
 cargo test --workspace --locked
-maturin develop
+maturin develop --features testing
 ruff format --check
 ruff check
 mypy
 pytest
 ```
+
+The `testing` feature gives the Python tests direct access to the Rust core. It
+is off by default, so released wheels never contain it, and the default ABI
+features stay on when it is added.
 
 The Rust bindings need a Python 3.11 or newer interpreter at build time. Activate
 the virtual environment first, or set `PYO3_PYTHON`.

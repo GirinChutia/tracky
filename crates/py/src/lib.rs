@@ -9,6 +9,9 @@
 
 use pyo3::prelude::*;
 
+#[cfg(feature = "testing")]
+mod testing;
+
 /// The `tracky._core` extension module.
 ///
 /// `gil_used = false` declares the module safe without the GIL. It has no
@@ -17,6 +20,10 @@ use pyo3::prelude::*;
 mod _core {
     use numpy::{PyArray1, PyReadonlyArray1, PyUntypedArrayMethods};
     use pyo3::prelude::*;
+
+    #[cfg(feature = "testing")]
+    #[pymodule_export]
+    use crate::testing::{_testing_assign, _testing_filter, _testing_overlap};
 
     #[pymodule_export]
     #[allow(non_upper_case_globals)]
