@@ -70,6 +70,28 @@ the comparison.
 | 1 | At least one case is slower |
 | 2 | Not comparable: scenes, harness version, machine type, thread settings or warm-up differ |
 
+## Accuracy
+
+`benchmarks.accuracy` scores the presets on a dataset in MOTChallenge format. Tracking
+and scoring are separate steps, because TrackEval needs NumPy below 1.24 and so its
+own environment:
+
+```sh
+python -m benchmarks.accuracy track MOT17/train results --detector SDP
+
+uv venv --python 3.11 .venv-eval
+uv pip install --python .venv-eval "numpy==1.23.5" "scipy==1.10.1"
+uv pip install --python .venv-eval --no-deps \
+    "git+https://github.com/JonathonLuiten/TrackEval@12c8791b303e0a0b50f753af204249e622d0281a"
+.venv-eval/bin/python -m benchmarks.accuracy score MOT17/train results --detector SDP
+```
+
+Results are in [`docs/accuracy.md`](../docs/accuracy.md). Do not tune defaults on
+MOT17: its licence is non-commercial, and it would no longer be a test.
+
+`benchmarks.motion_noise` repeats the [choice of the motion
+defaults](../docs/motion-noise.md).
+
 ## Plug in a tracker
 
 Write a class with `name`, `version` and `create(scene_config)`, and register it.

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ["README.md", "docs/quickstart.md", "docs/config.md"]
+FILES = ["README.md", "docs/quickstart.md", "docs/config.md", "docs/motion-noise.md"]
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 
 

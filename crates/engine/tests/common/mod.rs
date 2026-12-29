@@ -29,11 +29,11 @@ pub fn spec() -> Spec {
             new_track: 0.6,
         },
         motion: Motion {
-            position_noise: 0.25,
-            velocity_noise: 1.0,
+            position_noise: 0.35,
+            velocity_noise: 0.75,
             detection_noise: 0.05,
-            start_position_noise: 0.1,
-            start_velocity_noise: 2.0,
+            start_position_noise: 0.05,
+            start_velocity_noise: 1.0,
         },
         stages: vec![stage(dets::STRONG, ALL, 0.2), stage(dets::WEAK, ALL, 0.2)],
         lifecycle: Lifecycle {

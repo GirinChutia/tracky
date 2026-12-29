@@ -246,19 +246,19 @@ class ConstantVelocity:
     All values are standard deviations in box sizes (the width for ``x`` and ``w``,
     the height for ``y`` and ``h``), so one config works at any resolution.
 
-    The default values are provisional placeholders. They will be replaced after
-    the accuracy step of M2.
+    The defaults suit both fixed and moving cameras. `docs/motion-noise.md` in the
+    repository says how they were chosen and gives better ones for fixed cameras.
     """
 
-    position_noise: float = 0.25
+    position_noise: float = 0.35
     """How far the position drifts in one second. Box sizes, 0 to 1,000,000."""
-    velocity_noise: float = 1.0
+    velocity_noise: float = 0.75
     """How much the speed changes in one second. Box sizes per second, 0 to 1,000,000."""
     detection_noise: float = 0.05
     """Error of a detected box. Box sizes, 0.000001 to 1,000,000."""
-    start_position_noise: float = 0.1
+    start_position_noise: float = 0.05
     """Uncertainty of a new track's position. Box sizes, 0.000001 to 1,000,000."""
-    start_velocity_noise: float = 2.0
+    start_velocity_noise: float = 1.0
     """Uncertainty of a new track's speed. Box sizes per second, 0 to 1,000,000."""
 
     def __post_init__(self) -> None:

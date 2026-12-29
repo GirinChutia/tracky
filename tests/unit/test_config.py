@@ -42,11 +42,11 @@ def test_defaults() -> None:
     )
     assert Lifecycle() == Lifecycle(confirm_hits=1, max_unseen_s=1.0, max_tracks=1000)
     assert ConstantVelocity() == ConstantVelocity(
-        position_noise=0.25,
-        velocity_noise=1.0,
+        position_noise=0.35,
+        velocity_noise=0.75,
         detection_noise=0.05,
-        start_position_noise=0.1,
-        start_velocity_noise=2.0,
+        start_position_noise=0.05,
+        start_velocity_noise=1.0,
     )
     assert valid_config().same_class is True
 

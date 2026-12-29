@@ -43,13 +43,14 @@ pip install .
 
 - [Quickstart](docs/quickstart.md): input, output, time and common problems.
 - [Configuration](docs/config.md): what each setting does, and which one to change.
+- [Accuracy](docs/accuracy.md): results on MOT17.
+- [Motion noise](docs/motion-noise.md): where the motion defaults come from, and
+  better ones for fixed cameras.
 
 ## Status
 
-Early development. The `sort` and `bytetrack` trackers work. The default motion
-settings are provisional until they have been tuned on real videos, so tracking
-results may change when the defaults do. Nothing is published to PyPI or
-crates.io.
+Early development. The `sort` and `bytetrack` trackers work. Nothing is
+published to PyPI or crates.io.
 
 The plan is in [`docs/PLAN.md`](docs/PLAN.md).
 

@@ -3,7 +3,7 @@
 Status: accepted 2026-12-29, M2.
 
 Every example and message below ran against a throwaway Python mock-up. The motion
-noise values are placeholders until the accuracy step of M2.
+noise defaults were set later; see [motion noise](../motion-noise.md).
 
 ## Using it
 
@@ -82,10 +82,10 @@ All types are immutable and keyword-only, and check their values when created.
 | `Lifecycle` | `confirm_hits` | 1 | matches in a row, counting the first, before a track is confirmed |
 | | `max_unseen_s` | 1.0 | a lost track is removed after this long; 0 removes it at its first miss |
 | | `max_tracks` | 1000 | fixed memory limit |
-| `ConstantVelocity` | `position_noise` | placeholder | how far the position drifts in one second |
-| | `velocity_noise` | placeholder | how much the speed changes in one second |
-| | `detection_noise` | placeholder | error of a detected box |
-| | `start_position_noise`, `start_velocity_noise` | placeholder | uncertainty of a new track |
+| `ConstantVelocity` | `position_noise` | 0.35 | how far the position drifts in one second |
+| | `velocity_noise` | 0.75 | how much the speed changes in one second |
+| | `detection_noise` | 0.05 | error of a detected box |
+| | `start_position_noise`, `start_velocity_noise` | 0.05, 1.0 | uncertainty of a new track |
 
 - Every limit means "above", never "equal to".
 - Motion noise is a standard deviation in box sizes: width for `x` and `w`, height for

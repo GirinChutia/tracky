@@ -37,11 +37,11 @@ const MIN_IOU: f32 = 0.2;
 const MAX_UNSEEN: f64 = 1.0;
 const MAX_TRACKS: usize = 1000;
 const NOISE: Noise = Noise {
-    q_pos: 0.25 * 0.25,
-    q_vel: 1.0,
+    q_pos: 0.35 * 0.35,
+    q_vel: 0.75 * 0.75,
     r: 0.05 * 0.05,
-    var_pos: 0.1 * 0.1,
-    var_vel: 2.0 * 2.0,
+    var_pos: 0.05 * 0.05,
+    var_vel: 1.0,
 };
 
 fn engine() -> Engine {
@@ -58,11 +58,11 @@ fn engine() -> Engine {
             new_track: STRONG,
         },
         motion: Motion {
-            position_noise: 0.25,
-            velocity_noise: 1.0,
+            position_noise: 0.35,
+            velocity_noise: 0.75,
             detection_noise: 0.05,
-            start_position_noise: 0.1,
-            start_velocity_noise: 2.0,
+            start_position_noise: 0.05,
+            start_velocity_noise: 1.0,
         },
         stages: vec![stage(dets::STRONG), stage(dets::WEAK)],
         lifecycle: Lifecycle {

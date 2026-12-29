@@ -173,8 +173,9 @@ fn stage_states_are_those_at_the_start_of_the_frame() {
     // stage 2.
     assert_eq!(ids(&mut e, 0.1, &[at(3.0)]), [1]);
     ids(&mut e, 0.2, &[]);
-    // Lost at the start: stage 2 does not take it.
-    assert_eq!(ids(&mut e, 0.3, &[at(5.0)]), [2]);
+    // Lost at the start: stage 2 does not take it. Its prediction is between 3 and
+    // 7, so the overlap is above stage 2's minimum and below stage 1's.
+    assert_eq!(ids(&mut e, 0.3, &[at(9.0)]), [2]);
 }
 
 #[test]

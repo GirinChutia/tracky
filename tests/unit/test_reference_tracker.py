@@ -13,7 +13,7 @@ from reference.tracker import ReferenceEngine
 IOU = [(0, 0.0)]
 STRONG, WEAK, ANY = 1, 2, 3
 TENTATIVE, CONFIRMED, LOST, ALL = 1, 2, 4, 7
-MOTION = (0.25, 1.0, 0.05, 0.1, 2.0)
+MOTION = (0.35, 0.75, 0.05, 0.05, 1.0)
 
 
 def engine(**changes: Any) -> ReferenceEngine:

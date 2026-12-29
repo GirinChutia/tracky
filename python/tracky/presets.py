@@ -1,7 +1,7 @@
 """Ready-made configs of published trackers.
 
 Where a paper gives no value, the choice is ours and is marked as such. The motion
-noise of both presets is ours and still provisional; see `ConstantVelocity`.
+noise of both presets is ours; see `ConstantVelocity`.
 """
 
 from collections.abc import Callable

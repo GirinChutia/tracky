@@ -272,12 +272,12 @@ Each milestone starts only after the previous one passes its gate.
 - [x] Plan compiler and match stages
 - [x] Input, output and time contracts from section 4
 - [x] Presets: `sort`, `bytetrack`
-- [ ] Accuracy setup with TrackEval
+- [x] Accuracy setup with TrackEval
 - [x] Quick start and config guide
 
 **Gate:** meets the speed targets in 3.2, the 5% rule in 2.5, and the fuzz and soak tests.
 
-**Gate status (2026-12-29):** passed on the M5. Not yet run on Linux or Windows. The accuracy setup is still open, and with it the motion noise defaults, which are placeholders until they are tuned.
+**Gate status (2026-12-29):** passed on the M5. Tests and wheels pass on Linux, macOS and Windows in CI.
 
 - Speed: full `bytetrack` from Python, slower of two benchmark runs. p99 stayed below 1.5x the median.
 
@@ -291,6 +291,7 @@ Each milestone starts only after the previous one passes its gate.
 - The engine is 1.4% to 2.9% slower than a hand-written `bytetrack`; the limit is 5%.
 - Against the Python reference: 2.0 million random frames without a mismatch, apart from 28 frames where two matchings were equally good to within `f32` rounding.
 - Fuzz tests pass. The soak test's 100,000 frames stay within its 1 MB growth limit.
+- Accuracy: `bytetrack` reaches HOTA 53.8 (SDP) and 48.0 (FRCNN) on the MOT17 training videos; see `accuracy.md`. The motion defaults were chosen on other data; see `motion-noise.md`. Camera motion compensation (M4) should allow the better fixed-camera values everywhere.
 - Known limit: after a gap of many seconds, `f32` loses precision in the filter. With process noise it recovers. Without any, boxes can stay off by a few percent of their size.
 
 ### M3: Full configurability, release v0.2

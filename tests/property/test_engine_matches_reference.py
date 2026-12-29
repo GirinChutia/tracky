@@ -108,9 +108,9 @@ def random_config(rng: np.random.Generator) -> dict[str, Any]:
                 float(rng.choice([0, 0.1, 0.2, 0.5, 0.9])),
             )
         )
-    motion = np.array([0.25, 1.0, 0.05, 0.1, 2.0])
+    motion = np.array([0.35, 0.75, 0.05, 0.05, 1.0])  # the defaults
     if rng.random() < 0.5:
-        motion *= np.exp(rng.uniform(-1.5, 1.5, 5))
+        motion *= np.exp(rng.uniform(-2, 1.5, 5))
     if rng.random() < 0.05:  # a filter without process noise
         motion[: rng.integers(1, 3)] = 0
     return {

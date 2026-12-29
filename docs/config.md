@@ -112,7 +112,7 @@ the paper.
 
 Two stages: strong detections first, then weak ones against the tracks left over.
 
-In both presets the motion settings are ours and provisional. Two further things
+In both presets the motion settings are [ours](motion-noise.md). Two further things
 differ from the papers. The motion model tracks width and height, where the SORT
 paper tracks area and a fixed aspect ratio. Pairs below the minimum IoU are left
 out before matching, not rejected afterwards. The defaults are also not the
@@ -249,16 +249,16 @@ product, so with `Score()` a low score also makes a pair harder to match.
 The motion model assumes that boxes keep moving and resizing at a constant speed.
 The values are in **box sizes**: a fraction of the box's width for horizontal
 values and of its height for vertical ones. So the same config works at any image
-resolution. The defaults are provisional until they have been tuned on real
-videos.
+resolution. The defaults suit both fixed and moving
+cameras. For a camera that never moves, [other values](motion-noise.md) work better.
 
 | Field | Unit and range | Default | A higher value means |
 |---|---|---|---|
-| `position_noise` | box sizes per second of drift, 0 to 1,000,000 | 0.25 | positions can wander more, so tracks follow detections more closely |
-| `velocity_noise` | box sizes per second, change in one second, 0 to 1,000,000 | 1.0 | speed can change more, so tracks react faster to turns |
+| `position_noise` | box sizes per second of drift, 0 to 1,000,000 | 0.35 | positions can wander more, so tracks follow detections more closely |
+| `velocity_noise` | box sizes per second, change in one second, 0 to 1,000,000 | 0.75 | speed can change more, so tracks react faster to turns |
 | `detection_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | detected boxes are trusted less, so output is smoother and reacts more slowly |
-| `start_position_noise` | box sizes, 0.000001 to 1,000,000 | 0.1 | a new track is less sure of where it is |
-| `start_velocity_noise` | box sizes per second, 0 to 1,000,000 | 2.0 | a new track is less sure of its speed, so it takes it from the first matches more readily |
+| `start_position_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | a new track is less sure of where it is |
+| `start_velocity_noise` | box sizes per second, 0 to 1,000,000 | 1.0 | a new track is less sure of its speed, so it takes it from the first matches more readily |
 
 ### `Tracker` options
 
