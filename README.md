@@ -63,9 +63,11 @@ We have not measured other machines yet. To measure yours, see the
 ## Status
 
 Early development: settings and names may still change between versions. The
-[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has six
-trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort` and `botsort`, for upright boxes. It has camera motion
-compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has no appearance matching.
+[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has eight
+trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `botsort`, `deepocsort` and `tracky`, for upright boxes. It has
+camera motion compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has appearance:
+`update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)` and
+`deepocsort`. tracky ships no model.
 
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 

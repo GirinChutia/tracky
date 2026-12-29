@@ -5,6 +5,7 @@
 //! the caller's buffers. After warm-up nothing allocates, unless a frame is
 //! larger than any before it.
 
+pub mod appearance;
 pub mod assignment;
 pub mod boxes;
 pub mod candidates;

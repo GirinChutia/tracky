@@ -20,6 +20,8 @@ pub fn stage(dets: u8, tracks: u8, min_similarity: f32) -> Stage {
         min_similarity,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        floor: None,
+        bonus: None,
     }
 }
 
@@ -51,9 +53,12 @@ pub fn spec() -> Spec {
             max_tracks: 1000,
             edge_margin: 0.0,
             edge_unseen_s: 1.0,
+            fade_s: 0.0,
+            fade_to: 0.5,
         },
         same_class: true,
         image_size: None,
+        memory: None,
     }
 }
 
@@ -93,7 +98,7 @@ pub fn flat(rows: &[[f32; 6]]) -> Vec<f32> {
 /// Ids reported for one frame.
 pub fn ids(engine: &mut Engine, time: f64, rows: &[[f32; 6]]) -> Vec<i64> {
     engine
-        .update(&flat(rows), time, None)
+        .update(&flat(rows), time, None, None)
         .expect("accepted")
         .ids
         .clone()

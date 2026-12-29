@@ -1,14 +1,15 @@
 //! One match stage: pick the tracks and detections it takes, score the pairs
 //! worth looking at, and solve the assignment.
 
+use tracky_core::appearance::{BonusScratch, Rows, TrackVectors, Vectors, add_bonus, add_floor};
 use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
 use tracky_core::candidates::Candidates;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::pairs::{DirectionScratch, add_direction, bbsi};
-use tracky_core::tracks::Tracks;
+use tracky_core::tracks::{TrackState, Tracks};
 
-use crate::plan::{CompiledStage, Factor, Measure};
+use crate::plan::{CompiledStage, Factor, Fade, Measure};
 
 /// What the stages of one frame read.
 #[derive(Clone, Copy)]
@@ -24,6 +25,14 @@ pub(crate) struct Sides<'a> {
     pub(crate) det_class: &'a [i32],
     /// Whether any pair could differ in class, under `same_class`.
     pub(crate) check_class: bool,
+    /// Appearance vector of each track, in its slot.
+    pub(crate) track_vectors: TrackVectors<'a>,
+    /// Appearance vector of each detection, empty if the frame has none.
+    pub(crate) det_vectors: &'a Vectors,
+    /// Fading of lost tracks, if on.
+    pub(crate) fade: Option<Fade>,
+    /// Time of this frame, which the fading of lost tracks is measured to.
+    pub(crate) now: f64,
 }
 
 impl<'a> Sides<'a> {
@@ -46,6 +55,10 @@ pub(crate) struct Matcher {
     overlap: OverlapScratch,
     candidates: Candidates,
     direction: DirectionScratch,
+    /// Vectors of the stage's tracks and detections, copied in its order.
+    track_vectors: Vectors,
+    det_vectors: Vectors,
+    bonus: BonusScratch,
     assigner: Assigner,
     pairs: Vec<(u32, u32)>,
 }
@@ -98,6 +111,91 @@ fn gather<T: Copy>(from: &[T], index: &[u32], to: &mut Vec<T>) {
 }
 
 impl Matcher {
+    /// Drop the candidate pairs of other classes, and those no longer above the minimum
+    /// after a factor or a replaced value. `lowered` tells whether a value may have dropped.
+    fn prune_pairs(&mut self, sides: &Sides<'_>, all: (bool, bool), min: f32, lowered: bool) {
+        let (all_tracks, all_dets) = all;
+        if sides.check_class {
+            let track_class = if all_tracks {
+                sides.track_class
+            } else {
+                gather(
+                    sides.track_class,
+                    &self.tracks.index,
+                    &mut self.tracks.class_id,
+                );
+                &self.tracks.class_id
+            };
+            let det_class = if all_dets {
+                sides.det_class
+            } else {
+                gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
+                &self.dets.class_id
+            };
+            prune(&mut self.candidates, |row, col, gain| {
+                track_class[row] == det_class[col] && gain > min
+            });
+        } else if lowered {
+            prune(&mut self.candidates, |_, _, gain| gain > min);
+        }
+    }
+
+    /// The appearance steps of a stage: the floor, then the bonus. They only raise the values of
+    /// the allowed pairs, so which pairs are allowed does not change.
+    fn appearance(
+        &mut self,
+        stage: &CompiledStage,
+        sides: &Sides<'_>,
+        all_tracks: bool,
+        all_dets: bool,
+    ) {
+        let track_rows = (!all_tracks).then_some(&self.tracks.index[..]);
+        let det_rows = (!all_dets).then_some(&self.dets.index[..]);
+        if let Some(floor) = stage.floor {
+            add_floor(
+                &sides.track_vectors,
+                track_rows,
+                sides.det_vectors,
+                det_rows,
+                floor,
+                &mut self.candidates,
+            );
+        }
+        if let Some(bonus) = stage.bonus {
+            // Needs every pair of the stage, not only the candidates, so the stage's
+            // vectors are copied in its order, see `add_bonus`.
+            let track_count = if all_tracks {
+                sides.track_vectors.count()
+            } else {
+                self.tracks.index.len()
+            };
+            gather_vectors(
+                &sides.track_vectors,
+                track_rows,
+                track_count,
+                &mut self.track_vectors,
+            );
+            let det_count = if all_dets {
+                sides.det_vectors.len()
+            } else {
+                self.dets.index.len()
+            };
+            gather_vectors(
+                sides.det_vectors,
+                det_rows,
+                det_count,
+                &mut self.det_vectors,
+            );
+            add_bonus(
+                &self.track_vectors,
+                &self.det_vectors,
+                bonus,
+                &mut self.bonus,
+                &mut self.candidates,
+            );
+        }
+    }
+
     /// Run one stage over the tracks and detections that still have a bit of
     /// the stage set. Each match is appended to `rows` and `cols`, and both of
     /// its bits are cleared, so later stages do not see it. `min` is the
@@ -107,7 +205,7 @@ impl Matcher {
         &mut self,
         stage: &CompiledStage,
         min: f32,
-        sides: Sides<'_>,
+        sides: &Sides<'_>,
         track_bits: &mut [u8],
         det_bits: &mut [u8],
         rows: &mut Vec<u32>,
@@ -160,32 +258,23 @@ impl Matcher {
             }
         }
 
-        // The candidates are already above the minimum unless their value was
-        // replaced or a factor has lowered it.
-        let lowered = replaced || !stage.factors.is_empty();
-        if sides.check_class {
-            let track_class = if all_tracks {
-                sides.track_class
-            } else {
-                gather(
-                    sides.track_class,
-                    &self.tracks.index,
-                    &mut self.tracks.class_id,
-                );
-                &self.tracks.class_id
-            };
-            let det_class = if all_dets {
-                sides.det_class
-            } else {
-                gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
-                &self.dets.class_id
-            };
-            prune(&mut self.candidates, |row, col, gain| {
-                track_class[row] == det_class[col] && gain > min
-            });
-        } else if lowered {
-            prune(&mut self.candidates, |_, _, gain| gain > min);
+        // Overlap pruning above used the value before fading. That is safe: a factor is at
+        // most 1, so a pair below the minimum before fading stays below it after.
+        if let Some(fade) = sides.fade {
+            let index = (!all_tracks).then_some(&self.tracks.index[..]);
+            fade_pairs(&mut self.candidates, fade, sides.now, sides.tracks, index);
         }
+
+        let lowered = replaced || !stage.factors.is_empty() || sides.fade.is_some();
+        self.prune_pairs(sides, (all_tracks, all_dets), min, lowered);
+
+        self.appearance(stage, sides, all_tracks, all_dets);
+        // Derived again: the appearance step borrows the matcher.
+        let det_boxes = if all_dets {
+            sides.det_boxes
+        } else {
+            self.dets.boxes.as_ref()
+        };
 
         // Only now: the penalty changes the values of the allowed pairs, never which pairs are allowed.
         if let Some(direction) = stage.prefer {
@@ -240,6 +329,42 @@ fn find_pairs(
             iou_candidates(tracks, dets, 0.0, 0.0, Gating::Auto, scratch, out);
             bbsi(tracks, dets, out);
             true
+        }
+    }
+}
+
+/// Copy the vectors of `count` members of a side, in the stage's order. `index` gives the
+/// position in `source` of each member, or nothing if the stage takes all of them.
+fn gather_vectors(source: &impl Rows, index: Option<&[u32]>, count: usize, out: &mut Vectors) {
+    let dim = source.dim();
+    out.dim = dim;
+    out.values.clear();
+    out.present.clear();
+    for i in 0..count {
+        let j = index.map_or(i, |index| index[i] as usize);
+        if let Some(vector) = source.get(j) {
+            out.present.push(true);
+            out.values.extend_from_slice(vector);
+        } else {
+            out.present.push(false);
+            out.values.resize(out.values.len() + dim, 0.0);
+        }
+    }
+}
+
+/// Multiply the pairs of each lost track by its factor. `index` gives the track of each
+/// row, or nothing if the stage takes all tracks. Allocates nothing.
+fn fade_pairs(c: &mut Candidates, fade: Fade, now: f64, tracks: &Tracks, index: Option<&[u32]>) {
+    let (state, last_seen) = (tracks.state(), tracks.last_seen());
+    for row in 0..c.rows() {
+        let track = index.map_or(row, |index| index[row] as usize);
+        if state[track] != TrackState::Lost {
+            continue;
+        }
+        let factor = fade.factor(now - last_seen[track]);
+        let (start, end) = (c.row_start[row] as usize, c.row_start[row + 1] as usize);
+        for gain in &mut c.gain[start..end] {
+            *gain *= factor;
         }
     }
 }

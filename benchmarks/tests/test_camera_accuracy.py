@@ -8,9 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from benchmarks.accuracy import CAMERA_TRACKERS
 from benchmarks.camera_accuracy import run_sequence, track
 
-RESULT_FOLDERS = {"botsort", "botsort+camera", "bytetrack+camera", "ocsort+camera"}
+RESULT_FOLDERS = {"botsort", *CAMERA_TRACKERS}
 
 
 def textured(path: Path) -> np.ndarray:
@@ -42,7 +43,7 @@ def dataset(tmp_path: Path) -> tuple[Path, Path]:
     return images, data
 
 
-def test_track_writes_the_four_result_folders_for_one_detector(
+def test_track_writes_every_result_folder_for_one_detector(
     dataset: tuple[Path, Path], tmp_path: Path
 ) -> None:
     images, data = dataset

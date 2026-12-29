@@ -22,28 +22,42 @@ class _Engine:
         replay_gaps: bool,  # only with motion 0
         # (detection bits, track state bits, terms, min_similarity,
         # min_similarity_per_tenfold, prefer). Terms are (0, buffer) IoU predicted,
-        # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI. prefer holds at
-        # most one (per_radian, steps, min_shift).
+        # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI. prefer holds
+        # (kind, a, b, c): 0 Direction (per_radian, steps, min_shift), 1 AppearanceFloor
+        # (max_distance, min_iou, 0), 2 AppearanceBonus (weight, boost, 0). At most one
+        # of each kind.
         stages: list[
-            tuple[int, int, list[tuple[int, float]], float, float, list[tuple[float, int, float]]]
+            tuple[
+                int,
+                int,
+                list[tuple[int, float]],
+                float,
+                float,
+                list[tuple[int, float, float, float]],
+            ]
         ],
         confirm_hits: int,
         max_unseen_s: float,
         max_tracks: int,
         edge_margin: float,
         edge_unseen_s: float,
+        fade_s: float,
+        fade_to: float,
         same_class: bool,
         include: int,
         drop_invalid: bool,
         skip_bad_time: bool,
         image_size: tuple[float, float] | None = None,
         fps: float | None = None,
+        # (keep, by_score) of the appearance memory; None if no stage uses appearance.
+        appearance: tuple[float, bool] | None = None,
     ) -> None: ...
     def update(
         self,
         dets: npt.NDArray[np.float32],
         time: float | None,
         camera: npt.NDArray[np.float64] | None = None,  # [2, 3], any memory layout
+        embeddings: npt.NDArray[np.float32] | None = None,  # [N, D]
     ) -> tuple[
         npt.NDArray[np.int64],  # ids [M]
         npt.NDArray[np.float32],  # boxes [M, 4]
@@ -63,3 +77,7 @@ class _CameraMotion:
         self, image: npt.NDArray[np.uint8], boxes: npt.NDArray[np.float64]
     ) -> tuple[npt.NDArray[np.float64], bool]: ...
     def reset(self) -> None: ...
+
+def _crops(
+    image: npt.NDArray[np.uint8], boxes: npt.NDArray[np.float64], height: int, width: int
+) -> npt.NDArray[np.uint8]: ...

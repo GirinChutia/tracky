@@ -17,9 +17,9 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-TRACKERS = ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort")
+TRACKERS = ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort", "tracky")
 # Results with the camera motion of each frame come from ``benchmarks.camera_accuracy``.
-CAMERA_TRACKERS = ("botsort+camera", "bytetrack+camera", "ocsort+camera")
+CAMERA_TRACKERS = ("botsort+camera", "bytetrack+camera", "ocsort+camera", "tracky+camera")
 COLUMNS = ("HOTA", "DetA", "AssA", "MOTA", "IDF1", "IDSW", "FP", "FN")
 
 

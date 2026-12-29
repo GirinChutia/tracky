@@ -8,13 +8,17 @@ import numpy.typing as npt
 
 from tracky import _core
 from tracky.config import (
+    AppearanceBonus,
+    AppearanceFloor,
     AverageVelocity,
     Config,
     ConfigError,
     ConstantVelocity,
+    Direction,
     IoU,
     _number,
     _sequence,
+    uses_appearance,
 )
 from tracky.presets import PRESETS
 from tracky.tracks import Stats, Tracks
@@ -33,6 +37,7 @@ _LAST_SEEN_IOU = 2
 # The largest float32 below 1. A higher limit would round to 1, and a similarity is
 # above one exactly if it is above the other.
 _HIGHEST_MIN_SIMILARITY = 1 - 2**-24
+_MOST_EMBEDDING_WIDTH = 8192
 
 
 class Tracker:
@@ -40,7 +45,8 @@ class Tracker:
 
     Args:
         config: a `Config`, or the name of a preset: ``"botsort"``, ``"bytetrack"``,
-            ``"cbiou"``, ``"ocsort"``, ``"sfsort"`` or ``"sort"``.
+            ``"cbiou"``, ``"deepocsort"``, ``"ocsort"``, ``"sfsort"``, ``"sort"`` or
+            ``"tracky"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
@@ -90,6 +96,35 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+        appearance: bool = False,
+        appearance_distance: float = 0.25,
+        appearance_min_iou: float = 0.5,
+        appearance_keep: float = 0.9,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["tracky"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float = 0.7,
+        min_iou: float = 0.2,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        fade_s: float = 1.0,
+        fade_to: float = 0.5,
+        same_class: bool = True,
+        appearance: bool = False,
+        appearance_distance: float = 0.25,
+        appearance_min_iou: float = 0.5,
+        appearance_keep: float = 0.9,
     ) -> None: ...
 
     @overload
@@ -126,6 +161,29 @@ class Tracker:
         direction_weight: float = 0.2,
         direction_steps: int = 3,
         direction_min_shift: float = 1.0,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["deepocsort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        min_score: float = 0.6,
+        min_iou: float = 0.3,
+        direction_weight: float = 0.2,
+        direction_steps: int = 3,
+        direction_min_shift: float = 1.0,
+        appearance_weight: float = 0.75,
+        appearance_boost: float = 0.5,
+        appearance_keep: float = 0.95,
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
@@ -232,6 +290,7 @@ class Tracker:
                 "option, or Lifecycle.edge_margin) to treat lost tracks alike everywhere"
             )
         self._config = config
+        self._uses_appearance = uses_appearance(config)
         self._image_size = image_size
         self._preset = preset
         self._fps = fps
@@ -261,6 +320,7 @@ class Tracker:
         scores: npt.ArrayLike | None = None,
         class_ids: npt.ArrayLike | None = None,
         camera: npt.ArrayLike | None = None,
+        embeddings: npt.ArrayLike | None = None,
     ) -> Tracks:
         """Track one frame.
 
@@ -289,10 +349,24 @@ class Tracker:
                 computed for it then. Any array of numbers works. The ``botsort`` preset
                 is built for moving cameras. The matrix of a skipped frame is kept for
                 the next one.
+            embeddings: ``[N, D]``, one row for each detection, in the same order. A
+                configuration that uses appearance needs it in every call with
+                detections, and one that does not use it refuses it. Each row is scaled to
+                length 1; a row of zeros means no embedding for that detection, and only
+                strong detections are read. ``D`` is from 1 to 8192 and stays the same
+                until `reset`. A frame without detections takes ``[0, D]`` or an empty
+                list. Any array of numbers works; a contiguous ``float32`` array is the
+                fast path.
 
         Raises:
             ValueError: bad input or a bad time. Nothing changes then.
         """
+        if embeddings is not None and not self._uses_appearance:
+            raise ValueError(
+                "embeddings were given, but this tracker does not use appearance. Leave them "
+                "out, or use botsort(appearance=True), deepocsort, or an AppearanceFloor or "
+                "AppearanceBonus in a Match.prefer"
+            )
         matrix = None if camera is None else _camera(camera)
         rounded = None
         if (
@@ -308,7 +382,12 @@ class Tracker:
             array = dets
         else:
             array, rounded = _convert(dets, boxes, scores, class_ids)
+        # A missing embedding is reported by the engine, after the detections are checked.
+        vectors = None if embeddings is None else _embeddings(embeddings, len(array))
         try:
+            # The calls without embeddings are as before, so they cost no more.
+            if vectors is not None:
+                return Tracks(self._engine.update(array, timestamp, matrix, vectors))
             if matrix is None:
                 return Tracks(self._engine.update(array, timestamp))
             return Tracks(self._engine.update(array, timestamp, matrix))
@@ -417,7 +496,7 @@ def _compile(
                 ],
                 min(stage.min_similarity, _HIGHEST_MIN_SIMILARITY),
                 stage.min_similarity_per_tenfold,
-                [(p.per_radian, p.steps, p.min_shift) for p in stage.prefer],
+                [_preference(p) for p in stage.prefer],
             )
         )
     assert config.scores.new_track is not None
@@ -440,8 +519,49 @@ def _compile(
         fps=fps,
         edge_margin=config.lifecycle.edge_margin,
         edge_unseen_s=config.lifecycle.edge_unseen_s,
+        fade_s=config.lifecycle.fade_s,
+        fade_to=config.lifecycle.fade_to,
         image_size=image_size,
+        appearance=(
+            (config.appearance.keep, config.appearance.by_score)
+            if uses_appearance(config)
+            else None
+        ),
     )
+
+
+def _preference(
+    preference: Direction | AppearanceFloor | AppearanceBonus,
+) -> tuple[int, float, float, float]:
+    """A preference as the engine's ``(kind, a, b, c)``."""
+    if isinstance(preference, Direction):
+        return (0, preference.per_radian, float(preference.steps), preference.min_shift)
+    if isinstance(preference, AppearanceFloor):
+        return (1, preference.max_distance, preference.min_iou, 0.0)
+    return (2, preference.weight, preference.boost, 0.0)
+
+
+def _embeddings(value: npt.ArrayLike, rows: int) -> npt.NDArray[np.float32] | None:
+    """``embeddings`` as contiguous float32 ``[rows, D]``, or None for an empty list.
+
+    An empty list is allowed only without detections. The engine checks the values.
+    """
+    array = _numbers("embeddings", value)
+    if array.shape == (0,) and rows == 0:
+        return None
+    if array.ndim != 2 or array.shape[0] != rows:
+        raise ValueError(
+            f"embeddings must be [N, D] with one row per detection, N = {rows}, got shape "
+            f"{array.shape}"
+        )
+    if not 1 <= array.shape[1] <= _MOST_EMBEDDING_WIDTH:
+        raise ValueError(
+            f"embeddings must have between 1 and {_MOST_EMBEDDING_WIDTH} numbers per row, "
+            f"got {array.shape[1]}"
+        )
+    # A value too large for float32 becomes infinite, which the engine rejects.
+    with np.errstate(over="ignore"):
+        return np.ascontiguousarray(array, dtype=np.float32)
 
 
 def _camera(value: npt.ArrayLike) -> npt.NDArray[np.float64]:
@@ -459,7 +579,12 @@ def _camera(value: npt.ArrayLike) -> npt.NDArray[np.float64]:
 
 
 def _numbers(name: str, value: npt.ArrayLike) -> npt.NDArray[Any]:
-    array = np.asarray(value)
+    try:
+        array = np.asarray(value)
+    except ValueError as error:  # ragged, such as [[1, 2], [1]]
+        raise ValueError(
+            f"{name} must be an array with the same number of values in every row, got {value!r}"
+        ) from error
     if array.dtype.kind not in "fiu":
         raise ValueError(f"{name} must hold numbers, got dtype {array.dtype}")
     return array

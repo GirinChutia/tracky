@@ -53,6 +53,8 @@ fn engine() -> Engine {
         min_similarity: MIN_IOU,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        floor: None,
+        bonus: None,
     };
     let spec = Spec {
         scores: ScoreLevels {
@@ -77,9 +79,12 @@ fn engine() -> Engine {
             max_tracks: MAX_TRACKS,
             edge_margin: 0.0,
             edge_unseen_s: MAX_UNSEEN,
+            fade_s: 0.0,
+            fade_to: 0.5,
         },
         same_class: true,
         image_size: None,
+        memory: None,
     };
     Engine::new(Plan::new(&spec).expect("valid"), Options::default()).expect("valid")
 }
@@ -504,7 +509,11 @@ fn main() {
                 };
                 let mut run_engine = || {
                     let start = Instant::now();
-                    black_box(engine.update(black_box(frame), time, None).expect("valid"));
+                    black_box(
+                        engine
+                            .update(black_box(frame), time, None, None)
+                            .expect("valid"),
+                    );
                     start.elapsed().as_secs_f64() * 1e6
                 };
                 let (a, b) = if (f + pass) % 2 == 0 {
@@ -533,7 +542,7 @@ fn check(frames: &[Vec<f32>]) {
     for (f, frame) in frames.iter().enumerate() {
         let time = f as f64 / 30.0;
         let a = hand.update(frame, time);
-        let b = engine.update(frame, time, None).expect("valid");
+        let b = engine.update(frame, time, None, None).expect("valid");
         assert_eq!(a.ids, b.ids, "ids at frame {f}");
         assert_eq!(a.boxes, b.boxes, "boxes at frame {f}");
         assert_eq!(a.det_index, b.det_index, "rows at frame {f}");

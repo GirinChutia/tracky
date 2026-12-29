@@ -219,5 +219,5 @@ class TrackyAdapter:
 REGISTRY = Registry()
 REGISTRY.register(NoopAdapter())
 REGISTRY.register(GreedyIouAdapter())
-for _preset in ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"):
+for _preset in ("botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort", "tracky"):
     REGISTRY.register(TrackyAdapter(_preset), requires=("tracky",))

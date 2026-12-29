@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from tracky.config import Config, Match
+from tracky.config import AppearanceMemory, Config, Match, uses_appearance
 from tracky.presets import PRESETS
 
 # Settings that add something only when they are not this value.
@@ -13,6 +13,7 @@ _OFF: dict[str, object] = {
     "prefer": (),
     "replay_gaps": False,
     "edge_margin": 0.0,
+    "fade_s": 0.0,
 }
 
 
@@ -43,6 +44,12 @@ def _sections(config: Config) -> dict[str, dict[str, object]]:
     sections["classes"] = {"same_class": config.same_class}
     for i, stage in enumerate(config.stages):
         sections[f"stages[{i}]"] = _stage(stage)
+    # Only a config whose stages read the memory has an appearance section.
+    if uses_appearance(config):
+        sections["appearance"] = {
+            field: getattr(config.appearance, field)
+            for field in AppearanceMemory.__dataclass_fields__
+        }
     return sections
 
 
@@ -77,9 +84,12 @@ def explain(config: Config, preset: str | None, options: Mapping[str, str]) -> s
 
 
 def _is_off(name: str, values: Mapping[str, object]) -> bool:
-    # The time near the edge means nothing without a margin.
+    # The time near the edge means nothing without a margin, and the floor of a fade
+    # nothing without a fade time.
     if name == "edge_unseen_s":
         name = "edge_margin"
+    if name == "fade_to":
+        name = "fade_s"
     return name in _OFF and values.get(name, _OFF[name]) == _OFF[name]
 
 

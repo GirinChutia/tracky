@@ -11,6 +11,9 @@ from tracky._core import __version__
 from tracky.camera import CameraMotion
 from tracky.config import (
     BBSI,
+    AppearanceBonus,
+    AppearanceFloor,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -28,6 +31,9 @@ from tracky.tracks import Stats, Track, Tracks
 
 __all__ = [
     "BBSI",
+    "AppearanceBonus",
+    "AppearanceFloor",
+    "AppearanceMemory",
     "AverageVelocity",
     "CameraMotion",
     "Config",

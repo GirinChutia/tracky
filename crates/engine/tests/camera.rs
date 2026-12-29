@@ -35,7 +35,9 @@ fn tracks_of(engine: &tracky_engine::Engine) -> Vec<u64> {
 fn a_pan_moves_the_track_before_it_is_predicted() {
     let mut e = verbose(&spec());
     ids(&mut e, 0.0, &[at(0.0)]);
-    let out = e.update(&[], 0.1, Some(Matrix::new(PAN).input())).unwrap();
+    let out = e
+        .update(&[], 0.1, Some(Matrix::new(PAN).input()), None)
+        .unwrap();
     // The centre (5, 5) moves to (-15, 10); the size of 10 by 10 stays.
     assert_eq!(out.boxes, [[-20.0, 5.0, -10.0, 15.0]]);
 }
@@ -45,7 +47,7 @@ fn a_zoom_scales_the_centre_and_the_size() {
     let mut e = verbose(&spec());
     ids(&mut e, 0.0, &[at(0.0)]);
     let zoom = Matrix::new([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
-    let out = e.update(&[], 0.1, Some(zoom.input())).unwrap();
+    let out = e.update(&[], 0.1, Some(zoom.input()), None).unwrap();
     // The centre (5, 5) moves to (10, 10); the 10 by 10 size becomes 20 by 20.
     assert_eq!(out.boxes, [[0.0, 0.0, 20.0, 20.0]]);
 }
@@ -57,7 +59,7 @@ fn a_quarter_turn_moves_the_centre_and_keeps_the_sizes() {
     // x' = -y and y' = x: the centre (120, 90) goes to (-90, 120). The stretches are
     // 1, so the 40 by 80 size stays.
     let turn = Matrix::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
-    let out = e.update(&[], 0.1, Some(turn.input())).unwrap();
+    let out = e.update(&[], 0.1, Some(turn.input()), None).unwrap();
     assert_eq!(out.boxes, [[-110.0, 80.0, -70.0, 160.0]]);
 }
 
@@ -69,8 +71,9 @@ fn the_identity_changes_nothing() {
     for f in 0..30 {
         let rows = flat(&[at(f as f32 * 3.0)]);
         let time = f64::from(f) / 10.0;
-        plain.update(&rows, time, None).unwrap();
-        same.update(&rows, time, Some(identity.input())).unwrap();
+        plain.update(&rows, time, None, None).unwrap();
+        same.update(&rows, time, Some(identity.input()), None)
+            .unwrap();
         assert_eq!(snapshot(&plain), snapshot(&same), "frame {f}");
     }
 }
@@ -121,7 +124,7 @@ fn every_camera_error_names_the_camera_and_changes_nothing() {
     let before = snapshot(&e);
     for (camera, expected) in &cases {
         let err = e
-            .update(&flat(&[at(1.0)]), 0.1, Some(camera.input()))
+            .update(&flat(&[at(1.0)]), 0.1, Some(camera.input()), None)
             .unwrap_err();
         assert!(expected(&err), "{err:?}");
         assert!(err.to_string().starts_with("camera"), "{err}");
@@ -136,18 +139,18 @@ fn time_is_checked_before_the_camera_and_the_camera_before_the_boxes() {
     let bad_camera = Matrix::new([f64::NAN, 0.0, 0.0, 0.0, 1.0, 0.0]);
     let bad_box = flat(&[det(5.0, 0.0, -1.0, 9.0, 0.9)]);
     let err = e
-        .update(&bad_box, f64::NAN, Some(bad_camera.input()))
+        .update(&bad_box, f64::NAN, Some(bad_camera.input()), None)
         .unwrap_err();
     assert!(matches!(err, Error::TimeNotFinite { .. }), "{err:?}");
     let err = e
-        .update(&bad_box, 0.0, Some(bad_camera.input()))
+        .update(&bad_box, 0.0, Some(bad_camera.input()), None)
         .unwrap_err();
     assert!(matches!(err, Error::TimeNotAfter { .. }), "{err:?}");
     let err = e
-        .update(&bad_box, 0.1, Some(bad_camera.input()))
+        .update(&bad_box, 0.1, Some(bad_camera.input()), None)
         .unwrap_err();
     assert!(matches!(err, Error::CameraValue { .. }), "{err:?}");
-    let err = e.update(&bad_box, 0.1, None).unwrap_err();
+    let err = e.update(&bad_box, 0.1, None, None).unwrap_err();
     assert!(matches!(err, Error::InvalidBox { .. }), "{err:?}");
 }
 
@@ -159,12 +162,12 @@ fn a_skipped_frame_keeps_its_matrix_for_the_next_tracked_frame() {
         ids(e, 0.0, &[at(0.0)]);
     }
     // Skipped with the pan, then tracked with the zoom: x' = 2 (x - 20), y' = 2 (y + 5).
-    kept.update(&[], 0.0, Some(Matrix::new(PAN).input()))
+    kept.update(&[], 0.0, Some(Matrix::new(PAN).input()), None)
         .unwrap();
     let zoom = Matrix::new([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
-    kept.update(&[], 0.1, Some(zoom.input())).unwrap();
+    kept.update(&[], 0.1, Some(zoom.input()), None).unwrap();
     let both = Matrix::new([2.0, 0.0, -40.0, 0.0, 2.0, 10.0]);
-    once.update(&[], 0.1, Some(both.input())).unwrap();
+    once.update(&[], 0.1, Some(both.input()), None).unwrap();
     assert_eq!(tracks_of(&kept), tracks_of(&once));
     assert_eq!(kept.stats().skipped_frames, 1);
 }
@@ -173,16 +176,18 @@ fn a_skipped_frame_keeps_its_matrix_for_the_next_tracked_frame() {
 fn without_a_matrix_the_kept_motion_still_applies_and_reset_forgets_it() {
     let mut e = with_options(&spec(), verbose_skipping());
     ids(&mut e, 0.0, &[at(0.0)]);
-    e.update(&[], 0.0, Some(Matrix::new(PAN).input())).unwrap();
-    let out = e.update(&[], 0.1, None).unwrap();
+    e.update(&[], 0.0, Some(Matrix::new(PAN).input()), None)
+        .unwrap();
+    let out = e.update(&[], 0.1, None, None).unwrap();
     assert_eq!(out.boxes, [[-20.0, 5.0, -10.0, 15.0]]);
 
     let mut f = with_options(&spec(), verbose_skipping());
     ids(&mut f, 0.0, &[at(0.0)]);
-    f.update(&[], 0.0, Some(Matrix::new(PAN).input())).unwrap();
+    f.update(&[], 0.0, Some(Matrix::new(PAN).input()), None)
+        .unwrap();
     f.reset();
     ids(&mut f, 0.0, &[at(0.0)]);
-    let out = f.update(&[], 0.1, None).unwrap();
+    let out = f.update(&[], 0.1, None, None).unwrap();
     assert_eq!(out.boxes, [[0.0, 0.0, 10.0, 10.0]], "the pan was forgotten");
 }
 
@@ -191,14 +196,14 @@ fn skipped_matrices_that_multiply_out_of_range_are_refused_and_change_nothing() 
     let mut e = with_options(&spec(), skipping());
     ids(&mut e, 0.0, &[at(0.0)]);
     let big = Matrix::new([60.0, 0.0, 0.0, 0.0, 60.0, 0.0]);
-    e.update(&[], 0.0, Some(big.input())).unwrap();
+    e.update(&[], 0.0, Some(big.input()), None).unwrap();
     let before = snapshot(&e);
     // 60 times 60 is 3600, beyond the stretch limit.
-    let err = e.update(&[], 0.1, Some(big.input())).unwrap_err();
+    let err = e.update(&[], 0.1, Some(big.input()), None).unwrap_err();
     assert!(matches!(err, Error::CameraCombined), "{err:?}");
     assert_eq!(snapshot(&e), before);
     // Sending no matrix tracks with the 60 kept, which is in range.
-    e.update(&[], 0.1, None).unwrap();
+    e.update(&[], 0.1, None, None).unwrap();
     assert_eq!(e.tracks().cx().pos[0], 300.0);
 }
 
@@ -206,11 +211,11 @@ fn skipped_matrices_that_multiply_out_of_range_are_refused_and_change_nothing() 
 fn the_first_frame_checks_its_matrix_and_moves_nothing() {
     let mut e = verbose(&spec());
     let out = e
-        .update(&flat(&[at(0.0)]), 0.0, Some(Matrix::new(PAN).input()))
+        .update(&flat(&[at(0.0)]), 0.0, Some(Matrix::new(PAN).input()), None)
         .unwrap();
     assert_eq!(out.boxes, [[0.0, 0.0, 10.0, 10.0]]);
     let err = e
-        .update(&[], 1.0, Some(Matrix::new([0.0; 6]).input()))
+        .update(&[], 1.0, Some(Matrix::new([0.0; 6]).input()), None)
         .unwrap_err();
     assert!(matches!(err, Error::CameraDeterminant { .. }), "{err:?}");
 }
@@ -223,7 +228,7 @@ fn a_track_survives_a_sudden_pan_only_with_the_matrix() {
 
     let mut with = engine(&spec());
     ids(&mut with, 0.0, &[at(0.0)]);
-    let out = with.update(&moved, 0.1, Some(jump.input())).unwrap();
+    let out = with.update(&moved, 0.1, Some(jump.input()), None).unwrap();
     assert_eq!(out.ids, [1], "matched, keeps its id");
 
     let mut without = engine(&spec());

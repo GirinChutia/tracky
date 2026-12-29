@@ -8,10 +8,23 @@ use tracky_core::boxes::Boxes;
 
 use crate::error::Error;
 
+/// Most numbers in one embedding row.
+pub(crate) const MOST_WIDTH: usize = 8192;
+
 /// Largest coordinate, in pixels, in absolute value.
 pub(crate) const LARGEST_COORDINATE: f32 = 1e6;
 /// Largest class in absolute value: every whole `f32` up to here is exact.
 const LARGEST_CLASS: f32 = 16_777_216.0;
+
+/// The embeddings of a frame: one row of `dim` numbers for each row of the detections,
+/// in order, rejected or dropped rows included.
+#[derive(Clone, Copy, Debug)]
+pub struct EmbeddingInput<'a> {
+    /// Numbers per row.
+    pub dim: usize,
+    /// `rows * dim` numbers, row after row.
+    pub values: &'a [f32],
+}
 
 /// The detections of one frame, without the invalid ones.
 #[derive(Debug, Default)]

@@ -15,6 +15,7 @@
 
 use std::fmt;
 
+use crate::appearance::{NO_SLOT, Slots, TrackVectors, mix};
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
 
@@ -77,6 +78,12 @@ pub struct Tracks {
     last_seen: Vec<f64>,
     history: History,
     replay: Option<Replay>,
+    /// The slot of each track's appearance memory, or [`NO_SLOT`]. Empty until
+    /// [`Tracks::set_appearance_width`]. A row moves with its slot number, so the vectors
+    /// themselves never move.
+    slot: Vec<u32>,
+    /// The storage of the appearance memories.
+    memory: Slots,
 
     // Scratch.
     keep: Vec<u32>,
@@ -117,6 +124,8 @@ impl Tracks {
             last_seen: Vec::with_capacity(capacity),
             history: History::default(),
             replay: None,
+            slot: Vec::with_capacity(capacity),
+            memory: Slots::default(),
             keep: Vec::with_capacity(capacity),
             size_w: Vec::with_capacity(capacity),
             size_h: Vec::with_capacity(capacity),
@@ -231,6 +240,54 @@ impl Tracks {
     pub fn clear(&mut self) {
         self.keep.clear();
         self.compact(0);
+        // The width may change after a reset, as the memory is empty again.
+        self.memory.set_width(0);
+    }
+
+    /// The appearance memory of every track, one row each. A track without a vector has no
+    /// row to read.
+    #[must_use]
+    pub fn appearance(&self) -> TrackVectors<'_> {
+        TrackVectors {
+            slots: &self.memory,
+            slot: &self.slot,
+        }
+    }
+
+    /// Fix the number of numbers per appearance vector. The memory is allocated
+    /// now, not before, and grows with the tracks.
+    ///
+    /// # Panics
+    ///
+    /// If there are tracks and `dim` differs from the width in use, or `dim` is 0.
+    pub fn set_appearance_width(&mut self, dim: usize) {
+        assert!(dim > 0, "appearance width must be at least 1");
+        assert!(
+            self.memory.dim() == dim || self.is_empty(),
+            "appearance width changed while tracks exist"
+        );
+        self.memory.set_width(dim);
+    }
+
+    /// Store `f` as the memory of `row`, which must be a unit vector. The row takes a slot
+    /// if it has none; a freed one is reused first.
+    pub fn set_vector(&mut self, row: usize, f: &[f32]) {
+        if self.slot[row] == NO_SLOT {
+            self.slot[row] = self.memory.take();
+        }
+        self.memory.row_mut(self.slot[row]).copy_from_slice(f);
+    }
+
+    /// Mix the unit vector `f` into the memory of `row`:
+    /// `e = normalized(share * e + (1 - share) * f)`. A row without memory takes
+    /// `f`. A result of length 0 leaves the memory as it was.
+    pub fn mix_vector(&mut self, row: usize, f: &[f32], share: f32) {
+        let slot = self.slot[row];
+        if slot == NO_SLOT {
+            self.set_vector(row, f);
+            return;
+        }
+        mix(self.memory.row_mut(slot), f, share);
     }
 
     /// Add a tentative track from a detection box `[x1, y1, x2, y2]` in pixels
@@ -283,6 +340,10 @@ impl Tracks {
         self.start_time.push(time);
         self.last_seen.push(time);
         self.start_history(row, [x1, y1, x2, y2], time);
+        if self.memory.dim() > 0 {
+            // No vector yet: the caller stores one with `set_vector`, which takes a slot then.
+            self.slot.push(NO_SLOT);
+        }
         Ok(row)
     }
 
@@ -304,7 +365,15 @@ impl Tracks {
     /// If `row` is out of range.
     pub fn remove(&mut self, row: usize) {
         assert!(row < self.len(), "row {row} out of range");
+        self.release_slot(row);
         self.for_each_array(|a| a.remove(row));
+    }
+
+    /// Give the memory slot of `row`, if it has one, back for reuse. Nothing moves.
+    fn release_slot(&mut self, row: usize) {
+        if self.memory.dim() > 0 {
+            self.memory.release(self.slot[row]);
+        }
     }
 
     /// Keep the rows for which `keep` returns true, in their order. `keep` is
@@ -314,6 +383,17 @@ impl Tracks {
         kept.clear();
         let n = self.len();
         kept.extend((0..n as u32).filter(|&i| keep(self, i as usize)));
+        // The slots of the rows that go are freed before any row moves.
+        if self.memory.dim() > 0 {
+            let mut next = kept.iter().peekable();
+            for i in 0..n as u32 {
+                if next.peek() == Some(&&i) {
+                    next.next();
+                } else {
+                    self.memory.release(self.slot[i as usize]);
+                }
+            }
+        }
         // Rows before the first removed one do not move.
         let first = kept
             .iter()
@@ -356,6 +436,10 @@ impl Tracks {
         if let Some(replay) = &mut self.replay {
             f(&mut replay.snapshot);
             f(&mut replay.missed);
+        }
+        // Only the slot numbers move. The vectors stay in their slots.
+        if self.memory.dim() > 0 {
+            f(&mut self.slot);
         }
     }
 
@@ -844,6 +928,58 @@ mod tests {
         add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
         let err = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap_err();
         assert_eq!(err.to_string(), "track storage is full (2 tracks)");
+    }
+
+    #[test]
+    fn removing_a_row_moves_no_vector() {
+        let mut t = Tracks::new(4);
+        t.set_appearance_width(2);
+        for v in [[1.0_f32, 0.0], [0.0, 1.0], [0.6, 0.8]] {
+            let row = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+            t.set_vector(row, &v);
+        }
+        let slots = t.slot.clone();
+        let held = t.memory.held();
+        t.remove(0);
+        // The rows after it keep their slots, and the numbers stay where they were.
+        assert_eq!(t.slot, slots[1..].to_vec());
+        assert_eq!(t.memory.held(), held);
+        assert_eq!(t.appearance().row(0), Some(&[0.0, 1.0][..]));
+        assert_eq!(t.appearance().row(1), Some(&[0.6, 0.8][..]));
+        assert_eq!(t.appearance().row(2), None);
+    }
+
+    #[test]
+    fn only_tracks_with_a_vector_take_memory_and_freed_slots_come_back() {
+        let mut t = Tracks::new(100);
+        t.set_appearance_width(512);
+        for _ in 0..100 {
+            add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        }
+        assert_eq!(t.memory.held(), 0);
+        t.set_vector(0, &[1.0; 512]);
+        assert_eq!(t.memory.held(), 512);
+        t.remove(0);
+        let row = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+        t.set_vector(row, &[2.0; 512]);
+        // The freed slot is reused, so the memory did not grow.
+        assert_eq!(t.memory.held(), 512);
+        assert_eq!(t.appearance().row(row), Some(&[2.0; 512][..]));
+    }
+
+    #[test]
+    fn churn_keeps_the_memory_at_the_most_tracks_used() {
+        let mut t = Tracks::new(8);
+        t.set_appearance_width(4);
+        for step in 0..1000 {
+            if t.len() == t.capacity() {
+                t.remove(0);
+            }
+            let row = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+            t.set_vector(row, &[step as f32, 1.0, 0.0, 0.0]);
+            assert!(t.memory.held() <= 8 * 4);
+        }
+        assert_eq!(t.memory.held(), 8 * 4);
     }
 
     #[test]

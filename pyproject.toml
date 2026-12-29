@@ -31,6 +31,10 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.24"]
 
+[project.optional-dependencies]
+# ONNX Runtime for `tracky.reid.OnnxEmbedder`. Only loaded when an embedder is made.
+onnx = ["onnxruntime>=1.19"]
+
 [project.urls]
 Documentation = "https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md"
 Source = "https://github.com/GirinChutia/tracky"
@@ -46,6 +50,8 @@ dev = [
     "scipy>=1.11",
     "ruff>=0.17,<0.18",
     "mypy>=2",
+    "onnx>=1.16",
+    "onnxruntime>=1.19",
 ]
 
 [tool.maturin]

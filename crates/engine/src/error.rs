@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+/// Largest number of numbers per embedding row, as in the input.
+const MOST_WIDTH: usize = crate::input::MOST_WIDTH;
+
 /// A rejected config value or a rejected frame. A rejected frame changes
 /// nothing.
 ///
@@ -59,6 +62,10 @@ pub enum Error {
     EdgeMargin { value: f64 },
     /// `edge_unseen_s` is negative or not a number.
     EdgeUnseen { value: f64 },
+    /// `fade_s` is negative, infinite or not a number.
+    FadeSeconds { value: f64 },
+    /// `fade_to` outside 0 to 1.
+    FadeTo { value: f32 },
     /// A width or height of the image that is not positive and finite.
     ImageSize { width: f64, height: f64 },
     /// An edge margin without the size of the image.
@@ -86,6 +93,30 @@ pub enum Error {
     /// The matrices of skipped frames since the last tracked frame, multiplied
     /// together, leave their range.
     CameraCombined,
+    /// `Memory.keep` outside 0 to 1.
+    Keep { value: f32 },
+    /// A stage uses appearance but no `Memory` was given.
+    NoMemory,
+    /// `AppearanceFloor.max_distance` outside its range.
+    FloorDistance { stage: usize, value: f32 },
+    /// `AppearanceFloor.min_iou` outside its range.
+    FloorIou { stage: usize, value: f32 },
+    /// `AppearanceBonus.weight` outside its range.
+    BonusWeight { stage: usize, value: f32 },
+    /// `AppearanceBonus.boost` outside its range.
+    BonusBoost { stage: usize, value: f32 },
+    /// Embeddings given to a config that uses none.
+    EmbeddingsUnused,
+    /// No embeddings given to a config that uses them.
+    EmbeddingsMissing,
+    /// The embeddings do not hold `rows * dim` numbers.
+    EmbeddingRows { rows: usize, values: usize },
+    /// The number of numbers per embedding row outside its range.
+    EmbeddingWidth { value: usize },
+    /// A later frame with another width, before `reset`.
+    EmbeddingWidthChanged { expected: usize, got: usize },
+    /// An embedding value that is not finite.
+    EmbeddingValue { row: usize, value: f32 },
     /// A box with a non-finite or huge coordinate, or without positive size.
     InvalidBox { row: usize, values: [f32; 4] },
     /// A score outside 0 to 1.
@@ -193,6 +224,14 @@ impl fmt::Display for Error {
                     "Lifecycle.edge_unseen_s must be 0 or more, got {value:?}"
                 )
             }
+            Self::FadeSeconds { value } => write!(
+                f,
+                "Lifecycle.fade_s must be a finite number of seconds, 0 or more, got {value:?}"
+            ),
+            Self::FadeTo { value } => write!(
+                f,
+                "Lifecycle.fade_to must be between 0 and 1, got {value:?}"
+            ),
             Self::ImageSize { width, height } => write!(
                 f,
                 "image_size must be a positive, finite width and height, got {width:?} and \
@@ -246,6 +285,56 @@ impl fmt::Display for Error {
                 "camera: the skipped frames since the last tracked frame combine to a matrix \
                  outside the limits, so this frame is refused and changes nothing. Send \
                  camera=None to track with the motion kept so far, or call reset()",
+            ),
+            Self::Keep { value } => {
+                write!(f, "Memory.keep must be between 0 and 1, got {value:?}")
+            }
+            Self::NoMemory => f.write_str(
+                "a stage uses appearance, so the config needs Config.appearance (Memory)",
+            ),
+            Self::FloorDistance { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: AppearanceFloor.max_distance must be between 0 and 2, \
+                 got {value:?}"
+            ),
+            Self::FloorIou { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: AppearanceFloor.min_iou must be at least 0 and below 1, \
+                 got {value:?}"
+            ),
+            Self::BonusWeight { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: AppearanceBonus.weight must be between 0 and 10, \
+                 got {value:?}"
+            ),
+            Self::BonusBoost { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: AppearanceBonus.boost must be between 0 and 2, \
+                 got {value:?}"
+            ),
+            Self::EmbeddingsUnused => {
+                f.write_str("embeddings are not used: no stage of the config uses appearance")
+            }
+            Self::EmbeddingsMissing => {
+                f.write_str("embeddings must be given: a stage of the config uses appearance")
+            }
+            Self::EmbeddingRows { rows, values } => write!(
+                f,
+                "embeddings must be [N, D] with one row per detection, got {values} numbers \
+                 for {rows} detections"
+            ),
+            Self::EmbeddingWidth { value } => write!(
+                f,
+                "embeddings must have between 1 and {MOST_WIDTH} numbers per row, got {value}"
+            ),
+            Self::EmbeddingWidthChanged { expected, got } => write!(
+                f,
+                "embeddings must keep the width of the first frame until reset(), {expected}, \
+                 got {got}"
+            ),
+            Self::EmbeddingValue { row, value } => write!(
+                f,
+                "embeddings must hold finite numbers, got {value:?} in row {row}"
             ),
             Self::InvalidBox { row, values } => {
                 write!(f, "dets[{row}] is not a valid box: {values:?}. {DROP}")

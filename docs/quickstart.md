@@ -43,8 +43,9 @@ Call `update` once for each frame, in order. It returns the tracks seen in that
 frame. A track is one object followed over time.
 
 `"bytetrack"` is a preset, a ready-made set of settings. The other presets are
-`"sort"`, `"ocsort"`, `"cbiou"` and `"sfsort"`.
-[Configuration](config.md#presets) explains them.
+`"sort"`, `"ocsort"`, `"cbiou"`, `"sfsort"` and `"tracky"`, our own preset.
+[Configuration](config.md#presets) explains them, and [which preset](config.md#which-preset)
+to pick.
 
 `"sfsort"` also needs the size of your frames in pixels, as in
 `tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))`.
@@ -401,6 +402,34 @@ must be between 0.01 and 100. The shifts must be at most 1,000,000 pixels. The m
 a frame skipped with `on_bad_time="skip"` is kept for the next frame. If the kept matrix
 and the next one combine to a matrix outside these limits, `update` raises and the frame
 changes nothing. Send `camera=None` to track with the motion kept so far, or call `reset()`.
+
+## Appearance
+
+A tracker with appearance also needs one row of numbers for each detection: an embedding from
+any model you choose. Each object keeps the same look from frame to frame, so the numbers
+of one person should be close from frame to frame and far from those of others. The numbers
+here are made up.
+
+```python
+import numpy as np
+import tracky
+
+tracker = tracky.Tracker("botsort", fps=30, appearance=True)
+dets = np.array([[100, 50, 140, 130, 0.9, 0], [300, 50, 340, 130, 0.9, 0]], dtype=np.float32)
+# One row for each row of dets, in the same order. Every call uses the same width.
+embeddings = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+tracks = tracker.update(dets, embeddings=embeddings)
+print(tracks.ids)
+```
+
+```text
+[1 2]
+```
+
+Rows are scaled to length 1 for you. A row of zeros means "no embedding" for that detection.
+Leave `embeddings=` out and the tracker says so: the config needs it. Pass it to a tracker
+without appearance and it refuses it. Read [Appearance](config.md#appearance) for what it does
+and what it costs.
 
 ## Find problems with stats
 

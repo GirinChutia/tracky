@@ -355,12 +355,20 @@ def test_crowds(name: str) -> None:
     """Thousands of boxes, all different, all identical, or one repeated."""
     rng = np.random.default_rng(0)
     tracker = Tracker(name, fps=30, include=("tentative", "lost"), image_size=(2000, 2000))
+    appearing = tracky.config.uses_appearance(tracker.config)
     spread = rng.uniform(-1000, 1000, (1500, 2))
     dense = rng.uniform(0, 100, (1200, 2))
     for corner in (spread, spread + 1, dense, np.zeros((500, 2)), np.zeros((1500, 2))):
         dets = np.c_[corner, corner + 40, rng.random(len(corner)), np.zeros(len(corner))]
-        for frame in (dets, dets, dets[::-1], dets[:0]):
-            tracks = tracker.update(frame.astype(np.float32))
+        # Random looks: the crowd has no identities to agree on, only load to carry.
+        looks = rng.normal(size=(len(corner), 4)).astype(np.float32) if appearing else None
+        for frame, rows in (
+            (dets, looks),
+            (dets, looks),
+            (dets[::-1], None if looks is None else looks[::-1]),
+            (dets[:0], None if looks is None else looks[:0]),
+        ):
+            tracks = tracker.update(frame.astype(np.float32), embeddings=rows)
             check(tracks, len(frame), ("tentative", "lost"))
             assert len(tracks) <= 1000
     # In a crowd sfsort raises new_track_score to nearly 1.
@@ -781,3 +789,88 @@ def test_camera_streams(name: str, video: list[tuple[Any, float, Any]], on_bad_t
         assert snapshot(twin.update(dets, time, camera=camera)) == snapshot(tracks)
         accepted = time
     assert tracker.stats == twin.stats
+
+
+# Appearance. Embeddings are random in shape and value; a refused frame leaves no trace.
+
+EMBEDDING_VALUES = [NAN, INF, -INF, 0.0, -0.0, 1e-45, -1e-45, 1e-38, 1.0, -1.0, 3.4e38, -3.4e38]
+embedding_value = st.sampled_from(EMBEDDING_VALUES) | st.floats(-3, 3, allow_nan=False)
+
+
+@st.composite
+def embedding_matrices(draw: st.DrawFn, rows: int) -> NDArray[np.float32]:
+    """Mostly ``[rows, width]``, sometimes the wrong number of rows or a flat array."""
+    width = draw(st.sampled_from([0, 1, 2, 3, 8, 9]))
+    count = draw(st.sampled_from([rows, rows, rows, rows + 1, max(rows - 1, 0)]))
+    values = draw(st.lists(embedding_value, min_size=count * width, max_size=count * width))
+    array = np.array(values, dtype=np.float32)
+    return array.reshape(count, width) if count * width == len(values) else array
+
+
+@st.composite
+def appearance_videos(draw: st.DrawFn) -> list[tuple[list[list[float]], Any]]:
+    """Short videos of rows, each frame with embeddings that are usually right."""
+    video = []
+    for _ in range(draw(st.integers(1, 8))):
+        rows = [
+            draw(
+                st.one_of(
+                    plausible_rows(),
+                    st.builds(spoil, plausible_rows(), st.integers(0, 5), anything),
+                )
+            )
+            for _ in range(draw(st.integers(0, 6)))
+        ]
+        embeddings = draw(st.one_of(st.none(), embedding_matrices(len(rows))))
+        video.append((rows, embeddings))
+    return video
+
+
+@fuzz(EXAMPLES)
+@given(
+    preset=st.sampled_from(["botsort", "deepocsort"]),
+    video=appearance_videos(),
+    invalid=st.sampled_from(["raise", "drop"]),
+)
+def test_embeddings_are_tracked_or_refused_and_refusals_leave_no_trace(
+    preset: str, video: list[tuple[list[list[float]], Any]], invalid: str
+) -> None:
+    """Valid output or a clean refusal, and a refused embedding leaves no trace."""
+    options: dict[str, Any] = {"appearance": True} if preset == "botsort" else {}
+    tracker = Tracker(preset, fps=30, invalid=invalid, **options)
+    twin = Tracker(preset, fps=30, invalid=invalid, **options)
+    for rows, embeddings in video:
+        dets = as_dets(rows)
+        stats = tracker.stats
+        try:
+            tracks = tracker.update(dets, embeddings=embeddings)
+        except ALLOWED:
+            assert tracker.stats == stats, "a refused frame changed the counters"
+            continue
+        check(tracks, len(dets), ())
+        assert snapshot(twin.update(dets, embeddings=embeddings)) == snapshot(tracks)
+
+
+@pytest.mark.parametrize("value", [NAN, INF, -INF])
+def test_a_non_finite_embedding_is_named_and_changes_nothing(value: float) -> None:
+    """NaN and infinite embeddings are refused by name, and nothing changes."""
+    tracker = Tracker("deepocsort", fps=30)
+    with pytest.raises(ValueError, match="embeddings"):
+        tracker.update([[0, 0, 10, 10, 0.9, 0]], embeddings=[[1.0, value]])
+    assert tracker.stats.frames == 0
+
+
+def test_huge_and_tiny_embeddings_are_scaled_not_overflowed() -> None:
+    """Values near the limits of float32 are scaled, not overflowed."""
+    tracker = Tracker("deepocsort", fps=30)
+    tracker.update(
+        [[0, 0, 10, 10, 0.9, 0]],
+        embeddings=np.array([[1.5e38, 2e38]], dtype=np.float32),
+    )
+    tracker.update(
+        [[0, 0, 10, 10, 0.9, 0]],
+        embeddings=np.array([[3e-40, 4e-40]], dtype=np.float32),
+    )
+    ((_, memory),) = tracker._engine._memory()
+    assert memory is not None
+    assert np.allclose(memory, [0.6, 0.8], atol=1e-5)

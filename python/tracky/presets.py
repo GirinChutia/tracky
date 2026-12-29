@@ -5,9 +5,13 @@ noise of the presets with a Kalman filter is ours; see `ConstantVelocity`.
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from tracky.config import (
     BBSI,
+    AppearanceBonus,
+    AppearanceFloor,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -24,7 +28,16 @@ from tracky.config import (
     _sequence,
 )
 
-__all__ = ["botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"]
+__all__ = [
+    "botsort",
+    "bytetrack",
+    "cbiou",
+    "deepocsort",
+    "ocsort",
+    "sfsort",
+    "sort",
+    "tracky",
+]
 
 
 def _check_shared(
@@ -35,6 +48,21 @@ def _check_shared(
     _count("confirm_hits", confirm_hits)
     _number("max_unseen_s", max_unseen_s, 0.0)
     _instance("same_class", same_class, bool)
+
+
+def _check_appearance_options(
+    preset: Callable[..., Config], appearance: bool, **given: object
+) -> None:
+    """Raise if an appearance option is changed although the preset does not use it."""
+    if appearance:
+        return
+    defaults = preset.__kwdefaults__ or {}
+    for name, value in given.items():
+        if value != defaults[name]:
+            raise ConfigError(
+                f"{name} ({value}) needs {preset.__name__}(appearance=True); without "
+                "appearance it has no effect, so leave it at its default"
+            )
 
 
 def _check_order(
@@ -90,6 +118,56 @@ def sort(
     )
 
 
+def _two_stage(
+    preset: Callable[..., Config],
+    *,
+    strong_score: float,
+    weak_score: float,
+    new_track_score: float,
+    min_iou: float,
+    confirm_hits: int,
+    max_unseen_s: float,
+    same_class: bool,
+    appearance: bool,
+    appearance_distance: float,
+    appearance_min_iou: float,
+    appearance_keep: float,
+    fade_s: float = 0.0,
+    fade_to: float = 0.5,
+) -> Config:
+    """The matching of ``botsort`` and ``tracky``, checked with the names of ``preset``."""
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(preset, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(preset, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    _instance("appearance", appearance, bool)
+    distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
+    floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    _check_appearance_options(
+        preset,
+        appearance,
+        appearance_distance=distance,
+        appearance_min_iou=floor_iou,
+        appearance_keep=keep,
+    )
+    prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
+    stages = [Match(dets="strong", min_similarity=min_iou, prefer=prefer)]
+    if weak < strong:
+        stages.append(Match(dets="weak", min_similarity=min_iou))
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=stages,
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, fade_s=fade_s, fade_to=fade_to
+        ),
+        same_class=same_class,
+        appearance=AppearanceMemory(keep=keep) if appearance else AppearanceMemory(),
+    )
+
+
 def botsort(
     *,
     strong_score: float = 0.6,
@@ -99,14 +177,25 @@ def botsort(
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
+    appearance: bool = False,
+    appearance_distance: float = 0.25,
+    appearance_min_iou: float = 0.5,
+    appearance_keep: float = 0.9,
 ) -> Config:
     """BoT-SORT: Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022.
 
-    The paper also matches appearance, which is not used here. What is used is the
-    association with boxes and with the camera's motion. Strong detections are matched
-    first, then weak ones to the tracks left over. The camera's motion is given to
-    ``update`` as ``camera=``, which moves the tracks before they are predicted. Without
-    it, this is ``bytetrack`` with a higher bar for new tracks.
+    The association with boxes and with the camera's motion is always used. Strong
+    detections are matched first, then weak ones to the tracks left over. The camera's
+    motion is given to ``update`` as ``camera=``, which moves the tracks before they are
+    predicted. Without it, this is ``bytetrack`` with a higher bar for new tracks.
+
+    With ``appearance=True``, the first stage also prefers pairs whose embeddings are
+    similar (paper, 3.3), and ``update`` then needs ``embeddings=``. Only strong
+    detections update a track's embedding, so weak ones cannot change it. Appearance is
+    meant for people who cross each other. It chooses only among pairs whose boxes already
+    overlap enough, and a track is gone after ``max_unseen_s``, so it does not find a person
+    who reappears somewhere else. It costs one dot product per candidate pair. See
+    ``docs/config.md``.
 
     Args:
         strong_score: a detection above this score is strong, 0 to 1. From the paper.
@@ -122,21 +211,104 @@ def botsort(
         max_unseen_s: seconds a lost track is kept. The paper keeps it 30 frames, which
             is 1 second at 30 frames per second.
         same_class: only match detections of the track's class. Ours.
+        appearance: prefer pairs with similar embeddings in the first stage, and take
+            ``embeddings`` in ``update``. False, the default, uses boxes only, as the
+            other ``appearance_`` options then have no effect and must be left alone.
+        appearance_distance: the cosine distance below which the floor applies, 0 to 2.
+            From the paper (Eq. 12).
+        appearance_min_iou: the similarity above which the floor applies, 0 to 1. From
+            the paper (Eq. 13).
+        appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
+            From the paper, 0.9. Only strong detections change it.
     """
-    strong = _number("strong_score", strong_score, 0.0, 1.0)
-    weak = _number("weak_score", weak_score, 0.0, 1.0)
-    _check_order(botsort, "weak_score", weak, "strong_score", strong)
-    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
-    _check_order(botsort, "strong_score", strong, "new_track_score", new_track)
-    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
-    stages = [Match(dets="strong", min_similarity=min_iou)]
-    if weak < strong:
-        stages.append(Match(dets="weak", min_similarity=min_iou))
-    return Config(
-        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
-        stages=stages,
-        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+    return _two_stage(
+        botsort,
+        strong_score=strong_score,
+        weak_score=weak_score,
+        new_track_score=new_track_score,
+        min_iou=min_iou,
+        confirm_hits=confirm_hits,
+        max_unseen_s=max_unseen_s,
         same_class=same_class,
+        appearance=appearance,
+        appearance_distance=appearance_distance,
+        appearance_min_iou=appearance_min_iou,
+        appearance_keep=appearance_keep,
+    )
+
+
+def tracky(
+    *,
+    strong_score: float = 0.6,
+    weak_score: float = 0.1,
+    new_track_score: float = 0.7,
+    min_iou: float = 0.2,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    fade_s: float = 1.0,
+    fade_to: float = 0.5,
+    same_class: bool = True,
+    appearance: bool = False,
+    appearance_distance: float = 0.25,
+    appearance_min_iou: float = 0.5,
+    appearance_keep: float = 0.9,
+) -> Config:
+    """tracky: our own preset, chosen by our simulated tests. Not a published method.
+
+    It is ``botsort`` with one more rule: a lost track counts for less the longer it is
+    unseen, down to ``fade_to``. Most id switches happen when a track that lost its person
+    takes the detection of someone still tracked, and this makes that less likely. The
+    reasons, the evidence and the limits are in ``docs/decisions/0006-tracky-preset.md``.
+
+    Where the values come from: ``strong_score`` and ``new_track_score`` are from the
+    BoT-SORT paper. ``weak_score`` and the second stage's ``min_iou`` are ours, as in
+    ``botsort``. ``min_iou`` is the paper's 0.2 for the first stage. ``confirm_hits`` 1
+    comes from the paper, which has no probation; 3 is steadier, but drops 2 to 3% of the
+    correct boxes in our tests. ``max_unseen_s`` is the paper's 30 frames at 30 frames per
+    second. ``fade_s``, ``fade_to``, and ``same_class`` are ours. The appearance options are
+    the paper's, as in ``botsort``.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. From the paper.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. Ours.
+        new_track_score: an unmatched strong detection above this starts a track,
+            ``strong_score`` to 1. From the paper.
+        min_iou: a pair must overlap more than this in both stages, at least 0 and
+            below 1. See above.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. See above.
+        max_unseen_s: seconds a lost track is kept at most, before fading. See above.
+        fade_s: seconds over which a lost track fades: its similarities are multiplied by
+            ``exp(-unseen_s / fade_s)``. 0 is ``botsort``. Ours, from the tests of
+            decision 0006.
+        fade_to: the lowest factor of fading, 0 to 1. Ours, from the same tests.
+        same_class: only match detections of the track's class. Ours.
+        appearance: prefer pairs with similar embeddings in the first stage, and take
+            ``embeddings`` in ``update``. As in ``botsort``.
+        appearance_distance: the cosine distance below which the floor applies, 0 to 2.
+            From the paper (Eq. 12).
+        appearance_min_iou: the similarity above which the floor applies, 0 to 1. From
+            the paper (Eq. 13).
+        appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
+            From the paper, 0.9.
+    """
+    fade = _number("fade_s", fade_s, 0.0)
+    fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
+    return _two_stage(
+        tracky,
+        strong_score=strong_score,
+        weak_score=weak_score,
+        new_track_score=new_track_score,
+        min_iou=min_iou,
+        confirm_hits=confirm_hits,
+        max_unseen_s=max_unseen_s,
+        same_class=same_class,
+        appearance=appearance,
+        appearance_distance=appearance_distance,
+        appearance_min_iou=appearance_min_iou,
+        appearance_keep=appearance_keep,
+        fade_s=fade,
+        fade_to=fade_floor,
     )
 
 
@@ -241,6 +413,82 @@ def ocsort(
         motion=ConstantVelocity(replay_gaps=True),
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+    )
+
+
+def deepocsort(
+    *,
+    min_score: float = 0.6,
+    min_iou: float = 0.3,
+    direction_weight: float = 0.2,
+    direction_steps: int = 3,
+    direction_min_shift: float = 1.0,
+    appearance_weight: float = 0.75,
+    appearance_boost: float = 0.5,
+    appearance_keep: float = 0.95,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    same_class: bool = True,
+) -> Config:
+    """Deep OC-SORT: Maggiolino et al., 2023.
+
+    The paper is "Deep OC-SORT: Multi-Pedestrian Tracking by Adaptive Re-Identification".
+
+    It is ``ocsort`` with appearance. The first stage also gives a bonus to pairs whose
+    embeddings stand out (paper, 3.4), and each track's embedding is updated with a weight
+    that depends on the detection's score (paper, 3.3). The second stage still uses boxes
+    only, as in the paper. ``update`` needs ``embeddings=``. See ``docs/config.md``.
+
+    Args:
+        min_score: detections at or below this score are ignored, 0 to 1. From OC-SORT,
+            which Deep OC-SORT builds on.
+        min_iou: a pair must overlap more than this in both stages, at least 0 and
+            below 1. From OC-SORT.
+        direction_weight: how much the direction counts in the first stage, per
+            radian, 0 to 10. 0 turns it off. From OC-SORT.
+        direction_steps: how many earlier matches a direction spans, 1 to 30. From
+            OC-SORT.
+        direction_min_shift: a movement shorter than this, in sizes of the track's
+            latest box, has no direction, 0 to 100. Ours, not OC-SORT's: 0 gives
+            its rule.
+        appearance_weight: the constant part of the bonus, 0 to 10. The paper's value
+            for its MOT17 and MOT20 settings.
+        appearance_boost: the largest gap in cosine that counts for the bonus, 0 to 2.
+            The paper's value.
+        appearance_keep: the weight of a track's old embedding, 0 to 1. The paper's
+            value, 0.95, with the weight then adapted by the score of the detection.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
+            probation, is ours.
+        max_unseen_s: seconds a lost track is kept. Ours.
+        same_class: only match detections of the track's class. Ours.
+
+    Any unmatched detection above ``min_score`` starts a track.
+    """
+    base = ocsort(
+        min_score=min_score,
+        min_iou=min_iou,
+        direction_weight=direction_weight,
+        direction_steps=direction_steps,
+        direction_min_shift=direction_min_shift,
+        confirm_hits=confirm_hits,
+        max_unseen_s=max_unseen_s,
+        same_class=same_class,
+    )
+    weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
+    boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    first, second = base.stages
+    stages = [
+        replace(
+            first,
+            prefer=[*first.prefer, AppearanceBonus(weight=weight, boost=boost)],
+        ),
+        second,
+    ]
+    return replace(
+        base,
+        stages=stages,
+        appearance=AppearanceMemory(keep=keep, by_score=True),
     )
 
 
@@ -394,7 +642,9 @@ PRESETS: dict[str, Callable[..., Config]] = {
     "botsort": botsort,
     "bytetrack": bytetrack,
     "cbiou": cbiou,
+    "deepocsort": deepocsort,
     "ocsort": ocsort,
     "sfsort": sfsort,
     "sort": sort,
+    "tracky": tracky,
 }

@@ -1,5 +1,6 @@
 //! The config as plain data, and its checked, resolved form.
 
+use tracky_core::appearance;
 use tracky_core::filter::Noise;
 use tracky_core::pairs;
 
@@ -42,6 +43,12 @@ const LARGEST_SHIFT: f32 = 100.0;
 const BBSI_WITHOUT_OVERLAP: f32 = 1.0 / 3.0;
 /// The largest `f32` below 1.
 pub(crate) const BELOW_ONE: f32 = 1.0 - f32::EPSILON / 2.0;
+/// Largest `AppearanceFloor.max_distance`: a cosine distance, `1 - c` for `c` from -1 to 1.
+const LARGEST_DISTANCE: f32 = 2.0;
+/// Largest `AppearanceBonus.weight`.
+const LARGEST_WEIGHT: f32 = 10.0;
+/// Largest `AppearanceBonus.boost`: the gap between two cosines.
+const LARGEST_BOOST: f32 = 2.0;
 
 /// A tracker config as plain data. [`Plan::new`] checks it.
 #[derive(Clone, Debug)]
@@ -58,6 +65,36 @@ pub struct Spec {
     pub same_class: bool,
     /// Width and height of the image in pixels. Needed with an edge margin.
     pub image_size: Option<(f64, f64)>,
+    /// The appearance memory. Needed if a stage uses appearance; ignored otherwise.
+    pub memory: Option<Memory>,
+}
+
+/// How each track keeps its appearance, a unit vector of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Memory {
+    /// The weight of the old memory against a new embedding, 0 to 1.
+    pub keep: f32,
+    /// Whether the score of a strong detection changes the weight, as in Deep OC-SORT.
+    /// The weight is then `keep` at the strong level and 1 at score 1 of `1 - keep`.
+    pub by_score: bool,
+}
+
+/// Pairs of similar appearance count at least as much as their similarity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppearanceFloor {
+    /// Cosine distance below which the floor applies, 0 to 2.
+    pub max_distance: f32,
+    /// Similarity above which the floor applies, 0 to 1.
+    pub min_iou: f32,
+}
+
+/// Pairs of appearance that stands out grow by a bonus, as in Deep OC-SORT.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppearanceBonus {
+    /// The constant part, 0 to 10.
+    pub weight: f32,
+    /// Largest gap that counts, 0 to 2.
+    pub boost: f32,
 }
 
 /// Score limits, each in 0 to 1. Every limit means "above".
@@ -127,6 +164,10 @@ pub struct Stage {
     /// Changes which allowed pairs are chosen, never which are allowed. At most
     /// one.
     pub prefer: Vec<Direction>,
+    /// Raises pairs of similar appearance. Needs [`Spec::memory`].
+    pub floor: Option<AppearanceFloor>,
+    /// Raises pairs of appearance that stands out. Needs [`Spec::memory`].
+    pub bonus: Option<AppearanceBonus>,
 }
 
 /// Prefer a pair that moves on in the direction of the track.
@@ -178,6 +219,12 @@ pub struct Lifecycle {
     pub edge_margin: f64,
     /// `max_unseen_s` of those tracks.
     pub edge_unseen_s: f64,
+    /// Seconds over which a lost track fades: its similarities count for
+    /// `exp(-unseen_s / fade_s)` times, see `Fade` below. 0 turns fading off. Finite,
+    /// 0 or more.
+    pub fade_s: f64,
+    /// The lowest factor of fading, 0 to 1.
+    pub fade_to: f32,
 }
 
 /// A checked [`Spec`] with everything resolved that does not depend on a frame.
@@ -191,6 +238,8 @@ pub struct Plan {
     pub(crate) stages: Vec<CompiledStage>,
     pub(crate) lifecycle: Lifecycle,
     pub(crate) same_class: bool,
+    /// The memory, if some stage uses appearance. Otherwise nothing is stored.
+    pub(crate) memory: Option<Memory>,
     /// Observations to keep of each track, 0 if nothing reads them.
     pub(crate) history: usize,
     pub(crate) replay: bool,
@@ -199,6 +248,24 @@ pub struct Plan {
     /// Whether some level depends on the number of objects.
     pub(crate) scaled: bool,
     pub(crate) edge: Option<Edge>,
+    /// Fading of lost tracks, or none when `fade_s` is 0.
+    pub(crate) fade: Option<Fade>,
+}
+
+/// Lost tracks count for less the longer they are unseen, but never for less than
+/// `to`. See `docs/decisions/0006-tracky-preset.md`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fade {
+    seconds: f64,
+    to: f32,
+}
+
+impl Fade {
+    /// The factor of a lost track unseen for `unseen_s`, from `to` up to 1. Computed in
+    /// f64 and rounded to f32 once, so the reference can do the same.
+    pub(crate) fn factor(self, unseen_s: f64) -> f32 {
+        (-unseen_s / self.seconds).exp().max(f64::from(self.to)) as f32
+    }
 }
 
 /// [`Motion`] without what is only needed to check it.
@@ -242,6 +309,8 @@ pub(crate) struct CompiledStage {
     pub(crate) min_similarity: f32,
     pub(crate) per_tenfold: f32,
     pub(crate) prefer: Option<pairs::Direction>,
+    pub(crate) floor: Option<appearance::Floor>,
+    pub(crate) bonus: Option<appearance::Bonus>,
 }
 
 /// The term that finds the candidate pairs and gives their value.
@@ -273,6 +342,7 @@ impl Plan {
     /// # Errors
     ///
     /// The first value that the engine could not work with.
+    #[allow(clippy::too_many_lines)] // The checks are read in order, one value each.
     pub fn new(spec: &Spec) -> Result<Self, Error> {
         let ScoreLevels {
             strong,
@@ -329,6 +399,7 @@ impl Plan {
             });
         }
         let edge = compile_edge(life, spec.image_size)?;
+        let fade = compile_fade(life)?;
 
         let last_seen = stages.iter().any(|s| {
             matches!(
@@ -352,6 +423,19 @@ impl Plan {
             .max()
             .unwrap_or(0);
         let scaled = scores_scaled || stages.iter().any(|s| s.per_tenfold != 0.0);
+        let uses_appearance = stages
+            .iter()
+            .any(|s| s.floor.is_some() || s.bonus.is_some());
+        if let Some(memory) = spec.memory {
+            if !(0.0..=1.0).contains(&memory.keep) {
+                return Err(Error::Keep { value: memory.keep });
+            }
+        }
+        let memory = match (uses_appearance, spec.memory) {
+            (false, _) => None,
+            (true, Some(memory)) => Some(memory),
+            (true, None) => return Err(Error::NoMemory),
+        };
 
         Ok(Self {
             scores: spec.scores,
@@ -360,11 +444,13 @@ impl Plan {
             stages,
             lifecycle: life,
             same_class: spec.same_class,
+            memory,
             history,
             replay,
             last_seen,
             scaled,
             edge,
+            fade,
         })
     }
 }
@@ -436,6 +522,22 @@ fn compile_edge(life: Lifecycle, image_size: Option<(f64, f64)>) -> Result<Optio
         height,
         margin: life.edge_margin,
         unseen_s: life.edge_unseen_s,
+    }))
+}
+
+/// The fading of lost tracks, checked, or none when `fade_s` is 0.
+fn compile_fade(life: Lifecycle) -> Result<Option<Fade>, Error> {
+    if !(life.fade_s.is_finite() && life.fade_s >= 0.0) {
+        return Err(Error::FadeSeconds { value: life.fade_s });
+    }
+    if !(0.0..=1.0).contains(&life.fade_to) {
+        return Err(Error::FadeTo {
+            value: life.fade_to,
+        });
+    }
+    Ok((life.fade_s > 0.0).then_some(Fade {
+        seconds: life.fade_s,
+        to: life.fade_to,
     }))
 }
 
@@ -545,6 +647,8 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         });
     }
     let prefer = compile_direction(stage, &s.prefer)?;
+    let floor = s.floor.map(|f| compile_floor(stage, f)).transpose()?;
+    let bonus = s.bonus.map(|b| compile_bonus(stage, b)).transpose()?;
     Ok(CompiledStage {
         dets: s.dets,
         tracks: s.tracks,
@@ -553,5 +657,73 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         min_similarity: s.min_similarity,
         per_tenfold,
         prefer,
+        floor,
+        bonus,
     })
+}
+
+/// The appearance floor of a stage, checked.
+fn compile_floor(stage: usize, floor: AppearanceFloor) -> Result<appearance::Floor, Error> {
+    if !(0.0..=LARGEST_DISTANCE).contains(&floor.max_distance) {
+        return Err(Error::FloorDistance {
+            stage,
+            value: floor.max_distance,
+        });
+    }
+    if !(0.0..1.0).contains(&floor.min_iou) {
+        return Err(Error::FloorIou {
+            stage,
+            value: floor.min_iou,
+        });
+    }
+    Ok(appearance::Floor {
+        max_distance: floor.max_distance,
+        min_iou: floor.min_iou,
+    })
+}
+
+/// The appearance bonus of a stage, checked.
+fn compile_bonus(stage: usize, bonus: AppearanceBonus) -> Result<appearance::Bonus, Error> {
+    if !(0.0..=LARGEST_WEIGHT).contains(&bonus.weight) {
+        return Err(Error::BonusWeight {
+            stage,
+            value: bonus.weight,
+        });
+    }
+    if !(0.0..=LARGEST_BOOST).contains(&bonus.boost) {
+        return Err(Error::BonusBoost {
+            stage,
+            value: bonus.boost,
+        });
+    }
+    Ok(appearance::Bonus {
+        weight: bonus.weight,
+        boost: bonus.boost,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fade;
+
+    #[test]
+    fn factor_after_one_frame_after_a_second_and_far_beyond() {
+        // With the floor at 0, the exponential itself: e^-0.1 after one frame at 10 per second,
+        // e^-1 after one second.
+        let fade = Fade {
+            seconds: 1.0,
+            to: 0.0,
+        };
+        assert!((fade.factor(0.0) - 1.0).abs() < 1e-7);
+        assert!((fade.factor(0.1) - 0.904_837_4).abs() < 1e-6);
+        assert!((fade.factor(1.0) - 0.367_879_4).abs() < 1e-6);
+        // With the floor at 0.5, a second is already at the floor and far beyond stays there.
+        let floored = Fade {
+            seconds: 1.0,
+            to: 0.5,
+        };
+        assert!((floored.factor(0.1) - 0.904_837_4).abs() < 1e-6);
+        assert_eq!(floored.factor(1.0), 0.5);
+        assert_eq!(floored.factor(1e9), 0.5);
+    }
 }

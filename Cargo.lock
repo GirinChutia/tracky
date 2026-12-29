@@ -241,7 +241,12 @@ dependencies = [
  "tracky-camera",
  "tracky-core",
  "tracky-engine",
+ "tracky-reid",
 ]
+
+[[package]]
+name = "tracky-reid"
+version = "0.1.0"
 
 [[package]]
 name = "unicode-ident"

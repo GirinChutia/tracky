@@ -15,6 +15,9 @@ from hypothesis import strategies as st
 
 from tracky import (
     BBSI,
+    AppearanceBonus,
+    AppearanceFloor,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -45,21 +48,26 @@ def configs(draw: st.DrawFn) -> Config:
         max_tracks=draw(st.integers(1, 10**6)),
         edge_margin=draw(st.floats(0, 0.5, exclude_max=True)),
         edge_unseen_s=draw(floats(0, 1e300)),
+        fade_s=draw(floats(0, 1e300)),
+        fade_to=draw(floats(0, 1)),
     )
     boxes = st.one_of(
         st.builds(IoU, floats(0, 100), st.sampled_from(["predicted", "last_seen"])),
         st.just(BBSI()),
     )
     similarity = st.builds(_multiply, boxes, st.integers(0, 3))
-    prefer = st.lists(
-        st.builds(
+    # At most one of each kind, as the config allows.
+    prefer = st.tuples(
+        st.none()
+        | st.builds(
             Direction,
             per_radian=floats(0, 10),
             steps=st.integers(1, 30),
             min_shift=floats(0, 100),
         ),
-        max_size=1,
-    )
+        st.none() | st.builds(AppearanceFloor, max_distance=floats(0, 2), min_iou=floats(0, 0.99)),
+        st.none() | st.builds(AppearanceBonus, weight=floats(0, 10), boost=floats(0, 2)),
+    ).map(lambda kinds: [kind for kind in kinds if kind is not None])
 
     def stage(dets: str) -> Match:
         compared = draw(similarity)
@@ -81,8 +89,9 @@ def configs(draw: st.DrawFn) -> Config:
         dets += draw(st.lists(st.sampled_from(["strong", "weak", "any"]), max_size=3))
     else:
         dets = draw(st.lists(st.sampled_from(["strong", "any"]), min_size=1, max_size=3))
+    stages = [stage(d) for d in dets]
     return Config(
-        stages=[stage(d) for d in dets],
+        stages=stages,
         scores=ScoreLevels(
             strong=strong,
             weak=weak,
@@ -107,6 +116,9 @@ def configs(draw: st.DrawFn) -> Config:
         ),
         lifecycle=lifecycle,
         same_class=draw(st.booleans()),
+        appearance=draw(st.builds(AppearanceMemory, keep=floats(0, 1), by_score=st.booleans()))
+        if any(isinstance(p, AppearanceFloor | AppearanceBonus) for s in stages for p in s.prefer)
+        else AppearanceMemory(),
     )
 
 
@@ -141,7 +153,16 @@ def test_save_and_load(tmp_path: Path, name: str, preset: Any) -> None:
 def test_file_holds_every_value() -> None:
     data = presets.bytetrack().to_dict()
     assert data["schema"] == 1
-    assert set(data) == {"schema", "same_class", "scores", "motion", "lifecycle", "stages"}
+    assert set(data) == {
+        "schema",
+        "same_class",
+        "scores",
+        "motion",
+        "lifecycle",
+        "appearance",
+        "stages",
+    }
+    assert data["appearance"] == {"keep": 0.9, "by_score": False}
     assert data["scores"] == {
         "strong": 0.6,
         "weak": 0.1,
@@ -151,7 +172,8 @@ def test_file_holds_every_value() -> None:
     }
     assert data["motion"]["type"] == "constant_velocity"
     assert len(data["motion"]) == 7
-    assert len(data["lifecycle"]) == 5
+    assert len(data["lifecycle"]) == 7
+    assert (data["lifecycle"]["fade_s"], data["lifecycle"]["fade_to"]) == (0.0, 0.5)
     assert data["stages"][1] == {
         "dets": "weak",
         "tracks": ["tentative", "confirmed", "lost"],
@@ -291,7 +313,8 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         (changed(["stages", 0, "prefer"], {}), r"^stages\[0\].prefer must be a list"),
         (
             changed(["stages", 0, "prefer"], [{"type": "speed"}]),
-            r"^stages\[0\].prefer\[0\].type must be 'direction', got 'speed'",
+            r"^stages\[0\].prefer\[0\].type must be 'direction', 'appearance_floor' or "
+            r"'appearance_bonus', got 'speed'",
         ),
         (
             changed(["stages", 0, "prefer"], [{"type": "direction", "per_radian": 1}]),

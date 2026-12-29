@@ -312,10 +312,12 @@ Each milestone starts only after the previous one passes its gate.
 **Gate:** oriented overlap matches the reference, including wraparound. Camera motion improves HOTA on moving-camera videos and changes static ones by less than 0.2.
 
 ### M5: Appearance, release v0.4
-- [ ] Supplied embeddings and an embedder interface, with one ONNX Runtime embedder as an extra
-- [ ] Presets: `botsort` with appearance, `deepocsort`, `hybridsort`, `boosttrack`, `tracktrack`
+- [x] Supplied embeddings: `update(..., embeddings=)`, the memory, and the matching rules
+- [x] Embedder interface, with one ONNX Runtime embedder as an extra
+- [x] Presets: `botsort` with appearance, `deepocsort`
+- [ ] Presets: `hybridsort`, `boosttrack`, `tracktrack`
 - [ ] Selective ReID: run the model only for ambiguous matches, with a refresh rule so stored appearances don't go stale
-- [ ] Our own occlusion preset
+- [x] Our own occlusion preset
 
 **Gate:** selective ReID halves model calls with less than 0.5 HOTA loss. Report crowded scenes separately, because that is where it saves least.
 

@@ -28,12 +28,21 @@ only if `prove_tie` shows it from the reference's own similarities. The scene
 then stops, because the two states differ from there on, and only a small share
 of scenes may end this way.
 
+About a third of the scenes use appearance. Their detections carry embeddings: close to the
+look of their object, equal to it, zero (no embedding) or opposite to it. The scenes also send
+embeddings that are refused: missing, the wrong number of rows, the wrong width, or not finite.
+The appearance memory of every track is compared with the reference's after each frame.
+
 About a third of the scenes have a moving camera. Each call then moves the objects of the
 video with a random pan, zoom, turn or sometimes shear, and passes the matrix from the
 previous accepted call to this one, as ``camera=``. Some calls pass ``None`` (and the
 camera stays), some pass a matrix that is not allowed. Skipped frames keep their matrices,
 and a refused call does not count, so the matrix of the next call also covers the motion of
 the refused one. Other scenes pass ``None`` on every call.
+
+About a third of the scenes fade lost tracks, with `fade_s` and `fade_to` drawn from their own
+generator. The report counts the scenes where fading changes the output: a twin reference
+without fading runs beside the faded one, and the first frame where the two differ is counted.
 
 Environment variables:
 
@@ -42,10 +51,13 @@ Environment variables:
 - ``TRACKY_PROPERTY_SCENE``: run only this scene, to replay a failure.
 """
 
+import math
 import os
 import re
+import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -53,7 +65,15 @@ import pytest
 from numpy.typing import NDArray
 
 from reference.assignment import best_matching
-from reference.tracker import ReferenceEngine, Stage
+from reference.tracker import (
+    APPEARANCE_BONUS,
+    APPEARANCE_FLOOR,
+    DIRECTION,
+    LOST,
+    ReferenceEngine,
+    Stage,
+    Track,
+)
 from tracky import _core
 
 FloatArray = NDArray[np.float64]
@@ -65,6 +85,9 @@ SCENE = os.environ.get("TRACKY_PROPERTY_SCENE")
 
 FRAMES = 40
 CAMERA_SHARE = 1 / 3  # of scenes with a moving camera
+APPEARANCE_SHARE = 1 / 3  # of scenes with embeddings
+FADE_SHARE = 1 / 3  # of scenes that fade lost tracks
+MEMORY_TOLERANCE = 1e-4  # of an appearance memory; float32 against float64 over a scene
 CAMERA_CALLS = ("move", "none", "invalid")
 CAMERA_WEIGHTS = (0.75, 0.1, 0.15)
 ALL_HIDDEN_STATES = 5  # tentative and lost, so that every track is returned
@@ -111,9 +134,12 @@ class LoggingReference(ReferenceEngine):
         rows: NDArray[np.float64],
         dets: list[int],
         similarity: NDArray[np.float64],
-        prefer: list[tuple[float, int, float]],
+        prefer: list[tuple[int, float, float, float]],
     ) -> NDArray[np.float64]:
-        """The reference's adjusted values, logged."""
+        """The reference's adjusted values, logged.
+
+        They are the final values, after every preference, which is what the assignment adds up.
+        """
         values = super().adjusted(tracks, rows, dets, similarity, prefer)
         self.log.append(
             StageLog(
@@ -129,8 +155,11 @@ class LoggingReference(ReferenceEngine):
         return values
 
 
-def random_stage(rng: np.random.Generator, new: bool) -> Stage:
-    """One matching stage, with the new blocks only if ``new``."""
+def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage:
+    """One matching stage.
+
+    The new blocks only if ``new``, and appearance preferences only if ``appearance``.
+    """
     kind = int(rng.choice([0, 2, 3])) if new else 0
     buffer = 0.0 if kind == 3 else float(rng.choice([0, 0, 0.1, 0.5, 2.0]))
     terms = [(kind, buffer)] + [(1, 0.0)] * int(rng.integers(0, 3))
@@ -139,13 +168,23 @@ def random_stage(rng: np.random.Generator, new: bool) -> Stage:
     if kind == 3:
         minimum = float(rng.choice([1 / 3, 0.4, 0.5, 0.7, 0.9]))
     step = 0.0
-    prefer = []
+    prefer: list[tuple[int, float, float, float]] = []
     if new and rng.random() < 0.4:
         step = float(rng.choice([-1.0, -0.2, -0.05, 0.05, 0.2, 1.0]))
     if new and rng.random() < 0.7:
         per_radian = float(rng.choice([0.0, 0.2, 0.2, 1.0, 10.0]))
         min_shift = float(rng.choice([0, 0.05, 0.1, 0.25, 1]))
-        prefer = [(per_radian, int(rng.choice([1, 2, 3, 3, 5, 30])), min_shift)]
+        steps = float(rng.choice([1, 2, 3, 3, 5, 30]))
+        prefer.append((DIRECTION, per_radian, steps, min_shift))
+    if appearance:
+        if rng.random() < 0.6:
+            distance = float(rng.choice([0.05, 0.25, 0.5, 1.0, 2.0]))
+            minimum_iou = float(rng.choice([0.0, 0.2, 0.5, 0.7]))
+            prefer.append((APPEARANCE_FLOOR, distance, minimum_iou, 0.0))
+        if rng.random() < 0.6:
+            weight = float(rng.choice([0.0, 0.75, 3.0]))
+            boost = float(rng.choice([0.0, 0.5, 2.0]))
+            prefer.append((APPEARANCE_BONUS, weight, boost, 0.0))
     # Often every state, so that lost tracks come back.
     tracks = 7 if rng.random() < 0.5 else int(rng.integers(1, 8))
     return (
@@ -158,12 +197,35 @@ def random_stage(rng: np.random.Generator, new: bool) -> Stage:
     )
 
 
-def random_config(rng: np.random.Generator, width: float) -> dict[str, Any]:
-    """Keyword arguments of an engine that accepts them, for a ``width`` square image."""
+def fading(seed: int) -> dict[str, float]:
+    """``fade_s`` and ``fade_to`` of a scene. Their own generator, so other scenes do not change.
+
+    Fading is off, with ``fade_s`` 0, in all but `FADE_SHARE` of the scenes. A very small
+    ``fade_s`` makes every lost track's factor the floor at once.
+    """
+    rng = np.random.default_rng([seed, 5])
+    if rng.random() >= FADE_SHARE:
+        return {"fade_s": 0.0, "fade_to": 0.5}
+    seconds = float(rng.choice([1e-6, 0.01, 0.1, 0.4, 1.0, 1.0, 3.0, 30.0]))
+    floor = float(rng.choice([0.0, 0.2, 0.5, 0.5, 0.9, 1.0]))
+    return {"fade_s": seconds, "fade_to": floor}
+
+
+def random_config(rng: np.random.Generator, width: float, appearance: bool) -> dict[str, Any]:
+    """Keyword arguments of an engine that accepts them, for a ``width`` square image.
+
+    With ``appearance``, at least one stage prefers an appearance floor or bonus, so the
+    memory is used.
+    """
     new = rng.random() < 0.5
     strong = rng.uniform(0.3, 0.8)
     weak = rng.choice([strong, rng.uniform(0, strong)])
-    stages = [random_stage(rng, new) for _ in range(rng.integers(1, 4))]
+    stages = [random_stage(rng, new, appearance) for _ in range(rng.integers(1, 4))]
+    if appearance and not any(
+        kind in (APPEARANCE_FLOOR, APPEARANCE_BONUS) for stage in stages for kind, *_ in stage[5]
+    ):
+        first = stages[0]
+        stages[0] = (*first[:5], [*first[5], (APPEARANCE_FLOOR, 0.25, 0.5, 0.0)])
     noise = np.array([0.35, 0.75, 0.05, 0.05, 1.0])  # the defaults
     if rng.random() < 0.5:
         noise *= np.exp(rng.uniform(-2, 1.5, 5))
@@ -190,6 +252,9 @@ def random_config(rng: np.random.Generator, width: float) -> dict[str, Any]:
     new_track = rng.choice([strong, min(1.0, strong + 0.1), 1.0 - 0.3 * rng.random()])
     if not (strong_step or new_track_step):
         new_track = max(new_track, strong)  # it may only be below with a step
+    memory = None
+    if appearance:
+        memory = (float(rng.choice([0.0, 0.5, 0.9, 0.95, 1.0])), bool(rng.integers(2)))
     return {
         "strong": float(strong),
         "weak": float(weak),
@@ -211,6 +276,7 @@ def random_config(rng: np.random.Generator, width: float) -> dict[str, Any]:
         "edge_margin": edge_margin,
         "edge_unseen_s": edge_unseen_s,
         "image_size": (width, width) if edge_margin > 0 or rng.random() < 0.1 else None,
+        "appearance": memory,
     }
 
 
@@ -219,9 +285,13 @@ class Video:
 
     An object is not seen while its centre is outside the image, ``width`` pixels
     square, and now and then for several frames in a row. Outside, it may turn back.
+
+    With ``dim`` above 0 every object also has a look, a unit vector. Each of its
+    detections carries an embedding that is close to the look (most often), equal to it,
+    zero (no embedding), or opposite to it. A false positive has some other look.
     """
 
-    def __init__(self, rng: np.random.Generator) -> None:
+    def __init__(self, rng: np.random.Generator, dim: int = 0) -> None:
         """Place the objects."""
         self.rng = rng
         n = int(rng.integers(1, 16))
@@ -233,6 +303,24 @@ class Video:
         self.hidden = np.zeros(n, dtype=np.int64)  # frames for which an object stays unseen
         self.time = float(rng.choice([0.0, 1.7e9, -50.0]))
         self.huge_steps = rng.random() < 0.1
+        self.renew(dim)
+
+    def renew(self, dim: int) -> None:
+        """Give the objects looks of ``dim`` numbers each, or none for 0.
+
+        In some scenes the embeddings are exactly the look or exactly its opposite, so that
+        a memory can cancel to length 0 (it is then kept).
+        """
+        self.dim = dim
+        self.looks: FloatArray = np.zeros((len(self.position), 0))
+        self.exact = False
+        if dim:
+            looks = self.rng.normal(size=(len(self.position), dim))
+            self.looks = looks / np.linalg.norm(looks, axis=1, keepdims=True)
+            # Two tracks of one object can share an exact look, and then the floor is exactly
+            # 1 for both. Such ties are real, not rounding, so few scenes are this way.
+            self.exact = bool(self.rng.random() < 0.1)
+        self.counts: Counter[str] = Counter()
 
     def move(self, motion: FloatArray) -> None:
         """Move the objects as a camera move shows them.
@@ -245,8 +333,41 @@ class Video:
         self.velocity = self.velocity @ linear.T
         self.size = self.size * np.linalg.norm(linear, axis=0)
 
-    def frame(self) -> tuple[NDArray[np.float32], float]:
-        """Detections ``[N, 6]`` and the time of the next frame, which may be bad."""
+    def embeddings(self, owners: NDArray[np.int64]) -> FloatArray:
+        """One embedding per detection, for the object it shows, or -1 for a false positive."""
+        rng = self.rng
+        rows = np.zeros((len(owners), self.dim))
+        for k, owner in enumerate(owners):
+            if owner < 0:
+                rows[k] = rng.normal(size=self.dim)
+                continue
+            look = self.looks[owner]
+            kind = rng.random()
+            if self.exact:
+                row = look if kind < 0.5 else -look
+                self.counts[
+                    "embedding: exactly the look" if kind < 0.5 else "embedding: opposite"
+                ] += 1
+            elif kind < 0.7:
+                row = look + rng.normal(0, 0.05, self.dim)
+                self.counts["embedding: close to the look"] += 1
+            elif kind < 0.8:
+                row = look
+                self.counts["embedding: exactly the look"] += 1
+            elif kind < 0.9:
+                row = np.zeros(self.dim)
+                self.counts["embedding: zero row"] += 1
+            else:
+                row = -look
+                self.counts["embedding: opposite"] += 1
+            rows[k] = row * rng.uniform(0.5, 3)  # any length: the engine scales it
+        return rows
+
+    def frame(self) -> tuple[NDArray[np.float32], float, NDArray[np.float32] | None]:
+        """The next frame: detections ``[N, 6]``, its time, which may be bad, and embeddings.
+
+        The embeddings are ``[N, dim]``, or None without appearance.
+        """
         rng = self.rng
         steps = [1 / 30, 1 / 30, 0.1, rng.uniform(0, 0.3), 0.0, -1.0, 8.0, np.nan, np.inf]
         odds = [0.5, 0.2, 0.1, 0.1, 0.03, 0.02, 0.04, 0.005, 0.005]
@@ -268,6 +389,7 @@ class Video:
         self.hidden[vanishes] = rng.integers(2, 9, vanishes.sum())
 
         seen = (rng.random(len(self.size)) < 0.9) & (self.hidden == 0) & ~outside
+        owners = np.flatnonzero(seen)
         centre = self.position[seen] + rng.normal(0, 1.5, (seen.sum(), 2))
         half = self.size[seen] / 2
         flicker = rng.random(seen.sum()) < 0.05
@@ -278,24 +400,62 @@ class Video:
             corner = rng.uniform(0, self.width, 2)
             false = np.r_[corner, corner + rng.uniform(1, 100, 2), rng.random(), rng.integers(3)]
             dets = np.vstack([dets, false])
+            owners = np.r_[owners, -1]
+            self.counts["false positive"] += 1
         if rng.random() < 0.08 and len(dets):  # usually makes a row invalid
             bad = [np.nan, np.inf, -np.inf, -1e7, 2e6, 0.5, -1.0, 1.5, 3e7]
             dets[rng.integers(len(dets)), rng.integers(6)] = rng.choice(bad)
         if rng.random() < 0.02:
             dets = dets[:0]
-        return rng.permutation(dets).astype(np.float32).reshape(-1, 6), timestamp
+            owners = owners[:0]
+        looks = self.embeddings(owners) if self.dim else None
+        order = rng.permutation(len(dets))
+        dets = dets[order].astype(np.float32).reshape(-1, 6)
+        if looks is None:
+            return dets, timestamp, None
+        return dets, timestamp, looks[order].astype(np.float32).reshape(-1, self.dim)
 
 
-def strided(dets: NDArray[np.float32], rng: np.random.Generator) -> NDArray[np.float32]:
-    """The same values, sometimes in another memory layout."""
+def strided_pair(
+    dets: NDArray[np.float32], looks: NDArray[np.float32] | None, rng: np.random.Generator
+) -> tuple[NDArray[np.float32], NDArray[np.float32] | None]:
+    """The same values, sometimes in another memory layout: detections and embeddings alike."""
     choice = rng.random()
+
+    def convert(array: NDArray[np.float32] | None) -> NDArray[np.float32] | None:
+        if array is None:
+            return None
+        if choice < 0.05:
+            return np.asfortranarray(array)
+        if choice < 0.1:
+            return np.repeat(array, 2, axis=0)[::2]
+        if choice < 0.15:
+            return array[:, ::-1].copy()[:, ::-1]
+        return array
+
+    return convert(dets), convert(looks)
+
+
+def embedding_argument(
+    looks: NDArray[np.float32] | None, rows: int, appearance: bool, rng: np.random.Generator
+) -> NDArray[np.float32] | None:
+    """What to pass as ``embeddings=``: the looks, or now and then something refused."""
+    if not appearance:
+        # Without appearance, embeddings are refused. Empty frames are refused too.
+        return np.ones((rows, 2), dtype=np.float32) if rng.random() < 0.02 else None
+    assert looks is not None
+    choice = rng.random()
+    if choice < 0.02:
+        return None  # missing: refused unless the frame is empty
+    if choice < 0.04 and len(looks):
+        return looks[:-1].copy()  # one row short
     if choice < 0.05:
-        return np.asfortranarray(dets)
-    if choice < 0.1:
-        return np.repeat(dets, 2, axis=0)[::2]
-    if choice < 0.15:
-        return dets[:, ::-1].copy()[:, ::-1]
-    return dets
+        return np.c_[looks, np.ones(len(looks), dtype=np.float32)]  # one number more per row
+    if choice < 0.06 and len(looks):
+        bad = looks.copy()
+        bad[rng.integers(len(bad)), rng.integers(bad.shape[1])] = rng.choice([np.nan, np.inf])
+        return bad
+    return looks
 
 
 INVALID_CAMERAS: tuple[Any, ...] = (
@@ -391,10 +551,11 @@ def outcome(
     dets: NDArray[np.float32],
     timestamp: float,
     camera: CameraArgument = None,
+    embeddings: NDArray[np.float32] | None = None,
 ) -> Output | str:
     """The output, or for a rejected frame what was wrong with it."""
     try:
-        return engine.update(dets, timestamp, camera)  # type: ignore[no-any-return]
+        return engine.update(dets, timestamp, camera, embeddings)  # type: ignore[no-any-return]
     except ValueError as error:
         message = str(error)
         # The wording is free; which row or which check rejected the frame is not.
@@ -402,6 +563,8 @@ def outcome(
         if row:
             return row.group()
         if message.startswith("camera"):
+            return message.split(", got", 1)[0]
+        if message.startswith("embeddings"):
             return message.split(", got", 1)[0]
         for kind in ("dets must have shape", "is not after the previous", "must be finite"):
             if kind in message:
@@ -495,54 +658,100 @@ def prove_tie(config: dict[str, Any], reference: LoggingReference, theirs: dict[
     raise AssertionError(f"the matchings differ but no stage does; engine pairs {theirs}")
 
 
+def memory_difference(
+    got: list[tuple[int, NDArray[np.float32] | None]], reference: ReferenceEngine
+) -> str | None:
+    """The first track whose appearance memory differs from the reference's, or None."""
+    if [track for track, _ in got] != [track.id for track in reference.tracks]:
+        return f"tracks {[track for track, _ in got]} != {[t.id for t in reference.tracks]}"
+    for (track, vector), theirs in zip(got, reference.tracks, strict=True):
+        if (vector is None) != (theirs.vector is None):
+            return f"memory of track {track}: engine {vector}, reference {theirs.vector}"
+        if vector is None or theirs.vector is None:
+            continue  # both have none, or the check above refused it
+        if not np.allclose(vector, theirs.vector, atol=MEMORY_TOLERANCE, rtol=0):
+            return f"memory of track {track}: engine {vector}\nreference {theirs.vector}"
+    return None
+
+
 def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PLR0915 (one scene, read in order)
     """Compare one scene.
 
-    Returns the frames compared, whether the scene ended in a tie, and what the camera
-    did in it. Scenes without a moving camera draw nothing for it, so they are the same
-    as before the camera existed.
+    Returns the frames compared, whether the scene ended in a tie, and what the scene did:
+    the camera, the appearance rules that fired (from the reference) and the outcomes.
+    Scenes without a moving camera or appearance draw nothing for them, so they are the same
+    as before those existed.
     """
     rng = np.random.default_rng(seed)
-    video = Video(rng)
-    config = random_config(rng, video.width)
+    appearance = np.random.default_rng([seed, 3]).random() < APPEARANCE_SHARE
+    video = Video(rng, int(rng.integers(1, 17)) if appearance else 0)
+    config = random_config(rng, video.width, appearance) | fading(seed)
     everything = config | {"include": ALL_HIDDEN_STATES}
     engine = _core._Engine(**config)
     # A second engine that returns every track. ``include`` must only affect output.
     full = _core._Engine(**everything)
     reference = LoggingReference(**everything)
+    # The same reference without fading, to see whether fading changes the output.
+    plain = LoggingReference(**(everything | {"fade_s": 0.0})) if config["fade_s"] > 0 else None
+    changed = False
     wanted = [1] + [number for bit, number in ((1, 0), (4, 2)) if config["include"] & bit]
     kind, noise = config["motion"]
     longest = NOISELESS_GAP if kind == 0 and noise[:2] == [0.0, 0.0] else LONG_GAP
     moving = np.random.default_rng([seed, 1]).random() < CAMERA_SHARE
     camera = Camera(np.random.default_rng([seed, 2]), moving)
-    events: Counter[str] = Counter(scenes_with_camera=int(moving))
+    events: Counter[str] = Counter(
+        scenes_with_camera=int(moving),
+        scenes_with_appearance=int(appearance),
+        scenes_with_fading=int(config["fade_s"] > 0),
+    )
+    embedding_rng = np.random.default_rng([seed, 4])
 
     for frame in range(FRAMES):
         if rng.random() < 0.01:
             for subject in (engine, full, reference):
                 subject.reset()
+            if plain is not None:
+                plain.reset()
             camera.restart()
+            if appearance and rng.random() < 0.5:
+                video.renew(int(rng.integers(1, 17)))  # the width may change after a reset
         argument, call = camera.step(video)
         if moving:
             events[f"camera calls: {call}"] += 1
-        dets, timestamp = video.frame()
-        given = strided(dets, rng)
+        dets, timestamp, looks = video.frame()
+        given, looks = strided_pair(dets, looks, rng)
         if rng.random() < 0.005:
             given = dets[:, :5]
+        vectors = embedding_argument(looks, len(dets), appearance, embedding_rng)
         before = given.copy()
+        embeddings_before = None if vectors is None else vectors.copy()
         held = None if argument is None else np.array(argument)
         next_id = reference.next_id
         previous = reference.time
         kept = reference.kept
         skipped = reference.skipped_frames
         reference.log = []
+        if plain is not None:
+            plain.log = []
         try:
-            want = outcome(reference, given, timestamp, argument)
-            got = outcome(full, given, timestamp, argument)
-            shown = outcome(engine, given, timestamp, argument)
+            want = outcome(reference, given, timestamp, argument, vectors)
+            if plain is not None and not changed:
+                unfaded = outcome(plain, given, timestamp, argument, vectors)
+                if isinstance(want, tuple) and isinstance(unfaded, tuple):
+                    changed = difference(want, unfaded) is not None
+                    events["scenes where fading changed the output"] += int(changed)
+            got = outcome(full, given, timestamp, argument, vectors)
+            shown = outcome(engine, given, timestamp, argument, vectors)
             assert np.array_equal(given, before, equal_nan=True), "the input was modified"
+            if embeddings_before is not None:
+                assert vectors is not None
+                assert np.array_equal(vectors, embeddings_before, equal_nan=True), (
+                    "the embeddings were modified"
+                )
             if held is not None:
                 assert np.array_equal(argument, held, equal_nan=True), "the camera matrix changed"
+            if vectors is not None:
+                events["frames with embeddings"] += 1
 
             if isinstance(want, str) or isinstance(got, str) or isinstance(shown, str):
                 assert isinstance(want, str), f"only the engine rejects: {got}"
@@ -550,6 +759,8 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
                 assert shown == want, f"rejections differ: {shown!r} != {want!r}"
                 if want.startswith("camera"):
                     events["refused for the camera"] += 1
+                if want.startswith("embeddings"):
+                    events["refused for the embeddings"] += 1
             else:
                 assert isinstance(got, tuple)
                 wrong = difference(got, want)
@@ -557,6 +768,8 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
                     theirs = pairs_of(got, next_id)
                     assert theirs != pairs_of(want, next_id), wrong
                     prove_tie(config, reference, theirs)
+                    events.update(reference.fired)
+                    events.update(video.counts)
                     return frame, True, events
                 # The configured engine returns exactly the wanted rows of the full one.
                 keep = np.isin(got[5], wanted)
@@ -571,15 +784,24 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
                 camera.accepted()
             assert full.stats() == reference.stats(), "stats differ"
             assert engine.stats() == reference.stats(), "stats differ"
+            if appearance:
+                for subject in (engine, full):
+                    wrong = memory_difference(subject._memory(), reference)  # type: ignore[attr-defined]
+                    assert wrong is None, wrong
         except Exception as error:
             raise AssertionError(
                 f"scene {seed}, frame {frame}: {error}\n"
                 f"config {config}\ntime {timestamp!r}\ndets {dets.tolist()}\n"
+                f"embeddings {None if vectors is None else vectors.tolist()}\n"
                 f"camera {held!r}\n"
                 f"Replay: TRACKY_PROPERTY_SCENE={seed} pytest {__file__}"
             ) from error
         if previous is not None and (reference.time or previous) - previous > longest:
+            events.update(reference.fired)
+            events.update(video.counts)
             return frame + 1, False, events
+    events.update(reference.fired)
+    events.update(video.counts)
     return FRAMES, False, events
 
 
@@ -618,7 +840,7 @@ def proof_log(
 
 
 def proof_config(per_radian: float = 0.0) -> dict[str, Any]:
-    prefer = [(per_radian, 3, 0.0)] if per_radian else []
+    prefer = [(DIRECTION, per_radian, 3.0, 0.0)] if per_radian else []
     return {"stages": [(1, 7, [(0, 0.0)], 0.1, 0.0, prefer)], "same_class": True}
 
 
@@ -666,3 +888,320 @@ def test_tie_proof_allows_by_similarity_not_by_value() -> None:
     # Track 1's pair is not allowed, however large its adjusted value.
     reference = proof_log([[0.05], [0.5]], values=[[0.9], [0.4]])
     check_proof(proof_config(per_radian=1.0), reference, {1: 0}, False)
+
+
+# Planted mistakes: each must be caught by the scenes above. See `ruff` and mypy notes.
+MAX_SCENES = 300  # a mistake is usually caught in the first few dozen
+
+
+def memory_by_score(base: type[ReferenceEngine], strong_of: Callable[[Any], float]) -> type:
+    """The memory update, with the strong level chosen by ``strong_of``."""
+
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def remember(self, track: Track, vector: NDArray[np.float64], score: float) -> None:
+            if track.vector is None:
+                track.vector = vector.copy()
+                return
+            keep, by_score = self.appearance
+            share = keep
+            if by_score:
+                strong = strong_of(self)
+                share = keep + (1 - keep) * (1 - (score - strong) / (1 - strong))
+            mixed = share * track.vector + (1 - share) * vector
+            length = float(np.linalg.norm(mixed))
+            if length < 1e-5:
+                return
+            track.vector = mixed / length
+
+    return Mistake
+
+
+def not_normalized(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def remember(self, track: Track, vector: NDArray[np.float64], score: float) -> None:
+            if track.vector is None:
+                track.vector = vector.copy()
+                return
+            keep, _ = self.appearance
+            track.vector = keep * track.vector + (1 - keep) * vector  # no division
+
+    return Mistake
+
+
+def keep_swapped(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 (the reference's keywords)
+            super().__init__(**kwargs)
+            if self.appearance is not None:
+                keep, by_score = self.appearance
+                self.appearance = (1 - keep, by_score)
+
+    return Mistake
+
+
+def weak_changes_memory(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def correct(self, track: Track, row: NDArray[np.float64], index: int, time: float) -> None:
+            super().correct(track, row, index, time)
+            if row[4] <= self.limits.strong and self.vectors[index] is not None:
+                self.remember(track, self.vectors[index], float(row[4]))
+
+    return Mistake
+
+
+def second_over_candidates(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def bonus(
+            self,
+            tracks: list[int],
+            dets: list[int],
+            values: NDArray[np.float64],
+            weight: float,
+            boost: float,
+        ) -> NDArray[np.float64]:
+            # The gaps look at overlapping pairs only, where the similarity is above 0.
+            out = values.copy()
+            cos = np.full((len(tracks), len(dets)), np.nan)
+            for a, t in enumerate(tracks):
+                for b, i in enumerate(dets):
+                    value = self.cosine(self.tracks[t], i)
+                    if value is not None:
+                        cos[a, b] = value
+            overlap = values > 0
+            for a, b in zip(*np.nonzero(~np.isnan(cos)), strict=True):
+                track_gap = self._gap(cos[a][overlap[a]], boost)
+                det_gap = self._gap(cos[:, b][overlap[:, b]], boost)
+                share = (weight + (track_gap + det_gap) / 2) * max(cos[a, b], 0.0)
+                out[a, b] = values[a, b] + share
+            return out
+
+        @staticmethod
+        def _gap(scores: NDArray[np.float64], boost: float) -> float:
+            scores = scores[~np.isnan(scores)]
+            if scores.size == 0:
+                return 0.0
+            if scores.size == 1:
+                return boost
+            ordered = np.sort(scores)
+            return min(boost, float(ordered[-1] - ordered[-2]))
+
+    return Mistake
+
+
+def boost_not_capped(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def bonus(
+            self,
+            tracks: list[int],
+            dets: list[int],
+            values: NDArray[np.float64],
+            weight: float,
+            boost: float,
+        ) -> NDArray[np.float64]:
+            return super().bonus(tracks, dets, values, weight, 1e9)  # no cap
+
+    return Mistake
+
+
+def floor_without_min_iou(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: NDArray[np.float64],
+            dets: list[int],
+            similarity: NDArray[np.float64],
+            prefer: list[tuple[int, float, float, float]],
+        ) -> NDArray[np.float64]:
+            relaxed = [
+                (kind, a, -1.0 if kind == APPEARANCE_FLOOR else b, c) for kind, a, b, c in prefer
+            ]
+            return super().adjusted(tracks, rows, dets, similarity, relaxed)
+
+    return Mistake
+
+
+def zero_rows_are_vectors(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def embedding_vectors(
+            self, embeddings: NDArray[np.float32] | None, valid: list[bool]
+        ) -> list[NDArray[np.float64] | None]:
+            vectors = super().embedding_vectors(embeddings, valid)
+            if embeddings is None or self.appearance is None or not valid:
+                return vectors
+            matrix = np.asarray(embeddings, dtype=np.float32).astype(np.float64)
+            for i, vector in enumerate(vectors):
+                if vector is None and valid[i] and not matrix[i].any():
+                    vectors[i] = np.zeros(matrix.shape[1])  # a zero row taken as a vector
+            return vectors
+
+    return Mistake
+
+
+def fade_on_confirmed(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def fade_factors(self, tracks: list[int]) -> FloatArray:
+            # Every track fades, not only the lost ones.
+            assert self.fade is not None
+            assert self.time is not None
+            fade_s, fade_to = self.fade
+            return np.array(
+                [
+                    float(
+                        np.float32(
+                            max(math.exp(-(self.time - self.tracks[t].last_seen) / fade_s), fade_to)
+                        )
+                    )
+                    for t in tracks
+                ]
+            )
+
+    return Mistake
+
+
+def fade_without_this_frame(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def move(self, dt: float) -> None:
+            self.before_frame = self.time
+            super().move(dt)
+
+        def fade_factors(self, tracks: list[int]) -> FloatArray:
+            # The time since the last match is measured to the previous frame, one step short.
+            factors = np.ones(len(tracks))
+            if self.fade is None:
+                return factors
+            fade_s, fade_to = self.fade
+            for a, t in enumerate(tracks):
+                if self.tracks[t].state == LOST:
+                    unseen_s = self.before_frame - self.tracks[t].last_seen
+                    factors[a] = float(np.float32(max(math.exp(-unseen_s / fade_s), fade_to)))
+            return factors
+
+    return Mistake
+
+
+def floor_reads_unfaded(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def similarity(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            self.unfaded = self.product(tracks, rows, dets, terms)
+            return super().similarity(tracks, rows, dets, terms)
+
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+        ) -> FloatArray:
+            # The floor's test uses the similarity before fading, the rest uses the faded one.
+            kinds = {kind: (a, b) for kind, a, b, _ in prefer}
+            if APPEARANCE_FLOOR not in kinds:
+                return super().adjusted(tracks, rows, dets, similarity, prefer)
+            max_distance, min_iou = kinds[APPEARANCE_FLOOR]
+            values = similarity.copy()
+            for a, t in enumerate(tracks):
+                for b, i in enumerate(dets):
+                    cos = self.cosine(self.tracks[t], i)
+                    if cos is not None and 1 - cos < max_distance and self.unfaded[a, b] > min_iou:
+                        values[a, b] = max(values[a, b], 1 - (1 - cos) / 2)
+            rest = [p for p in prefer if p[0] != APPEARANCE_FLOOR]
+            return super().adjusted(tracks, rows, dets, values, rest)
+
+    return Mistake
+
+
+def fade_after_minimum(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def similarity(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            # The minimum and the class check see the unfaded similarity.
+            return self.product(tracks, rows, dets, terms)
+
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+        ) -> FloatArray:
+            faded = similarity * self.fade_factors(tracks)[:, None]
+            values = super().adjusted(tracks, rows, dets, faded, prefer)
+            # The log holds what this mistake decided from: the unfaded similarity.
+            self.log[-1] = self.log[-1]._replace(similarity=similarity)
+            return values
+
+    return Mistake
+
+
+def fade_after_prefer(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def similarity(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            return self.product(tracks, rows, dets, terms)
+
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+        ) -> FloatArray:
+            values = super().adjusted(tracks, rows, dets, similarity, prefer)
+            values = values * self.fade_factors(tracks)[:, None]  # after the direction and the rest
+            # The log holds what this mistake added up: the faded values.
+            self.log[-1] = self.log[-1]._replace(values=values.copy())
+            return values
+
+    return Mistake
+
+
+MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
+    "memory not normalized": not_normalized,
+    "keep and 1 - keep swapped": keep_swapped,
+    "weak detections change the memory": weak_changes_memory,
+    "by_score uses the configured strong level": lambda base: memory_by_score(
+        base, lambda engine: float(np.float32(engine.strong))
+    ),
+    "second highest over candidate pairs": second_over_candidates,
+    "boost not capped": boost_not_capped,
+    "floor applied without min_iou": floor_without_min_iou,
+    "zero rows treated as vectors": zero_rows_are_vectors,
+    "fade applied to confirmed tracks too": fade_on_confirmed,
+    "fade measured to the previous frame": fade_without_this_frame,
+    "floor reads the similarity before fading": floor_reads_unfaded,
+    "fade applied after the minimum": fade_after_minimum,
+    "fade applied after prefer": fade_after_prefer,
+}
+
+
+@pytest.mark.parametrize("name", list(MISTAKES))
+def test_the_property_test_catches_the_mistake(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scenes are run with the mistaken reference in place of ``LoggingReference``."""
+    mistake = MISTAKES[name](LoggingReference)
+    monkeypatch.setattr(sys.modules[__name__], "LoggingReference", mistake)
+    for scene in range(MAX_SCENES):
+        try:
+            run_scene(scene)
+        except AssertionError as error:
+            print(f"{name}: caught at scene {scene}: {str(error).splitlines()[0][:120]}")
+            return
+    pytest.fail(f"{name}: not caught in {MAX_SCENES} scenes")

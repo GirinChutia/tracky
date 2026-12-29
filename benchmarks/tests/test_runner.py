@@ -252,7 +252,9 @@ def test_command_line_run_and_list(
         main(["run", "--scene", "nope"])
 
 
-@pytest.mark.parametrize("name", ["botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort"])
+@pytest.mark.parametrize(
+    "name", ["botsort", "bytetrack", "cbiou", "ocsort", "sfsort", "sort", "tracky"]
+)
 def test_tracky_adapters_track(name: str) -> None:
     adapter = REGISTRY.get(f"tracky-{name}")
     assert REGISTRY.unavailable_reason(f"tracky-{name}") is None

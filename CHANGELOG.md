@@ -13,8 +13,15 @@ First release.
   optical flow and a robust fit. Its `[2, 3]` matrix goes to `Tracker.update(..., camera=matrix)`,
   which works with every preset and moves the tracks before they are predicted. Without
   `camera=` nothing is computed.
-- The `botsort` preset, without appearance. Without `camera=` it is `bytetrack` with a
-  higher bar for new tracks.
+- The `botsort` preset. Without `camera=` it is `bytetrack` with a higher bar for new tracks.
+  With `appearance=True` its first stage also prefers pairs with similar embeddings.
+- The `tracky` preset: `botsort` with fading of lost tracks, `Lifecycle.fade_s` and `fade_to`.
+  It is ours, not a published method. See `docs/decisions/0006-tracky-preset.md`.
+- Appearance: `update(..., embeddings=...)` takes one row of numbers per detection, from any
+  model. Each track keeps a memory of its look, updated by strong detections. `AppearanceMemory`,
+  `AppearanceFloor` and `AppearanceBonus` are the settings, and `botsort(appearance=True)` and
+  the `deepocsort` preset use them. tracky does not compute embeddings.
+- The `deepocsort` preset: `ocsort` with the appearance bonus and the score-weighted memory.
 - Trackers are configurations of one engine: change single settings, or put your own
   match stages together. Configurations can be saved as TOML or JSON.
 - `explain()` shows every setting in use and where it came from.
@@ -24,7 +31,7 @@ First release.
 - Wheels for Linux, macOS on Apple silicon and Windows, also for free-threaded
   Python 3.14 and 3.15.
 
-Known limits: no custom Python blocks, settings per class, oriented boxes or appearance
-matching yet. Camera motion is measured from the images only, so it needs texture. On a blank background,
+Known limits: no custom Python blocks, settings per class, oriented boxes or embedders yet.
+Appearance needs embeddings from your own model. Camera motion is measured from the images only, so it needs texture. On a blank background,
 such as a plain wall, empty sky or fog, a moving object can be taken for the camera, with `ok`
 True. Without objects in view `ok` is False. Do not pass the matrix there.

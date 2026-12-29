@@ -44,7 +44,7 @@ fn every_score_limit_means_above() {
         det(40.0, 0.0, 50.0, 10.0, 0.0),
         det(60.0, 0.0, 70.0, 10.0, 0.61),
     ];
-    let out = e.update(&flat(&rows), 0.0, None).unwrap();
+    let out = e.update(&flat(&rows), 0.0, None, None).unwrap();
     assert_eq!(out.ids, [1]);
     assert_eq!(out.det_index, [3]);
     assert_eq!(e.stats().ignored_boxes, 2, "0.1 and 0.0");
@@ -56,7 +56,12 @@ fn weak_detections_match_but_start_nothing() {
     assert_eq!(ids(&mut e, 0.0, &[at(0.0)]), [1]);
     let weak = det(0.0, 0.0, 10.0, 10.0, 0.3);
     let out = e
-        .update(&flat(&[weak, det(50.0, 0.0, 60.0, 10.0, 0.3)]), 0.1, None)
+        .update(
+            &flat(&[weak, det(50.0, 0.0, 60.0, 10.0, 0.3)]),
+            0.1,
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!((&out.ids[..], &out.scores[..]), (&[1][..], &[0.3][..]));
     assert_eq!(e.stats().tracks_started, 1);
@@ -142,7 +147,9 @@ fn the_total_similarity_is_the_largest_possible() {
     ids(&mut e, 0.0, &[at(0.0), at(5.0)]);
     // Detection 0 overlaps both, detection 1 only track 1. Taking the best
     // pair first would leave track 2 alone.
-    let out = e.update(&flat(&[at(2.0), at(-4.0)]), 0.1, None).unwrap();
+    let out = e
+        .update(&flat(&[at(2.0), at(-4.0)]), 0.1, None, None)
+        .unwrap();
     assert_eq!(out.ids, [1, 2]);
     assert_eq!(out.det_index, [1, 0]);
 }
@@ -162,7 +169,9 @@ fn a_stage_sees_only_what_earlier_stages_left() {
     // them a second partner, though the weak box overlaps track 1 better.
     let weak = det(0.0, 0.0, 10.0, 10.0, 0.5);
     let near = det(101.0, 0.0, 111.0, 10.0, 0.5);
-    let out = e.update(&flat(&[at(1.0), weak, near]), 0.1, None).unwrap();
+    let out = e
+        .update(&flat(&[at(1.0), weak, near]), 0.1, None, None)
+        .unwrap();
     assert_eq!(out.ids, [1, 2]);
     assert_eq!(out.det_index, [0, 2]);
 }
@@ -193,7 +202,7 @@ fn a_stage_takes_only_its_states_and_detection_kinds() {
     let mut e = verbose(&s);
     ids(&mut e, 0.0, &[at(0.0)]);
     let weak = det(0.0, 0.0, 10.0, 10.0, 0.5);
-    let out = e.update(&flat(&[at(0.0), weak]), 0.1, None).unwrap();
+    let out = e.update(&flat(&[at(0.0), weak]), 0.1, None, None).unwrap();
     // The weak detection confirms track 1; the strong one is left to start 2.
     assert_eq!(
         (&out.ids[..], &out.det_index[..]),
@@ -201,7 +210,7 @@ fn a_stage_takes_only_its_states_and_detection_kinds() {
     );
     assert_eq!(out.states, [1, 0]);
     // Track 1 is confirmed now, so the stage no longer takes it.
-    let out = e.update(&flat(&[weak]), 0.2, None).unwrap();
+    let out = e.update(&flat(&[weak]), 0.2, None, None).unwrap();
     assert_eq!(out.det_index, [-1, 0]);
 }
 
@@ -215,7 +224,7 @@ fn classes_must_agree_only_under_same_class() {
         s.same_class = same_class;
         let mut e = engine(&s);
         ids(&mut e, 0.0, &[at(0.0)]);
-        let out = e.update(&flat(&[other]), 0.1, None).unwrap();
+        let out = e.update(&flat(&[other]), 0.1, None, None).unwrap();
         assert_eq!(
             (&out.ids[..], &out.class_ids[..]),
             (&[expected][..], &[7][..])
@@ -230,7 +239,7 @@ fn a_track_compares_the_class_of_its_latest_match() {
     let mut e = engine(&s);
     ids(&mut e, 0.0, &[at(0.0)]);
     let out = e
-        .update(&[0.0, 0.0, 10.0, 10.0, 0.9, 3.0], 0.1, None)
+        .update(&[0.0, 0.0, 10.0, 10.0, 0.9, 3.0], 0.1, None, None)
         .unwrap();
     assert_eq!(out.class_ids, [3]);
 }
@@ -245,7 +254,7 @@ fn classes_are_tracked_independently() {
         let mut each = [verbose(&s), verbose(&s), verbose(&s)];
         for (f, rows) in scene(seed, 100, 60, 3).iter().enumerate() {
             let time = f as f64 / 30.0;
-            let out = all.update(rows, time, None).unwrap();
+            let out = all.update(rows, time, None, None).unwrap();
             let mut got: Vec<_> = (0..out.ids.len())
                 .map(|i| {
                     (
@@ -263,7 +272,7 @@ fn classes_are_tracked_independently() {
                     .flatten()
                     .copied()
                     .collect();
-                let out = e.update(&rows, time, None).unwrap();
+                let out = e.update(&rows, time, None, None).unwrap();
                 expected.extend((0..out.ids.len()).map(|i| {
                     (
                         out.class_ids[i],
@@ -298,7 +307,7 @@ fn a_tentative_track_is_removed_at_its_first_miss() {
     let mut s = spec();
     s.lifecycle.confirm_hits = 2;
     let mut e = verbose(&s);
-    let out = e.update(&flat(&[at(0.0)]), 0.0, None).unwrap();
+    let out = e.update(&flat(&[at(0.0)]), 0.0, None, None).unwrap();
     assert_eq!((&out.ids[..], &out.states[..]), (&[1][..], &[0][..]));
     assert!(ids(&mut e, 0.1, &[]).is_empty());
     assert!(e.tracks().is_empty());
@@ -312,7 +321,7 @@ fn a_lost_track_lasts_until_it_is_unseen_for_more_than_the_limit() {
     // A large start time: 0.3 does not come out exact in f64.
     let start = 1.7e9;
     ids(&mut e, start, &[at(0.0)]);
-    let out = e.update(&[], start + 0.3, None).unwrap();
+    let out = e.update(&[], start + 0.3, None, None).unwrap();
     assert_eq!((&out.ids[..], &out.states[..]), (&[1][..], &[2][..]));
     assert_eq!(out.det_index, [-1]);
     assert!(ids(&mut e, start + 0.301, &[]).is_empty());
@@ -346,10 +355,10 @@ fn a_lost_track_that_is_matched_is_confirmed_again() {
     ids(&mut e, 0.0, &[at(0.0)]);
     ids(&mut e, 0.1, &[at(0.0)]);
     ids(&mut e, 0.2, &[]);
-    let out = e.update(&[], 0.3, None).unwrap();
+    let out = e.update(&[], 0.3, None, None).unwrap();
     assert_eq!(out.states, [2], "lost stays lost");
     assert_eq!((out.age_s[0], out.unseen_s[0]), (0.3, 0.2));
-    let out = e.update(&flat(&[at(0.0)]), 0.4, None).unwrap();
+    let out = e.update(&flat(&[at(0.0)]), 0.4, None, None).unwrap();
     assert_eq!((&out.states[..], &out.det_index[..]), (&[1][..], &[0][..]));
     assert_eq!((out.age_s[0], out.unseen_s[0]), (0.4, 0.0));
 }
@@ -380,7 +389,7 @@ fn only_confirmed_tracks_are_reported_unless_asked() {
 fn new_tracks_start_in_input_order() {
     let mut e = engine(&spec());
     let out = e
-        .update(&flat(&[at(100.0), at(0.0), at(50.0)]), 0.0, None)
+        .update(&flat(&[at(100.0), at(0.0), at(50.0)]), 0.0, None, None)
         .unwrap();
     assert_eq!(out.ids, [1, 2, 3]);
     assert_eq!(out.det_index, [0, 1, 2]);
@@ -482,7 +491,7 @@ fn only_the_unusable_track_is_removed() {
         let moving = at(500.0 + 5.0 * f as f32);
         ids(&mut e, f64::from(f), &[at(0.0), moving, at(100.0)]);
     }
-    let out = e.update(&[], 1e6, None).unwrap();
+    let out = e.update(&[], 1e6, None, None).unwrap();
     assert_eq!(out.ids, [1, 3]);
     assert!(out.boxes[1][0] > 99.0 && out.boxes[1][0] < 101.0);
 }
@@ -494,12 +503,12 @@ fn time_must_be_finite_and_move_forward() {
     let mut e = engine(&spec());
     ids(&mut e, 5.0, &[at(0.0)]);
     for time in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let error = e.update(&[], time, None).unwrap_err();
+        let error = e.update(&[], time, None, None).unwrap_err();
         assert!(matches!(error, Error::TimeNotFinite { .. }));
     }
     for time in [5.0, 4.0] {
         assert_eq!(
-            e.update(&[], time, None).unwrap_err(),
+            e.update(&[], time, None, None).unwrap_err(),
             Error::TimeNotAfter {
                 time,
                 previous: 5.0
@@ -526,7 +535,7 @@ fn skip_bad_time_skips_and_counts() {
         (stats.frames, stats.skipped_frames, stats.invalid_boxes),
         (1, 2, 0)
     );
-    assert!(e.update(&[], f64::NAN, None).is_err());
+    assert!(e.update(&[], f64::NAN, None, None).is_err());
 }
 
 #[test]
@@ -570,7 +579,9 @@ fn invalid_detections_are_refused_by_the_first_bad_row() {
     ];
     for (bad, message) in cases {
         let mut e = engine(&spec());
-        let error = e.update(&flat(&[good, bad, bad]), 0.0, None).unwrap_err();
+        let error = e
+            .update(&flat(&[good, bad, bad]), 0.0, None, None)
+            .unwrap_err();
         let text = error.to_string();
         assert!(text.starts_with(&format!("dets[1] {message}")), "{text}");
         assert!(text.contains("invalid='drop'"), "{text}");
@@ -584,7 +595,7 @@ fn values_at_the_limits_are_valid() {
         [-1e6, -1e6, 1e6, 1e6, 1.0, 16_777_216.0],
         [0.0, 0.0, 1.0, 1.0, 0.0, -16_777_216.0],
     ];
-    let out = e.update(&flat(&rows), 0.0, None).unwrap();
+    let out = e.update(&flat(&rows), 0.0, None, None).unwrap();
     assert_eq!(out.class_ids, [16_777_216]);
 }
 
@@ -597,10 +608,10 @@ fn dropped_detections_are_counted_and_det_index_still_names_the_input_row() {
     let mut e = with_options(&spec(), options);
     let bad = det(0.0, 0.0, 0.0, 0.0, 0.9);
     let rows = [bad, at(0.0), bad, at(100.0), bad];
-    let out = e.update(&flat(&rows), 0.0, None).unwrap();
+    let out = e.update(&flat(&rows), 0.0, None, None).unwrap();
     assert_eq!(out.det_index, [1, 3]);
     let out = e
-        .update(&flat(&[at(100.0), bad, at(0.0)]), 0.1, None)
+        .update(&flat(&[at(100.0), bad, at(0.0)]), 0.1, None, None)
         .unwrap();
     assert_eq!(out.det_index, [2, 0]);
     assert_eq!(e.stats().invalid_boxes, 4);
@@ -612,7 +623,7 @@ fn dropped_detections_are_counted_and_det_index_still_names_the_input_row() {
 fn input_must_be_rows_of_six() {
     let mut e = engine(&spec());
     assert_eq!(
-        e.update(&[1.0; 7], 0.0, None).unwrap_err(),
+        e.update(&[1.0; 7], 0.0, None, None).unwrap_err(),
         Error::Shape { values: 7 }
     );
 }
@@ -708,7 +719,9 @@ fn reported_boxes_have_a_positive_size() {
     for frame in 0..5 {
         // Seen for two frames, then lost.
         let seen: &[f32] = if frame < 2 { &rows } else { &[] };
-        let out = engine.update(seen, f64::from(frame) / 30.0, None).unwrap();
+        let out = engine
+            .update(seen, f64::from(frame) / 30.0, None, None)
+            .unwrap();
         assert!(out.boxes.len() >= thin.len());
         for b in &out.boxes {
             assert!(b[2] > b[0] && b[3] > b[1], "{b:?}");

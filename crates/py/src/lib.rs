@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 
 mod camera;
 mod engine;
+mod reid;
 #[cfg(feature = "testing")]
 mod testing;
 
@@ -28,6 +29,8 @@ mod _core {
     use crate::camera::PyCameraMotion;
     #[pymodule_export]
     use crate::engine::PyEngine;
+    #[pymodule_export]
+    use crate::reid::_crops;
 
     #[cfg(feature = "testing")]
     #[pymodule_export]

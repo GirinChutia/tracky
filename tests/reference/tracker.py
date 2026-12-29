@@ -3,7 +3,9 @@
 `ReferenceEngine` has the constructor and methods of ``tracky._core._Engine`` and
 follows the same rules, in float64. It is what the Rust engine is compared with.
 The rules of the motion trackers are those of ``docs/decisions/0003-motion-trackers.md``,
-and those of camera motion are those of ``docs/decisions/0004-camera-motion.md``.
+those of camera motion are those of ``docs/decisions/0004-camera-motion.md``, those of
+appearance are those of ``docs/decisions/0005-appearance.md``, and those of fading lost tracks
+are those of ``docs/decisions/0006-tracky-preset.md``.
 Each track keeps every observation and has its own full 8x8 Kalman filter, and each
 stage builds its full table of similarities.
 
@@ -23,6 +25,7 @@ safeguard that holds a velocity variance at its lower bound against rounding.
 """
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +48,16 @@ STATE_NUMBER = {TENTATIVE: 0, CONFIRMED: 1, LOST: 2}
 IOU, SCORE, IOU_LAST_SEEN, BBSI = 0, 1, 2, 3
 # Motion models.
 CONSTANT_VELOCITY, AVERAGE_VELOCITY, STATIONARY = 0, 1, 2
+# Preferences, as (kind, a, b, c). Each stage holds at most one of each kind.
+DIRECTION, APPEARANCE_FLOOR, APPEARANCE_BONUS = 0, 1, 2
+MAX_EMBEDDING_WIDTH = 8192
+# A memory result shorter than this is taken as length 0, and e stays. A mix this short
+# comes from two nearly opposite looks, so its direction is mostly rounding noise, and each
+# such step can multiply earlier rounding by up to 1 / length. At 0.1 that stays small.
+ZERO_LENGTH = 0.1
+EMBEDDING_UNUSED = "embeddings are not used: no stage of the config uses appearance"
+EMBEDDING_MISSING = "embeddings must be given: a stage of the config uses appearance"
+EMBEDDING_RAGGED = "embeddings must be an array with the same number of values in every row"
 
 MIN_SIZE = 0.01  # pixels
 MAX_COORDINATE = 1e6  # pixels
@@ -55,8 +68,11 @@ DIRECTION_FLOOR = 1000  # a pair's value after a direction is at least its simil
 SMALLEST_POSITIVE = float(np.nextafter(np.float32(0), np.float32(1)))  # as the engine's floor
 HIGHEST_MIN_SIMILARITY = 1 - 2**-24  # the largest float32 below 1
 
-# Detection bits, state bits, terms, min_similarity, its step per tenfold, preferences.
-Stage = tuple[int, int, list[tuple[int, float]], float, float, list[tuple[float, int, float]]]
+# Detection bits, state bits, terms, min_similarity, its step per tenfold, preferences
+# as (kind, a, b, c).
+Stage = tuple[
+    int, int, list[tuple[int, float]], float, float, list[tuple[int, float, float, float]]
+]
 
 
 @dataclass
@@ -97,6 +113,7 @@ class Track:
     observations: list[Observation]
     filter_at_last: tuple[FloatArray, FloatArray]
     misses: int = 0  # tracked frames since o[0]
+    vector: FloatArray | None = None  # the appearance memory e: unit length, or None
 
     def box(self) -> FloatArray:
         """``[x1, y1, x2, y2]``."""
@@ -292,8 +309,14 @@ class ReferenceEngine:
         edge_margin: float,
         edge_unseen_s: float,
         image_size: tuple[float, float] | None = None,
+        appearance: tuple[float, bool] | None = None,
+        fade_s: float = 0.0,
+        fade_to: float = 0.5,
     ) -> None:
-        """Start with no tracks and no time."""
+        """Start with no tracks and no time. ``appearance`` is ``(keep, by_score)``.
+
+        ``fade_s`` and ``fade_to`` are those of ``Lifecycle``; 0 seconds turns fading off.
+        """
         self.strong = float(np.float32(strong))
         self.weak = float(np.float32(weak))
         self.new_track = float(np.float32(new_track))
@@ -312,6 +335,14 @@ class ReferenceEngine:
         self.edge_margin = edge_margin
         self.edge_unseen_s = edge_unseen_s
         self.image_size = image_size
+        self.fade = (fade_s, fade_to) if fade_s > 0 else None
+        # The memory exists only if some stage prefers an appearance floor or bonus.
+        uses = any(kind != DIRECTION for stage in stages for kind, *_ in stage[5])
+        self.appearance = appearance if uses else None
+        self.dim: int | None = None  # embedding width, from the first accepted frame
+        # How often each rule applied, for the property test's report.
+        self.fired: Counter[str] = Counter()
+        self.vectors: list[FloatArray | None] = []  # unit vector of each input row, this frame
         self.confirm_hits = confirm_hits
         self.max_unseen_s = max_unseen_s
         self.max_tracks = max_tracks
@@ -335,12 +366,17 @@ class ReferenceEngine:
         self.limits = self.adapted_limits(0)  # those of the latest tracked frame
 
     def update(
-        self, dets: NDArray[np.float32], time: float, camera: npt.ArrayLike | None = None
+        self,
+        dets: NDArray[np.float32],
+        time: float,
+        camera: npt.ArrayLike | None = None,
+        embeddings: npt.ArrayLike | None = None,
     ) -> tuple[Any, ...]:
         """Track one frame of ``dets [N, 6]`` at ``time`` seconds.
 
         ``camera`` is the matrix ``[[a, b, tx], [c, d, ty]]`` from the frame of the
-        previous call to this one, or None.
+        previous call to this one, or None. ``embeddings`` is ``[N, D]``, one row per
+        detection, or None.
         """
         # Every check comes before any change: the time, then the camera, then the boxes.
         self.check_types(dets, time)
@@ -360,11 +396,13 @@ class ReferenceEngine:
         if not all(valid) and not self.drop_invalid:
             first = valid.index(False)
             raise ValueError(invalid_message(first, dets[first]))
+        vectors = self.embedding_vectors(embeddings, valid)
 
         # The frame is accepted.
         self.frames += 1
         self.invalid_boxes += valid.count(False)
         self.kept = None
+        self.vectors = vectors
         # Tracks have no time before the first frame, so they have nothing to move then.
         if motion is not None:
             self.move_camera(motion)
@@ -380,6 +418,15 @@ class ReferenceEngine:
         matches = self.match(rows, level)
         for t, i in matches.items():
             self.correct(self.tracks[t], rows[i], i, time)
+        for t, i in matches.items():
+            # Only strong detections change the memory, with the level in use this frame.
+            vector = self.vectors[i]
+            if vector is None:
+                continue
+            if rows[i, 4] > self.limits.strong:
+                self.remember(self.tracks[t], vector, float(rows[i, 4]))
+            else:
+                self.fired["weak match, memory kept"] += 1
         self.drop_unmatched(set(matches), time)
         used = set(matches.values())
         for i in sorted(level):
@@ -388,6 +435,102 @@ class ReferenceEngine:
 
         wanted = CONFIRMED | self.include
         return self.output([t for t in self.tracks if t.state & wanted], time)
+
+    def embedding_vectors(
+        self, embeddings: npt.ArrayLike | None, valid: list[bool]
+    ) -> list[FloatArray | None]:
+        """Check ``embeddings`` and return the unit vector of each valid row, or None.
+
+        Raises ValueError, and changes nothing, if they are not allowed. A frame without
+        detections takes ``[0, D]`` or an empty list.
+        """
+        count = len(valid)
+        if self.appearance is None:
+            if embeddings is not None:
+                raise ValueError(EMBEDDING_UNUSED)
+            return [None] * count
+        if embeddings is None:
+            if count:
+                raise ValueError(EMBEDDING_MISSING)
+            return []
+        matrix = self.embedding_matrix(embeddings, count)
+        if matrix is None or count == 0:
+            return []  # an empty list, or [0, D] for a frame without detections
+        vectors: list[FloatArray | None] = [None] * count
+        for i in range(count):
+            if not valid[i]:
+                continue  # a dropped detection takes its embedding with it
+            row = matrix[i]
+            if not np.isfinite(row).all():
+                bad = row[~np.isfinite(row)][0]
+                raise ValueError(f"embeddings must hold finite numbers, got {bad} in row {i}")
+            peak = float(np.abs(row).max())
+            if peak == 0:
+                self.fired["zero rows: no embedding"] += 1
+                continue  # a row of zeros means no embedding
+            unit = row / peak
+            vectors[i] = unit / np.linalg.norm(unit)
+        self.dim = matrix.shape[1]  # only now: every check has passed
+        return vectors
+
+    def embedding_matrix(self, embeddings: npt.ArrayLike, count: int) -> FloatArray | None:
+        """The embeddings as float64 ``[count, D]``, checked for shape and width.
+
+        None for an empty list. Raises ValueError, and changes nothing, if they are not allowed.
+        """
+        try:
+            # Too large for float32 is infinite, and refused by the caller.
+            with np.errstate(over="ignore"):
+                given = np.asarray(embeddings, dtype=np.float32)
+        except ValueError as error:  # ragged, or not numbers
+            raise ValueError(EMBEDDING_RAGGED) from error
+        if given.shape == (0,) and count == 0:
+            return None
+        matrix = given.astype(np.float64)
+        if matrix.ndim != 2 or matrix.shape[0] != count:
+            raise ValueError(
+                f"embeddings must be [N, D] with one row per detection, got {matrix.shape}"
+            )
+        width = matrix.shape[1]
+        if not 1 <= width <= MAX_EMBEDDING_WIDTH:
+            raise ValueError(
+                f"embeddings must have between 1 and {MAX_EMBEDDING_WIDTH} numbers per row, "
+                f"got {width}"
+            )
+        if self.dim is not None and width != self.dim:
+            raise ValueError(
+                f"embeddings must keep the width of the first frame until reset(), "
+                f"{self.dim}, got {width}"
+            )
+        return matrix
+
+    def remember(self, track: Track, vector: FloatArray, score: float) -> None:
+        """Update the memory ``e`` of a track with the embedding of a strong detection."""
+        assert self.appearance is not None
+        if track.vector is None:
+            self.fired["memory: first embedding"] += 1
+            track.vector = vector.copy()
+            return
+        keep, by_score = self.appearance
+        share = keep  # the weight of e
+        if by_score:
+            self.fired["memory: weight from the score"] += 1
+            strong = self.limits.strong
+            share = keep + (1 - keep) * (1 - (score - strong) / (1 - strong))
+        mixed = share * track.vector + (1 - share) * vector
+        length = float(np.linalg.norm(mixed))
+        if length < ZERO_LENGTH:
+            self.fired["memory: result of length 0, kept"] += 1
+            return  # e stays
+        self.fired["memory: mixed"] += 1
+        track.vector = mixed / length
+
+    def cosine(self, track: Track, index: int) -> float | None:
+        """The cosine of a track's memory and a detection's embedding, or None."""
+        vector = self.vectors[index]
+        if track.vector is None or vector is None:
+            return None
+        return float(track.vector @ vector)
 
     def check_types(self, dets: NDArray[np.float32], time: float) -> None:
         """Check the type and shape of the boxes, and that the time is finite."""
@@ -525,6 +668,41 @@ class ReferenceEngine:
         dets: list[int],
         terms: list[tuple[int, float]],
     ) -> FloatArray:
+        """The product of the terms for every pair, as ``[tracks, dets]``, then faded.
+
+        Fading comes after ``Score`` and before the minimum, the class check and the preferences.
+        """
+        result = self.product(tracks, rows, dets, terms)
+        if self.fade is not None:
+            result *= self.fade_factors(tracks)[:, None]
+        return result
+
+    def fade_factors(self, tracks: list[int]) -> FloatArray:
+        """The factor of each track: 1 unless it is lost when this frame begins.
+
+        A lost track gets ``max(exp(-unseen_s / fade_s), fade_to)``, where ``unseen_s`` is the
+        time of this frame minus the time of its last match. The factor is rounded to float32.
+        """
+        factors = np.ones(len(tracks))
+        if self.fade is None:
+            return factors
+        assert self.time is not None
+        fade_s, fade_to = self.fade
+        for a, t in enumerate(tracks):
+            track = self.tracks[t]
+            if track.state == LOST:
+                unseen_s = self.time - track.last_seen
+                factors[a] = float(np.float32(max(math.exp(-unseen_s / fade_s), fade_to)))
+                self.fired["fade: lost track in a stage"] += 1
+        return factors
+
+    def product(
+        self,
+        tracks: list[int],
+        rows: FloatArray,
+        dets: list[int],
+        terms: list[tuple[int, float]],
+    ) -> FloatArray:
         """The product of the terms for every pair, as ``[tracks, dets]``."""
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
@@ -548,19 +726,73 @@ class ReferenceEngine:
         rows: FloatArray,
         dets: list[int],
         similarity: FloatArray,
-        prefer: list[tuple[float, int, float]],
+        prefer: list[tuple[int, float, float, float]],
     ) -> FloatArray:
-        """What each pair counts in the assignment: its similarity, lowered by a direction."""
+        """What each pair counts in the assignment, in the order of the design.
+
+        The similarity, then the appearance floor, then the appearance bonus, then the
+        direction. Each step works on the value the step before left.
+        """
+        kinds = {kind: (a, b, c) for kind, a, b, c in prefer}
         values = similarity.copy()
-        for per_radian, steps, min_shift in prefer:  # Direction
+        if APPEARANCE_FLOOR in kinds:
+            max_distance, min_iou, _ = kinds[APPEARANCE_FLOOR]
+            for a, t in enumerate(tracks):
+                for b, i in enumerate(dets):
+                    cos = self.cosine(self.tracks[t], i)
+                    if cos is not None and 1 - cos < max_distance and similarity[a, b] > min_iou:
+                        raised = 1 - (1 - cos) / 2
+                        if raised > values[a, b]:
+                            self.fired["floor: raised a pair"] += 1
+                        values[a, b] = max(values[a, b], raised)
+        if APPEARANCE_BONUS in kinds:
+            weight, boost, _ = kinds[APPEARANCE_BONUS]
+            values = self.bonus(tracks, dets, values, weight, boost)
+        if DIRECTION in kinds:
+            per_radian, steps, min_shift = kinds[DIRECTION]
             for a, t in enumerate(tracks):
                 for b, i in enumerate(dets):
                     observations = self.tracks[t].observations
-                    turn = direction_angle(observations, rows[i, :4], steps, min_shift)
+                    turn = direction_angle(observations, rows[i, :4], int(steps), min_shift)
                     value = values[a, b]
                     floor = max(value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
                     values[a, b] = max(value - per_radian * turn, floor)
         return values
+
+    def bonus(
+        self, tracks: list[int], dets: list[int], values: FloatArray, weight: float, boost: float
+    ) -> FloatArray:
+        """Add the appearance bonus to every pair that has a cosine.
+
+        The cosines of all pairs of the stage decide how clearly each track and each
+        detection stands out: the gap between its best and second best cosine, at most
+        ``boost``. With one candidate the gap is ``boost``.
+        """
+        cos = np.full((len(tracks), len(dets)), np.nan)
+        for a, t in enumerate(tracks):
+            for b, i in enumerate(dets):
+                value = self.cosine(self.tracks[t], i)
+                if value is not None:
+                    cos[a, b] = value
+        known = ~np.isnan(cos)
+
+        def gap(scores: FloatArray) -> float:
+            if scores.size == 0:
+                return 0.0
+            if scores.size == 1:
+                return boost
+            best, second = np.sort(scores)[-1], np.sort(scores)[-2]
+            return min(boost, float(best - second))
+
+        stand_out_track = np.array([gap(cos[a][known[a]]) for a in range(len(tracks))])
+        stand_out_det = np.array([gap(cos[known[:, b], b]) for b in range(len(dets))])
+        out = values.copy()
+        for ta, db in zip(*np.nonzero(known), strict=True):
+            share = (weight + (stand_out_track[ta] + stand_out_det[db]) / 2) * max(cos[ta, db], 0.0)
+            if share > 0:
+                self.fired["bonus: added to a pair"] += 1
+            out[ta, db] = values[ta, db] + share
+        return out
 
     def correct(self, track: Track, row: FloatArray, index: int, time: float) -> None:
         """Apply a matched detection to a track."""
@@ -681,6 +913,7 @@ class ReferenceEngine:
                 last_seen=time,
                 observations=[Observation(row[:4].copy(), time)],
                 filter_at_last=(x.copy(), p.copy()),
+                vector=None if (own := self.vectors[index]) is None else own.copy(),
             )
         )
         self.next_id += 1
@@ -705,6 +938,7 @@ class ReferenceEngine:
         self.tracks = []
         self.time = None
         self.kept = None
+        self.dim = None
 
     def stats(self) -> tuple[int, int, int, int, int, int, int]:
         """Frames, skipped, invalid, ignored, started, evicted and refused."""

@@ -90,7 +90,9 @@ def variants() -> dict[str, Config]:
     first, second = base.stages
     found = {"no direction": replace(base, stages=[replace(first, prefer=()), second])}
     for shift in SHIFTS:
-        direction = replace(first.prefer[0], min_shift=shift)
+        preference = first.prefer[0]
+        assert isinstance(preference, tracky.Direction)
+        direction = replace(preference, min_shift=shift)
         found[f"min_shift {shift:g}"] = replace(
             base, stages=[replace(first, prefer=[direction]), second]
         )

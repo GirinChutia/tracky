@@ -14,6 +14,9 @@ from typing import Any, Literal
 
 __all__ = [
     "BBSI",
+    "AppearanceBonus",
+    "AppearanceFloor",
+    "AppearanceMemory",
     "AverageVelocity",
     "Config",
     "ConfigError",
@@ -39,6 +42,9 @@ _MAX_COUNT = 1_000_000
 _MAX_STEPS = 30
 _MAX_PER_RADIAN = 10.0
 _MAX_SHIFT = 100.0
+_MAX_DISTANCE = 2.0  # a cosine distance, 1 - c for c from -1 to 1
+_MAX_WEIGHT = 10.0
+_MAX_BOOST = 2.0
 # Without overlap a BBSI is at most this, so only overlapping boxes are compared.
 _MIN_BBSI = 1 / 3
 
@@ -88,6 +94,15 @@ def _count(name: str, value: object, high: int = _MAX_COUNT) -> int:
 def _instance(name: str, value: object, kind: type) -> None:
     if not isinstance(value, kind):
         raise ConfigError(f"{name} must be a {kind.__name__}, got {value!r}")
+
+
+def uses_appearance(config: Config) -> bool:
+    """Whether some stage of ``config`` needs embeddings."""
+    return any(
+        isinstance(preference, AppearanceFloor | AppearanceBonus)
+        for stage in config.stages
+        for preference in stage.prefer
+    )
 
 
 def _sequence(name: str, value: object) -> tuple[Any, ...]:
@@ -254,6 +269,85 @@ class Direction:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AppearanceMemory:
+    """How each track remembers its appearance: one vector, updated from strong matches.
+
+    Only stages that prefer `AppearanceFloor` or `AppearanceBonus` use it. The vector
+    is the embedding that `Tracker.update` takes for each detection, scaled to length 1.
+    A detection with a zero row has none. Only strong detections are read, so zero rows for
+    the others are safe with the presets.
+    """
+
+    keep: float = 0.9
+    """The weight of the old memory against the new embedding, 0 to 1. The paper's value
+    for BoT-SORT is 0.9."""
+    by_score: bool = False
+    """True or False. If True, the score of a strong detection sets the weight: the old
+    memory keeps all of its weight at the strong level, and ``keep`` at score 1, so a
+    surer detection moves the memory further. From Deep OC-SORT, whose value is
+    ``keep=0.95``. False keeps ``keep`` for every match."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        keep = _number("AppearanceMemory.keep", self.keep, 0.0, 1.0)
+        _instance("AppearanceMemory.by_score", self.by_score, bool)
+        object.__setattr__(self, "keep", keep)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AppearanceFloor:
+    """A preference for pairs whose appearance is similar, used in ``Match.prefer``.
+
+    A pair counts at least ``1 - (1 - c) / 2``, where ``c`` is the cosine of the track's
+    memory and the detection's embedding, if its cosine distance ``1 - c`` is below
+    ``max_distance`` and its similarity is above ``min_iou``. It never changes which pairs
+    are allowed. From BoT-SORT, Eqs. 12 and 13.
+    """
+
+    max_distance: float = 0.25
+    """The cosine distance below which the floor applies, 0 to 2. The paper's value."""
+    min_iou: float = 0.5
+    """The similarity above which the floor applies, 0 to 1. The paper's value."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        distance = _number("AppearanceFloor.max_distance", self.max_distance, 0.0, _MAX_DISTANCE)
+        minimum = _number("AppearanceFloor.min_iou", self.min_iou, 0.0, 1.0, below_high=True)
+        object.__setattr__(self, "max_distance", distance)
+        object.__setattr__(self, "min_iou", minimum)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AppearanceBonus:
+    """A preference for a detection whose appearance stands out, used in ``Match.prefer``.
+
+    A pair's value grows by ``(weight + (zt + zd) / 2) * max(c, 0)``, where ``c`` is the
+    cosine of the track's memory and the detection's embedding. ``zt`` is how clearly the
+    track has one favourite detection: the gap between its best and second best cosine over
+    the detections of the stage, at most ``boost``. It raises every pair of the track, not
+    only the favourite. ``zd`` is the same for the detection over the tracks. The ``max`` is
+    ours: a negative cosine must not lower an allowed pair. It never changes which pairs are
+    allowed. From Deep OC-SORT, section 3.4.
+    """
+
+    weight: float = 0.75
+    """The constant part of the bonus, 0 to 10. The paper's value, for its MOT17 and
+    MOT20 settings."""
+    boost: float = 0.5
+    """The largest gap that counts, 0 to 2. The paper's value."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        weight = _number("AppearanceBonus.weight", self.weight, 0.0, _MAX_WEIGHT)
+        boost = _number("AppearanceBonus.boost", self.boost, 0.0, _MAX_BOOST)
+        object.__setattr__(self, "weight", weight)
+        object.__setattr__(self, "boost", boost)
+
+
+_PREFERENCES = (Direction, AppearanceFloor, AppearanceBonus)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Match:
     """One matching stage between the tracks and detections that earlier stages left."""
 
@@ -271,9 +365,10 @@ class Match:
     min_similarity_per_tenfold: float = 0.0
     """Added to ``min_similarity`` for every tenfold increase in the number of objects
     in the frame, -1 to 1. The result stays in the range above."""
-    prefer: Sequence[Direction] = ()
-    """What to prefer among the allowed pairs: nothing, or one `Direction`. Stored as
-    a tuple."""
+    prefer: Sequence[Direction | AppearanceFloor | AppearanceBonus] = ()
+    """What to prefer among the allowed pairs: any of one `Direction`, one
+    `AppearanceFloor` and one `AppearanceBonus`, in any order. The order they are applied
+    in is fixed. Stored as a tuple."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -303,9 +398,15 @@ class Match:
         )
         prefer = _sequence("Match.prefer", self.prefer)
         for i, preference in enumerate(prefer):
-            _instance(f"Match.prefer[{i}]", preference, Direction)
-        if len(prefer) > 1:
-            raise ConfigError(f"Match.prefer can hold only one Direction, got {len(prefer)}")
+            if not isinstance(preference, _PREFERENCES):
+                raise ConfigError(
+                    f"Match.prefer[{i}] must be a Direction, AppearanceFloor or "
+                    f"AppearanceBonus, got {preference!r}"
+                )
+        for kind in _PREFERENCES:
+            count = sum(isinstance(preference, kind) for preference in prefer)
+            if count > 1:
+                raise ConfigError(f"Match.prefer can hold only one {kind.__name__}, got {count}")
         object.__setattr__(self, "tracks", tuple(s for s in TRACK_STATES if s in tracks))
         object.__setattr__(self, "min_similarity", minimum)
         object.__setattr__(self, "min_similarity_per_tenfold", step)
@@ -331,6 +432,13 @@ class Lifecycle:
     `Tracker` needs ``image_size``."""
     edge_unseen_s: float = 1.0
     """``max_unseen_s`` for lost tracks near the edge. Seconds, at least 0."""
+    fade_s: float = 0.0
+    """Seconds over which a lost track fades. Its similarities are multiplied by
+    ``exp(-unseen_s / fade_s)``, where ``unseen_s`` is the time since its last match,
+    and by at least ``fade_to``. Seconds, at least 0; 0 turns fading off. See
+    `docs/config.md`."""
+    fade_to: float = 0.5
+    """The lowest factor of fading. 0 to 1; 1 turns fading off."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -344,6 +452,10 @@ class Lifecycle:
         edge_unseen = _number("Lifecycle.edge_unseen_s", self.edge_unseen_s, 0.0)
         object.__setattr__(self, "edge_margin", margin)
         object.__setattr__(self, "edge_unseen_s", edge_unseen)
+        fade = _number("Lifecycle.fade_s", self.fade_s, 0.0)
+        fade_to = _number("Lifecycle.fade_to", self.fade_to, 0.0, 1.0)
+        object.__setattr__(self, "fade_s", fade)
+        object.__setattr__(self, "fade_to", fade_to)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -426,6 +538,9 @@ class Config:
     """When tracks are confirmed and removed."""
     same_class: bool = True
     """True or False. If True, a track only matches detections of its own class."""
+    appearance: AppearanceMemory = field(default_factory=AppearanceMemory)
+    """How tracks remember their appearance. Only stages that prefer `AppearanceFloor` or
+    `AppearanceBonus` use it. Other configs must leave it at its default."""
 
     def __post_init__(self) -> None:
         """Check the values and how they fit together."""
@@ -442,9 +557,16 @@ class Config:
             )
         _instance("Config.lifecycle", self.lifecycle, Lifecycle)
         _instance("Config.same_class", self.same_class, bool)
+        _instance("Config.appearance", self.appearance, AppearanceMemory)
         object.__setattr__(self, "stages", stages)
         self._check_detections()
         self._check_track_states()
+        if self.appearance != AppearanceMemory() and not uses_appearance(self):
+            raise ConfigError(
+                "Config.appearance is set, but no stage prefers an AppearanceFloor or "
+                "AppearanceBonus, so nothing would read it. Remove it, or add one of them "
+                "to a Match.prefer"
+            )
 
     def _check_detections(self) -> None:
         has_weak_level = self.scores.weak < self.scores.strong

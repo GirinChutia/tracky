@@ -15,6 +15,9 @@ from typing import Any, TypeVar
 
 from tracky.config import (
     BBSI,
+    AppearanceBonus,
+    AppearanceFloor,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -34,8 +37,12 @@ SCHEMA = 1
 
 _Built = TypeVar("_Built")
 
-_TABLES = ("scores", "motion", "lifecycle")
-_PLAIN_TABLES: dict[str, type] = {"scores": ScoreLevels, "lifecycle": Lifecycle}
+_TABLES = ("scores", "motion", "lifecycle", "appearance")
+_PLAIN_TABLES: dict[str, type] = {
+    "scores": ScoreLevels,
+    "lifecycle": Lifecycle,
+    "appearance": AppearanceMemory,
+}
 # Blocks of which there are several kinds are tables with a "type".
 _MOTIONS: dict[str, type] = {
     "constant_velocity": ConstantVelocity,
@@ -43,7 +50,11 @@ _MOTIONS: dict[str, type] = {
     "stationary": Stationary,
 }
 _TERMS: dict[str, type] = {"iou": IoU, "bbsi": BBSI, "score": Score}
-_PREFERENCES: dict[str, type] = {"direction": Direction}
+_PREFERENCES: dict[str, type] = {
+    "direction": Direction,
+    "appearance_floor": AppearanceFloor,
+    "appearance_bonus": AppearanceBonus,
+}
 _LATER = ("per_class", "class_groups")
 
 
@@ -59,6 +70,7 @@ def to_dict(config: Config) -> dict[str, Any]:
         "scores": dataclasses.asdict(config.scores),
         "motion": _typed_dict(config.motion, _MOTIONS),
         "lifecycle": dataclasses.asdict(config.lifecycle),
+        "appearance": dataclasses.asdict(config.appearance),
         "stages": [
             {
                 "dets": stage.dets,

@@ -89,12 +89,14 @@ tracker = tracky.Tracker(config, fps=30)
 | `sort` | Bewley et al., "Simple Online and Realtime Tracking", 2016 |
 | `bytetrack` | Zhang et al., "ByteTrack: Multi-Object Tracking by Associating Every Detection Box", 2022 |
 | `ocsort` | Cao et al., "Observation-Centric SORT", 2023 |
+| `deepocsort` | Maggiolino et al., "Deep OC-SORT: Multi-Pedestrian Tracking by Adaptive Re-Identification", 2023 |
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
-| `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, without appearance |
+| `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
+| `tracky` | Ours, not published: `botsort` with fading of lost tracks, see [decision 0006](decisions/0006-tracky-preset.md) |
 
-All of them need only boxes, scores and classes. `botsort` also takes the camera's motion
-as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
+All of them need only boxes, scores and classes. `botsort` and `tracky` also take the camera's
+motion as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
 
 ### Which preset
 
@@ -103,7 +105,9 @@ more accurate on your video, so compare them there.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular problem yet | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
+| You have no particular tracker in mind, and your detector rarely misses an object | `tracky` | A track that lost its object no longer takes the detections of others so easily: 20 to 36% fewer id switches than `botsort` and `bytetrack` in our simulated tests, 22% fewer than `botsort` on MOT17 with its better detector | Ours, not a published method. With a detector that often misses objects it can be worse: on MOT17 with the weaker one, HOTA was 0.6 lower than `botsort` ([accuracy](accuracy.md#the-tracky-preset)) |
+| Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More id switches in crowds |
+| You want a published method | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
 | Objects stop, turn or change speed while hidden | `ocsort` | It also looks where a track was last seen, and it corrects the track's speed when the track is found again | One score level: detections at or below `min_score` are ignored |
 | The camera pans, zooms or turns | `botsort` with `camera=` | Tracks move with the camera before they are predicted | Without `camera=`, it is `bytetrack` with a higher bar for new tracks |
@@ -156,9 +160,17 @@ settings released by the ByteTrack authors.
 | `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
 | `same_class` | `True` | `True`, `False` | ours |
+| `appearance` | `False` | `True`, `False` | paper: the first stage prefers similar embeddings (3.3); needs `embeddings=` |
+| `appearance_distance` | 0.25 | 0 to 2 | paper, Eq. 12: a pair counts for appearance below this cosine distance |
+| `appearance_min_iou` | 0.5 | 0 to below 1 | paper, Eq. 13: and only above this similarity |
+| `appearance_keep` | 0.9 | 0 to 1 | paper: the weight of a track's old embedding against a new one |
 
-Two stages, as in `bytetrack`. The paper also matches appearance, which this preset does
-not use. The motion noise is [ours](motion-noise.md).
+The `appearance_` options have no effect without `appearance=True`, and passing one
+with another value is an error.
+
+Two stages, as in `bytetrack`. The motion noise is [ours](motion-noise.md). With
+`appearance=True` the first stage also prefers pairs whose embeddings are similar, and
+`update` then takes `embeddings=`. See [Appearance](#appearance).
 
 The camera's motion is not a tracker option. Pass it to `update` as `camera=`, as described in
 [Moving cameras](quickstart.md#moving-cameras). Without it, `botsort` is `bytetrack` with a
@@ -166,6 +178,41 @@ new track needing a score above 0.7 instead of 0.6, so the two differ only in ne
 
 `CameraMotion` has one option of its own, `size` (default 640): the longer side, in pixels,
 that its images are shrunk to before they are measured. It takes 64 to 4096.
+
+### `tracky`
+
+Ours, not a published method: `botsort` with one more rule. A lost track counts for less
+the longer it is unseen, down to `fade_to`. Most id switches happen when a track that lost
+its person takes the detection of someone who is still tracked, and this makes that less
+likely. The reasons and the tests are in [decision 0006](decisions/0006-tracky-preset.md).
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.6 | `weak_score` to 1 | paper |
+| `weak_score` | 0.1 | 0 to `strong_score` | ours |
+| `new_track_score` | 0.7 | `strong_score` to 1 | paper |
+| `min_iou` | 0.2 | 0 to below 1, both stages | paper for the first stage, ours for the second |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper; 3 is steadier, but drops 2 to 3% of the correct boxes in our tests |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
+| `fade_s` | 1.0 | 0 or more, seconds | ours, from our tests; 0 gives `botsort` |
+| `fade_to` | 0.5 | 0 to 1 | ours, from our tests |
+| `same_class` | `True` | `True`, `False` | ours |
+| `appearance` and its `appearance_` options | `False`, as in `botsort` | as in `botsort` | paper, as in `botsort` |
+
+The camera's motion is given to `update` as `camera=`, as with `botsort`.
+
+#### Limits
+
+- The tests used simulated detections: jitter, misses, partial, duplicate, merged and false
+  boxes, on MEVA annotations and on made-up crowds. On MOT17, run once afterwards, it did better than
+  `botsort` with the detector that misses few people and worse with the one that misses many:
+  see [accuracy](accuracy.md#the-tracky-preset).
+- At 10 frames per second on crowds, the rule was missed by 0.05 HOTA in the worst detector
+  quality.
+- With `max_unseen_s` of 3, people hidden for 2.5 s kept their id about half the time, against
+  91 to 100% without fading. Keep `max_unseen_s` at its default unless you need longer.
+- `new_track_score` of 0.7 instead of 0.6 costs 4 to 7% of the correct boxes in the simulation,
+  and gives fewer false tracks.
 
 ### `ocsort`
 
@@ -189,6 +236,27 @@ on.
 changing id. On made-up crowds, 0 gave about 3.2 times the id switches of the default 1,
 and `direction_weight=0` gave slightly fewer in total, so compare both on your own video
 (see [`benchmarks.direction_shift`](../benchmarks/README.md)).
+
+### `deepocsort`
+
+It is `ocsort` with appearance. The first stage also gives a bonus to pairs whose embeddings
+stand out, and each track's embedding is updated with a weight that depends on the score of the
+detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in the paper, and
+`update` needs `embeddings=`. See [Appearance](#appearance).
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `min_score` | 0.6 | 0 to 1 | OC-SORT, which Deep OC-SORT builds on |
+| `min_iou` | 0.3 | 0 to below 1, both stages | OC-SORT |
+| `direction_weight` | 0.2 | 0 to 10, 0 turns it off | OC-SORT |
+| `direction_steps` | 3 | 1 to 30 | OC-SORT |
+| `direction_min_shift` | 1.0 | 0 to 100 | ours, not OC-SORT's: 0 gives its rule |
+| `appearance_weight` | 0.75 | 0 to 10 | paper, its settings for the MOT benchmarks |
+| `appearance_boost` | 0.5 | 0 to 2 | paper |
+| `appearance_keep` | 0.95 | 0 to 1 | paper: the weight of the old embedding, before the score adapts it |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `same_class` | `True` | `True`, `False` | ours |
 
 ### `cbiou`
 
@@ -240,6 +308,75 @@ the size of your frames in pixels. Without it, you get a `ConfigError`. Pass
 ```python
 crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 ```
+
+## Appearance
+
+Appearance helps where boxes alone cannot tell people apart: people who cross each other.
+It chooses only among the pairs whose boxes already overlap enough, and a track is removed after
+`max_unseen_s`, so it does not find a person who reappears somewhere else. tracky does not compute embeddings. Pass one row of numbers for each
+detection, from any model you choose, to `update(..., embeddings=...)`. The
+[quickstart](quickstart.md#appearance) has an example.
+
+A config with appearance does three things:
+
+- It keeps one vector per track, its memory. Each strong detection that matches a track moves
+  the memory towards its embedding: `keep` is the weight of the old memory, and the rest is the
+  new embedding. Weak detections never change the memory. A row of zeros means "no embedding
+  for this detection".
+- It prefers some pairs in the first stage. `AppearanceFloor` (BoT-SORT, `botsort(appearance=True)`)
+  counts a pair with similar appearance at least as much as its similarity. `AppearanceBonus`
+  (Deep OC-SORT, `deepocsort`) raises a pair whose appearance stands out among the others.
+- It never changes which pairs may match. `min_similarity` still decides that. Appearance only
+  chooses among the pairs that are allowed.
+
+The rules are in [`docs/decisions/0005-appearance.md`](decisions/0005-appearance.md).
+
+Rules for the input. The embeddings have one row for each row of `dets`, in the same order, and
+the same number of values in every call until `reset()`, from 1 to 8192. Each row is scaled to
+length 1 inside tracky. A value that is not finite is an error that names `embeddings`, and nothing
+changes then. A config with appearance needs embeddings in every call with detections, and a
+config without it refuses them, so that a missing embedding never passes silently. A frame without
+detections takes `[0, D]` or an empty list, and nothing else. If you compute embeddings only for strong
+detections, give the others rows of zeros: with the presets only detections above `strong_score` (0.6)
+are read, so those rows are never used.
+
+Cost. Without appearance nothing is computed or stored. The floor compares only the pairs that
+overlap. The bonus needs every pair of the first stage, so its cost grows with the number of
+tracks times the number of detections, times the number of values per embedding. Computing the
+embeddings is usually the largest cost, and it is not counted here.
+
+Memory. Each track with a vector takes one of `D` numbers at 4 bytes: tracks x D x 4 bytes, so
+32 KB per track at `D` 8192, and removing a track frees its memory for the next one. A frame copies
+its embeddings, dets x D x 4 bytes, for the time of the call only.
+
+What it gained on made-up crowds. `python -m benchmarks.appearance` plays crowds of 40 people
+who cross and hide, for 300 frames, four crowds per noise level, with embeddings of 128 values
+whose noise is 0.3, 0.7 or 1.5 times the length of the object's look. ID switches:
+
+| ID switches | noise 0.3 | noise 0.7 | noise 1.5 | total |
+|---|---|---|---|---|
+| `botsort` | 248 | 248 | 248 | 744 |
+| `botsort` with appearance | 242 | 242 | 248 | 732 |
+| `ocsort` (`deepocsort` without appearance) | 258 | 258 | 258 | 774 |
+| `deepocsort` | 237 | 241 | 241 | 719 |
+
+On these crowds the gain is small: 2 % fewer switches for `botsort`, none at the highest noise,
+and 7 % fewer for `deepocsort`. These are made-up crowds. Real video has not been measured, so
+compare the two on your own video, counting ID switches with your own labels.
+
+Time of one update with 512 values per embedding, the median of 20 updates, on an Apple silicon Mac
+at a load of about 2. The embeddings are made before the time is taken:
+
+| Preset | 100 boxes | 500 boxes |
+|---|---|---|
+| `botsort` without appearance | 0.006 to 0.007 ms | 0.032 ms |
+| `botsort` with appearance | 0.039 ms | 0.19 ms |
+| `deepocsort` | 0.38 ms | 8.3 ms |
+
+Before the storage and the speed-up of the appearance steps, `botsort` with appearance took 0.07 ms
+and 0.36 ms, and `deepocsort` 0.42 ms and 9.0 ms. Removing a track used to move the `D` numbers of every
+later track. With 1,000 boxes and a full table, eviction took 31 ms at `D` 512 and 462 ms at `D` 8192,
+now 2.2 ms and 4.8 ms. The cost of `deepocsort` is in the bonus, which compares every pair.
 
 ## Compose your own stages
 
@@ -350,6 +487,7 @@ All types take keyword arguments and check them when created. A wrong value rais
 | `motion` | `ConstantVelocity`, `AverageVelocity`, `Stationary` | `ConstantVelocity()` | [how tracks move between frames](#motion-models) |
 | `lifecycle` | `Lifecycle` | `Lifecycle()` | when tracks are confirmed and removed |
 | `same_class` | `True`, `False` | `True` | a track only matches detections of its own class |
+| `appearance` | `AppearanceMemory` | `AppearanceMemory()` | how tracks keep their appearance; only stages that prefer an `AppearanceFloor` or `AppearanceBonus` use it, and other configs must leave it alone |
 
 If `scores.weak` is below `scores.strong`, or `scores.strong_per_tenfold` is above 0,
 at least one stage must take weak detections. A stage must also be able to find tracks: `tentative` exists only if
@@ -385,7 +523,7 @@ Weak detections can keep a track going but never start one.
 | `similarity` | `IoU()` or `BBSI()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
 | `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
-| `prefer` | nothing, or one `Direction` | `()` | which allowed pairs to prefer, by their direction |
+| `prefer` | up to one each of `Direction`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction or their appearance |
 
 | Term | Field | Unit and range | Default | Effect |
 |---|---|---|---|---|
@@ -425,6 +563,43 @@ switches against 3,125 with the default, and no more in any cell. `direction_wei
 | `steps` | matches, 1 to 30 | 3 | directions span more matches, so they are less noisy and follow turns later |
 | `min_shift` | sizes of the track's latest box, 0 to 100 | 1 | a shorter movement of the track or of the pair has no direction; 0 counts every movement, as the paper does |
 
+### `AppearanceMemory`
+
+Given as `Config(appearance=tracky.AppearanceMemory(keep=0.9))`. Used by the stages that prefer
+an appearance floor or bonus.
+
+| Field | Range | Default | Effect |
+|---|---|---|---|
+| `keep` | 0 to 1 | 0.9 | weight of the old memory against a new embedding; the paper's value for BoT-SORT |
+| `by_score` | `True`, `False` | `False` | if `True`, a strong detection's score sets the weight: the old memory keeps all of it at the strong level and `keep` at score 1. Deep OC-SORT uses this with `keep=0.95` |
+
+### `AppearanceFloor`
+
+Given as `Match(prefer=[tracky.AppearanceFloor()])`. It never changes which pairs are allowed.
+
+| Field | Range | Default | Effect |
+|---|---|---|---|
+| `max_distance` | 0 to 2 | 0.25 | a pair counts for appearance if its cosine distance `1 - c` is below this |
+| `min_iou` | 0 to below 1 | 0.5 | and if its similarity is above this |
+
+A pair that qualifies counts at least `1 - (1 - c) / 2`, so a very similar appearance can make
+a modest overlap win. Both values are BoT-SORT's (its Eqs. 12 and 13).
+
+### `AppearanceBonus`
+
+Given as `Match(prefer=[tracky.AppearanceBonus()])`. It never changes which pairs are allowed.
+
+| Field | Range | Default | Effect |
+|---|---|---|---|
+| `weight` | 0 to 10 | 0.75 | the constant part of the bonus |
+| `boost` | 0 to 2 | 0.5 | the largest gap in appearance that counts |
+
+A pair grows by `(weight + (zt + zd) / 2) * max(c, 0)`. `zt` is the gap between the track's best and
+second best cosine over the detections, at most `boost`: how clearly the track has one favourite. It
+raises every pair of the track, not only the favourite pair. `zd` is the same for the detection over
+the tracks. Both values are Deep OC-SORT's (section 3.4, for its MOT benchmark settings). The `max(c, 0)`
+is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an allowed pair.
+
 ### `Lifecycle`
 
 | Field | Unit and range | Default | Effect |
@@ -434,6 +609,8 @@ switches against 3,125 with the default, and no more in any cell. `direction_wei
 | `max_tracks` | tracks, 1 to 1,000,000 | 1000 | the most tracks held at once; when full, the longest unseen lost track makes room, or the new track is refused |
 | `edge_margin` | fraction of the image, 0 to below 0.5 | 0.0 (off) | width of the border in which `edge_unseen_s` applies |
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
+| `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; needs `max_unseen_s` above 0 |
+| `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. See [`tracky`](#tracky) |
 
 The edge settings help when a new object takes the id of one that just left the
 picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge
@@ -499,6 +676,9 @@ These change input and output, not tracking, so they are not saved in a config.
 | `on_bad_time` | `"raise"`, `"skip"` | `"raise"` | what to do with a timestamp that does not advance |
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
 | `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort` |
+
+`update(dets, ..., embeddings=None)` takes the embeddings of the appearance rules, one row per
+detection. See [Appearance](#appearance).
 
 ## Save and load
 

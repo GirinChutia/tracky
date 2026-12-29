@@ -1,18 +1,17 @@
 """Camera motion: checks and converts input, and runs the native estimator."""
 
 import operator
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
 from tracky import _core
+from tracky._boxes import checked_boxes
 
 __all__ = ["CameraMotion"]
 
 _MIN_SIZE = 64
 _MAX_SIZE = 4096
-_BOX_KINDS = "fiu"
 
 
 class CameraMotion:
@@ -83,7 +82,7 @@ class CameraMotion:
                 after shrinking. Nothing changes then.
             RuntimeError: another thread is inside this estimator.
         """
-        matrix, ok = self._native.update(_image(image), _boxes(boxes))
+        matrix, ok = self._native.update(_image(image), checked_boxes(boxes))
         self._ok = ok
         return matrix
 
@@ -102,26 +101,3 @@ def _image(value: npt.ArrayLike) -> npt.NDArray[np.uint8]:
     raise ValueError(
         f"image must have shape [height, width] or [height, width, 3], got {array.shape}"
     )
-
-
-def _boxes(value: npt.ArrayLike | None) -> npt.NDArray[np.float64]:
-    if value is None:
-        return np.zeros((0, 4), dtype=np.float64)
-    array: Any = np.asarray(value)
-    if array.dtype.kind not in _BOX_KINDS:
-        raise ValueError(f"boxes must hold numbers, got dtype {array.dtype}")
-    if array.shape == (0,):
-        array = array.reshape(0, 4)
-    if array.ndim != 2 or array.shape[1] != 4:
-        raise ValueError(f"boxes must have shape [N, 4], got {array.shape}")
-    boxes = np.ascontiguousarray(array, dtype=np.float64)
-    if not np.isfinite(boxes).all():
-        raise ValueError("boxes must be finite: x1, y1, x2, y2 with no NaN or infinity")
-    reversed_box = (boxes[:, 2] < boxes[:, 0]) | (boxes[:, 3] < boxes[:, 1])
-    if reversed_box.any():
-        row = int(np.argmax(reversed_box))
-        raise ValueError(
-            f"boxes[{row}] has x2 < x1 or y2 < y1: {boxes[row].tolist()}. Give x1, y1, x2, y2, "
-            "the top left and bottom right corners, not x, y, w, h"
-        )
-    return boxes

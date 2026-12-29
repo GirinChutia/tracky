@@ -11,7 +11,7 @@ tracky, and it is imported only here.
 Each sequence is tracked at the default settings of ``botsort``, ``bytetrack`` and
 ``ocsort``, and with ``CameraMotion()`` on every frame, given the boxes of all of its
 detections. The results go to ``RESULTS/TRACKER/SEQUENCE.txt`` for the trackers
-``botsort``, ``botsort+camera``, ``bytetrack+camera`` and ``ocsort+camera``. Score them with
+``botsort`` and one ``PRESET+camera`` for each tracker below. Score them with
 ``python -m benchmarks.accuracy score DATASET RESULTS --detector SDP --tracker botsort+camera``.
 """
 
@@ -40,6 +40,7 @@ TRACKERS: tuple[tuple[str, str, bool], ...] = (
     ("botsort+camera", "botsort", True),
     ("bytetrack+camera", "bytetrack", True),
     ("ocsort+camera", "ocsort", True),
+    ("tracky+camera", "tracky", True),
 )
 
 

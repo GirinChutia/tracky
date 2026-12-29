@@ -27,6 +27,8 @@ def test_every_value_is_shown() -> None:
         "replay_gaps",
         "edge_margin",
         "edge_unseen_s",
+        "fade_s",
+        "fade_to",
         "min_similarity_per_tenfold",
         "prefer",
     }

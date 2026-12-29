@@ -276,7 +276,7 @@ def test_unknown_option_message() -> None:
 
 
 def test_unknown_preset() -> None:
-    allowed = "botsort, bytetrack, cbiou, ocsort, sfsort, sort"
+    allowed = "botsort, bytetrack, cbiou, deepocsort, ocsort, sfsort, sort, tracky"
     with pytest.raises(ConfigError, match=rf"unknown preset 'deepsort'\. Allowed: {allowed}"):
         Tracker("deepsort")
 

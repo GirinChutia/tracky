@@ -24,7 +24,7 @@ def match(
     minimum: float,
     *,
     step: float = 0.0,
-    prefer: tuple[tuple[float, int, float], ...] = (),
+    prefer: tuple[tuple[int, float, float, float], ...] = (),
 ) -> tuple[Any, ...]:
     """A stage of the native interface."""
     return (dets, tracks, terms, minimum, step, list(prefer))
@@ -709,7 +709,7 @@ def test_direction_angle_scales_x_by_width_and_y_by_height(
 def test_direction_in_the_assignment(per_radian: float, minimum: float, owner: int) -> None:
     # Both tracks move right; o[0] is at 10 and 40. The detection at 26 has IoU
     # 84 / 116 with track 1, onward for it, and 86 / 114 with track 2, backward.
-    prefer = ((per_radian, 1, 0.0),)
+    prefer = ((0, per_radian, 1.0, 0.0),)  # (Direction, per_radian, steps, min_shift)
     stages = one_stage(minimum=minimum, prefer=prefer)
     subject = engine(motion=STATIONARY, stages=stages, max_unseen_s=100)
     step(subject, 0, box(0), box(30))
@@ -830,7 +830,7 @@ def test_no_detections_with_every_new_block() -> None:
         strong_per_tenfold=-0.1,
         new_track_per_tenfold=0.1,
         stages=[
-            match(STRONG, ALL, BBSI, 0.5, step=0.05, prefer=((0.2, 3, 0.0),)),
+            match(STRONG, ALL, BBSI, 0.5, step=0.05, prefer=((0, 0.2, 3.0, 0.0),)),
             match(ANY, ALL, LAST_SEEN, 0.3),
         ],
     )

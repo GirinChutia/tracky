@@ -28,7 +28,8 @@ mod stage;
 pub use camera::CameraInput;
 pub use engine::{Engine, Frame, Options, Output, Stats};
 pub use error::Error;
+pub use input::EmbeddingInput;
 pub use plan::{
-    ConstantVelocity, Direction, Lifecycle, Motion, Plan, ScoreLevels, Spec, Stage, Term, dets,
-    states,
+    AppearanceBonus, AppearanceFloor, ConstantVelocity, Direction, Lifecycle, Memory, Motion, Plan,
+    ScoreLevels, Spec, Stage, Term, dets, states,
 };

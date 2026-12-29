@@ -22,6 +22,8 @@ them with this table.
 | `sfsort` | FRCNN | 46.9 | 44.8 | 49.2 | 49.3 | 53.2 | 764 |
 | `sort` | SDP | 47.9 | 54.1 | 42.6 | 61.7 | 53.9 | 1,870 |
 | `sort` | FRCNN | 45.2 | 44.7 | 45.9 | 48.7 | 51.2 | 865 |
+| `tracky` | SDP | 54.2 | 55.3 | 53.3 | 64.1 | 64.0 | 1,058 |
+| `tracky` | FRCNN | 47.8 | 45.4 | 50.6 | 49.5 | 54.7 | 844 |
 
 Higher is better, except for ID switches. HOTA weighs finding objects (DetA) and
 keeping their ids (AssA) equally. The third set of MOT17 detections, DPM, is left
@@ -39,10 +41,12 @@ and it was run once. Each camera row is the tracker of its name with `camera=`:
 | `botsort` + camera | SDP | 55.2 | 55.2 | 55.3 | 64.2 | 66.0 | 979 |
 | `bytetrack` + camera | SDP | 55.0 | 55.3 | 54.8 | 64.2 | 65.6 | 1,094 |
 | `ocsort` + camera | SDP | 54.9 | 54.8 | 55.2 | 63.7 | 65.6 | 1,105 |
+| `tracky` + camera | SDP | 55.4 | 55.4 | 55.5 | 64.4 | 66.1 | 765 |
 | `botsort` | FRCNN | 48.0 | 45.5 | 50.9 | 49.4 | 54.8 | 927 |
 | `botsort` + camera | FRCNN | 49.2 | 45.5 | 53.4 | 49.7 | 56.8 | 595 |
 | `bytetrack` + camera | FRCNN | 49.1 | 45.5 | 53.1 | 49.7 | 56.6 | 625 |
 | `ocsort` + camera | FRCNN | 48.9 | 45.2 | 53.0 | 49.5 | 56.4 | 600 |
+| `tracky` + camera | FRCNN | 48.6 | 45.5 | 52.2 | 49.8 | 56.2 | 554 |
 
 The gain comes from the four videos with a moving camera, MOT17-05, -10, -11 and -13. HOTA
 of `botsort` with SDP went from 52.0 to 51.9 on -05, from 40.8 to 51.4 on -10, from 57.8 to 58.0
@@ -53,6 +57,17 @@ change by at most 0.1.
 The measurement gave up in at most 11 of the 837 frames of one video. It needs the MOT17
 images, not only the labels: [`benchmarks/camera_accuracy.py`](../benchmarks/camera_accuracy.py)
 reads them.
+
+## The `tracky` preset
+
+`tracky` was run once, with settings chosen on simulated detections beforehand
+([decision 0006](decisions/0006-tracky-preset.md)). With camera motion and SDP it switches
+ids 22% less often than `botsort`, at a slightly higher HOTA. With FRCNN it is 7% less often,
+but HOTA is 0.6 lower. FRCNN misses more people, so tracks are unseen more often, and a track that
+has faded is harder to find again. Nothing was changed because of these scores.
+
+MOT17 did play a part before: we found the cause of the id switches by looking at where
+`botsort` fails on these videos. The remedy and its values were then chosen without them.
 
 ## MOT17 and the defaults
 

@@ -8,8 +8,9 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
-    CameraInput, ConstantVelocity, Direction, Engine, Error, Lifecycle, Motion, Options, Output,
-    Plan, ScoreLevels, Spec, Stage, Term,
+    AppearanceBonus, AppearanceFloor, CameraInput, ConstantVelocity, Direction, EmbeddingInput,
+    Engine, Error, Lifecycle, Memory, Motion, Options, Output, Plan, ScoreLevels, Spec, Stage,
+    Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -18,10 +19,28 @@ use tracky_engine::{
 /// milliseconds. From this size a frame takes about 0.1 ms or more, and it is
 /// worth letting other threads run.
 const DETACH_FROM: usize = 1000;
+/// The same from the appearance work of a frame, counted as numbers: (tracks plus detections)
+/// times the numbers per embedding. Copying and scaling the embeddings and mixing the memories
+/// take about 0.4 ns per number, so 1 << 18 numbers take about 0.1 ms, as much as
+/// `DETACH_FROM` boxes without appearance.
+const DETACH_NUMBERS: usize = 1 << 18;
+/// The appearance bonus compares every pair of a stage, counted as tracks times detections
+/// times the numbers per embedding. A pair takes one dot product, about 0.07 ns per number,
+/// so 1.5 million of them take about 0.1 ms.
+const DETACH_PAIRS: usize = 1_500_000;
 
 /// `(detection bits, track-state bits, [(term, parameter)], min_similarity,
-/// min_similarity_per_tenfold, [(per_radian, steps, min_shift)])`.
-type StageTuple = (i64, i64, Vec<(i64, f32)>, f32, f32, Vec<(f32, i64, f32)>);
+/// min_similarity_per_tenfold, [(kind, a, b, c)])`. A preference is a `Direction`
+/// `(0, per_radian, steps, min_shift)`, an `AppearanceFloor` `(1, max_distance,
+/// min_iou, 0)` or an `AppearanceBonus` `(2, weight, boost, 0)`.
+type StageTuple = (
+    i64,
+    i64,
+    Vec<(i64, f32)>,
+    f32,
+    f32,
+    Vec<(i64, f64, f64, f64)>,
+);
 
 type OutputTuple<'py> = (
     Bound<'py, PyArray1<i64>>,
@@ -81,7 +100,62 @@ fn motion((model, parameters): (i64, Vec<f32>), replay_gaps: bool) -> PyResult<M
     })
 }
 
+/// Whole number of steps, as a count. The plan checks the range.
+fn steps(value: f64, name: &str) -> PyResult<u32> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "{name} must be a whole number, got {value}"
+        )));
+    }
+    Ok(value.clamp(0.0, 1e6) as u32)
+}
+
+/// The preferences of one stage, sorted by kind. At most one of each.
+fn preferences(
+    stage: usize,
+    list: Vec<(i64, f64, f64, f64)>,
+) -> PyResult<(
+    Vec<Direction>,
+    Option<AppearanceFloor>,
+    Option<AppearanceBonus>,
+)> {
+    let (mut direction, mut floor, mut bonus) = (Vec::new(), None, None);
+    for (kind, a, b, c) in list {
+        let duplicate = |name: &str| {
+            PyValueError::new_err(format!(
+                "stages[{stage}].prefer may hold at most one {name}"
+            ))
+        };
+        match kind {
+            0 => direction.push(Direction {
+                per_radian: a as f32,
+                steps: steps(b, "Direction.steps")?,
+                min_shift: c as f32,
+            }),
+            1 if floor.is_none() => {
+                floor = Some(AppearanceFloor {
+                    max_distance: a as f32,
+                    min_iou: b as f32,
+                });
+            }
+            2 if bonus.is_none() => {
+                bonus = Some(AppearanceBonus {
+                    weight: a as f32,
+                    boost: b as f32,
+                });
+            }
+            1 => return Err(duplicate("AppearanceFloor")),
+            2 => return Err(duplicate("AppearanceBonus")),
+            _ => {
+                return Err(PyValueError::new_err(format!("unknown preference {kind}")));
+            }
+        }
+    }
+    Ok((direction, floor, bonus))
+}
+
 fn stage(
+    stage_index: usize,
     (dets, tracks, terms, min_similarity, min_similarity_per_tenfold, prefer): StageTuple,
 ) -> PyResult<Stage> {
     let similarity = terms
@@ -96,24 +170,22 @@ fn stage(
             ))),
         })
         .collect::<PyResult<_>>()?;
+    let (prefer, floor, bonus) = preferences(stage_index, prefer)?;
     Ok(Stage {
         dets: integer(dets, "stage dets")?,
         tracks: integer(tracks, "stage tracks")?,
         similarity,
         min_similarity,
         min_similarity_per_tenfold,
-        prefer: prefer
-            .into_iter()
-            .map(|(per_radian, steps, min_shift)| {
-                Ok(Direction {
-                    per_radian,
-                    steps: integer(steps, "Direction.steps")?,
-                    min_shift,
-                })
-            })
-            .collect::<PyResult<_>>()?,
+        prefer,
+        floor,
+        bonus,
     })
 }
+
+/// A track id and its appearance memory, if it has one.
+#[cfg(feature = "testing")]
+type MemoryRow<'py> = (i64, Option<Bound<'py, PyArray1<f32>>>);
 
 /// One tracking engine. It serves one stream, so a call made while another
 /// thread is inside it raises `RuntimeError`.
@@ -122,6 +194,8 @@ pub struct PyEngine {
     stream: Mutex<Stream>,
     /// Frames per second, if frames are timed by counting them.
     fps: Option<f64>,
+    /// Whether a stage prefers the appearance bonus, which compares every pair of a stage.
+    bonus: bool,
 }
 
 /// Everything that changes from frame to frame, behind one lock.
@@ -152,8 +226,8 @@ impl PyEngine {
     #[new]
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
         motion, replay_gaps, stages, confirm_hits, max_unseen_s, max_tracks, edge_margin,
-        edge_unseen_s, same_class, include, drop_invalid, skip_bad_time, image_size=None,
-        fps=None))]
+        edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid, skip_bad_time,
+        image_size=None, fps=None, appearance=None))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -169,13 +243,20 @@ impl PyEngine {
         max_tracks: i64,
         edge_margin: f64,
         edge_unseen_s: f64,
+        fade_s: f64,
+        fade_to: f32,
         same_class: bool,
         include: i64,
         drop_invalid: bool,
         skip_bad_time: bool,
         image_size: Option<(f64, f64)>,
         fps: Option<f64>,
+        appearance: Option<(f32, bool)>,
     ) -> PyResult<Self> {
+        // Kind 2 of a preference is the appearance bonus.
+        let bonus = stages
+            .iter()
+            .any(|stage| stage.5.iter().any(|&(kind, ..)| kind == 2));
         let spec = Spec {
             scores: ScoreLevels {
                 strong,
@@ -185,16 +266,23 @@ impl PyEngine {
                 new_track_per_tenfold,
             },
             motion: self::motion(motion, replay_gaps)?,
-            stages: stages.into_iter().map(stage).collect::<PyResult<_>>()?,
+            stages: stages
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| stage(i, s))
+                .collect::<PyResult<_>>()?,
             lifecycle: Lifecycle {
                 confirm_hits: integer(confirm_hits, "confirm_hits")?,
                 max_unseen_s,
                 max_tracks: integer(max_tracks, "max_tracks")?,
                 edge_margin,
                 edge_unseen_s,
+                fade_s,
+                fade_to,
             },
             same_class,
             image_size,
+            memory: appearance.map(|(keep, by_score)| Memory { keep, by_score }),
         };
         let options = Options {
             include: integer(include, "include")?,
@@ -206,19 +294,21 @@ impl PyEngine {
         Ok(Self {
             stream: Mutex::new(Stream { engine, frame: 0 }),
             fps,
+            bonus,
         })
     }
 
     /// Track one frame of `[N, 6]` detections at `time` seconds, which must be
     /// given exactly if the engine has no `fps`. `camera` is the `[2, 3]` matrix from
-    /// the previous call to this one, or None.
-    #[pyo3(signature = (dets, time, camera=None))]
+    /// the previous call to this one, or None. `embeddings` is `[N, D]`, or None.
+    #[pyo3(signature = (dets, time, camera=None, embeddings=None))]
     fn update<'py>(
         &self,
         py: Python<'py>,
         dets: PyReadonlyArrayDyn<'py, f32>,
         time: Option<f64>,
         camera: Option<PyReadonlyArrayDyn<'py, f64>>,
+        embeddings: Option<PyReadonlyArrayDyn<'py, f32>>,
     ) -> PyResult<OutputTuple<'py>> {
         let shape = dets.shape();
         if shape.len() != 2 || shape[1] != 6 {
@@ -258,7 +348,9 @@ impl PyEngine {
                 ));
             }
         };
-        let size = engine.tracks().len() + dets.shape()[0];
+        let dets_count = dets.shape()[0];
+        let tracks = engine.tracks().len();
+        let size = tracks + dets_count;
         // The shape is checked by the engine, after the time, so a frame with a bad
         // time reports the time. Any memory layout is read in order.
         let (shape, values) = match &camera {
@@ -277,8 +369,37 @@ impl PyEngine {
             shape: &shape,
             values: &values,
         });
+        // Same as the detections: rows in order, in aligned memory.
+        let copied;
+        let embeddings = match &embeddings {
+            Some(array) if !(array.is_c_contiguous() && array.data().is_aligned()) => {
+                copied = array
+                    .call_method0("copy")?
+                    .cast::<PyArrayDyn<f32>>()?
+                    .readonly();
+                Some(&copied)
+            }
+            other => other.as_ref(),
+        };
+        let embedding_input = match embeddings {
+            None => None,
+            Some(array) => {
+                let shape = array.shape();
+                if shape.len() != 2 {
+                    return Err(PyValueError::new_err(format!(
+                        "embeddings must be [N, D], got shape {shape:?}"
+                    )));
+                }
+                Some(EmbeddingInput {
+                    dim: shape[1],
+                    values: array.as_slice()?,
+                })
+            }
+        };
+        // The numbers per embedding, for the work of the frame.
+        let width = embedding_input.map_or(0, |input| input.dim);
         let frame = engine
-            .load(dets.as_slice()?, time, input)
+            .load(dets.as_slice()?, time, input, embedding_input)
             .map_err(value_error)?;
         *count += 1;
         // The array is read; other threads may now change it.
@@ -286,7 +407,13 @@ impl PyEngine {
         let Some(frame) = frame else {
             return arrays(py, &Output::default());
         };
-        let out = if size >= DETACH_FROM {
+        // The lock is kept for small frames, where taking it back from another thread would
+        // cost more than the frame. Large appearance work releases it too.
+        let detach = size >= DETACH_FROM
+            || size.saturating_mul(width) >= DETACH_NUMBERS
+            || (self.bonus
+                && tracks.saturating_mul(dets_count).saturating_mul(width) >= DETACH_PAIRS);
+        let out = if detach {
             py.detach(|| frame.run())
         } else {
             frame.run()
@@ -300,6 +427,21 @@ impl PyEngine {
         stream.engine.reset();
         stream.frame = 0;
         Ok(())
+    }
+
+    /// The appearance memory of each track in row order, for the Python tests only:
+    /// `(id, vector)`, with `None` for a track that has none.
+    #[cfg(feature = "testing")]
+    fn _memory<'py>(&self, py: Python<'py>) -> PyResult<Vec<MemoryRow<'py>>> {
+        let stream = self.lock()?;
+        let tracks = stream.engine.tracks();
+        let memory = tracks.appearance();
+        Ok((0..tracks.len())
+            .map(|row| {
+                let vector = memory.row(row).map(|v| PyArray1::from_slice(py, v));
+                (tracks.id()[row], vector)
+            })
+            .collect())
     }
 
     /// `(frames, skipped_frames, invalid_boxes, ignored_boxes, tracks_started,

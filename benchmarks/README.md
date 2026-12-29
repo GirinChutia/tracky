@@ -106,6 +106,9 @@ defaults](../docs/motion-noise.md).
 `benchmarks.direction_shift` counts the ID switches of `ocsort` with and without the
 minimum shift of its direction, on made-up crowds; see
 [decision 0003](../docs/decisions/0003-motion-trackers.md#one-departure-from-a-paper).
+`benchmarks.appearance` counts the ID switches of `botsort` and `deepocsort` with and without
+appearance on made-up crowds with noisy embeddings, and times one update with 512 numbers per
+embedding; see [Appearance](../docs/config.md#appearance).
 
 ## Plug in a tracker
 

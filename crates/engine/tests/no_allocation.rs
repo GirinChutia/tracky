@@ -10,7 +10,10 @@ use std::cell::Cell;
 use std::hint::black_box;
 
 use common::{KALMAN, Matrix, scene, spec, stage, with_options};
-use tracky_engine::{ConstantVelocity, Direction, Motion, Options, Spec, Term, dets, states};
+use tracky_engine::{
+    AppearanceBonus, AppearanceFloor, ConstantVelocity, Direction, EmbeddingInput, Memory, Motion,
+    Options, Spec, Term, dets, states,
+};
 
 thread_local! {
     /// Allocations made by this thread. Constant initialisers and no
@@ -104,7 +107,33 @@ fn frames_do_not_allocate_after_warm_up() {
     still.lifecycle.edge_unseen_s = 0.3;
     still.image_size = Some((900.0, 900.0));
 
-    for s in [base(), observed, averaged, still] {
+    // Appearance: a floor and a bonus in the first stage, with the memory by score and a
+    // direction, so that every per-stage buffer of appearance is used.
+    let mut appearing = base();
+    appearing.stages[0].floor = Some(AppearanceFloor {
+        max_distance: 0.25,
+        min_iou: 0.5,
+    });
+    appearing.stages[0].bonus = Some(AppearanceBonus {
+        weight: 0.75,
+        boost: 0.5,
+    });
+    appearing.stages[0].prefer = vec![Direction {
+        per_radian: 0.2,
+        steps: 3,
+        min_shift: 0.1,
+    }];
+    appearing.memory = Some(Memory {
+        keep: 0.95,
+        by_score: true,
+    });
+
+    // Fading of lost tracks, on the same stages as `base`.
+    let mut fading = base();
+    fading.lifecycle.fade_s = 0.5;
+    fading.lifecycle.fade_to = 0.3;
+
+    for s in [base(), observed, averaged, still, appearing, fading] {
         check(&s);
     }
 }
@@ -119,6 +148,21 @@ fn check(s: &Spec) {
     for rows in frames.iter_mut().step_by(5) {
         rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
     }
+    // Embeddings for every row, 8 numbers each, made before anything is measured.
+    let embeddings: Vec<Vec<f32>> = frames
+        .iter()
+        .map(|rows| {
+            (0..rows.len() / 6 * 8)
+                .map(|i| (i * 7 % 13) as f32 - 6.0)
+                .collect()
+        })
+        .collect();
+    let input = |f: usize| {
+        s.memory.map(|_| EmbeddingInput {
+            dim: 8,
+            values: &embeddings[f],
+        })
+    };
     let mut engine = with_options(s, options);
     // A camera on every frame: a pan, then a zoom on the second call, which is skipped
     // and keeps its matrix for the next frame.
@@ -131,9 +175,11 @@ fn check(s: &Spec) {
     for (f, rows) in frames.iter().enumerate() {
         let time = f as f64 / 30.0;
         engine
-            .update(rows, time, Some(pans[f % 2].input()))
+            .update(rows, time, Some(pans[f % 2].input()), input(f))
             .unwrap();
-        engine.update(rows, time, Some(zoom.input())).unwrap();
+        engine
+            .update(rows, time, Some(zoom.input()), input(f))
+            .unwrap();
     }
     engine.reset();
 
@@ -141,9 +187,11 @@ fn check(s: &Spec) {
         let time = f as f64 / 30.0;
         let before = allocations();
         engine
-            .update(rows, time, Some(pans[f % 2].input()))
+            .update(rows, time, Some(pans[f % 2].input()), input(f))
             .unwrap();
-        engine.update(rows, time, Some(zoom.input())).unwrap();
+        engine
+            .update(rows, time, Some(zoom.input()), input(f))
+            .unwrap();
         assert_eq!(allocations() - before, 0, "frame {f}");
     }
     let stats = engine.stats();

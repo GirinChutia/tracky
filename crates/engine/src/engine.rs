@@ -1,12 +1,13 @@
 //! The frame loop and the life cycle of tracks.
 
+use tracky_core::appearance::{Rows, Vectors, normalize};
 use tracky_core::boxes::Boxes;
 use tracky_core::tracks::{Affine, TrackState, Tracks};
 
 use crate::camera::{self, CameraInput};
 use crate::error::Error;
-use crate::input::{Detections, LARGEST_COORDINATE};
-use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Plan, dets, states};
+use crate::input::{Detections, EmbeddingInput, LARGEST_COORDINATE, MOST_WIDTH};
+use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Memory, Plan, dets, states};
 use crate::stage::{Matcher, Sides};
 
 /// Absorbs the rounding of frame times in `f64`, in seconds.
@@ -90,6 +91,8 @@ pub struct Engine {
     stats: Stats,
     dets: Detections,
     matcher: Matcher,
+    /// Appearance vector of each kept detection, empty if the frame has none.
+    det_vectors: Vectors,
     /// Predicted box of each track.
     boxes: Boxes,
     /// Last observed box of each track, if some stage compares with it.
@@ -156,6 +159,7 @@ impl Engine {
             stats: Stats::default(),
             dets: Detections::default(),
             matcher: Matcher::default(),
+            det_vectors: Vectors::default(),
             boxes: Boxes::default(),
             last_boxes: Boxes::default(),
             tenfolds: 0.0,
@@ -192,18 +196,20 @@ impl Engine {
     /// Check a frame and copy it in. `rows` holds
     /// `x1, y1, x2, y2, score, class_id` for each detection, and `time` is in
     /// seconds. `camera` maps the frame of the previous call to this one, or is
-    /// `None`. A frame whose time does not move forward is skipped: this returns
-    /// `None`, counts the skip, and keeps the camera for the next tracked frame.
+    /// `None`. `embeddings` has a row for each detection, or is `None`. A frame
+    /// whose time does not move forward is skipped: this returns `None`, counts the
+    /// skip, and keeps the camera for the next tracked frame.
     ///
     /// # Errors
     ///
     /// A rejected frame changes nothing. The checks come in this order: the time,
-    /// then the camera, then the detections.
+    /// then the camera, then the detections, then the embeddings.
     pub fn load(
         &mut self,
         rows: &[f32],
         time: f64,
         camera: Option<CameraInput<'_>>,
+        embeddings: Option<EmbeddingInput<'_>>,
     ) -> Result<Option<Frame<'_>>, Error> {
         if rows.len() % 6 != 0 {
             return Err(Error::Shape { values: rows.len() });
@@ -225,6 +231,7 @@ impl Engine {
             return Ok(None);
         }
         self.dets.read(rows, self.options.drop_invalid)?;
+        self.read_embeddings(embeddings, rows.len() / 6)?;
         Ok(Some(Frame {
             engine: self,
             time,
@@ -242,8 +249,9 @@ impl Engine {
         rows: &[f32],
         time: f64,
         camera: Option<CameraInput<'_>>,
+        embeddings: Option<EmbeddingInput<'_>>,
     ) -> Result<&Output, Error> {
-        if let Some(frame) = self.load(rows, time, camera)? {
+        if let Some(frame) = self.load(rows, time, camera, embeddings)? {
             frame.run();
         } else {
             self.out.clear();
@@ -251,14 +259,92 @@ impl Engine {
         Ok(&self.out)
     }
 
+    /// Check the embeddings of a frame whose detections have been read, copy those of the
+    /// kept detections into `det_vectors` and scale the copy to unit vectors. Changes
+    /// nothing if they are refused. `rows` is the number of rows given, before any were
+    /// dropped. A frame without detections needs `[0, D]` or no embeddings at all.
+    fn read_embeddings(
+        &mut self,
+        input: Option<EmbeddingInput<'_>>,
+        rows: usize,
+    ) -> Result<(), Error> {
+        if self.plan.memory.is_none() {
+            // Nothing reads them, so passing any is a mistake that is reported.
+            return match input {
+                Some(_) => Err(Error::EmbeddingsUnused),
+                None => Ok(()),
+            };
+        }
+        self.det_vectors.dim = 0;
+        let Some(input) = input else {
+            return if rows == 0 {
+                Ok(())
+            } else {
+                Err(Error::EmbeddingsMissing)
+            };
+        };
+        let width = input.dim;
+        if rows.checked_mul(width) != Some(input.values.len()) {
+            return Err(Error::EmbeddingRows {
+                rows,
+                values: input.values.len(),
+            });
+        }
+        if !(1..=MOST_WIDTH).contains(&width) {
+            return Err(Error::EmbeddingWidth { value: width });
+        }
+        let stored = self.tracks.appearance().dim();
+        if stored != 0 && width != stored {
+            return Err(Error::EmbeddingWidthChanged {
+                expected: stored,
+                got: width,
+            });
+        }
+        if rows == 0 {
+            return Ok(());
+        }
+        // The rows are copied first. The caller's array may be written by another thread
+        // until it is read, so the checks and the scaling work on the copy alone: what is
+        // checked is what is stored. The copy is kept only if every check passes.
+        let det = &mut self.det_vectors;
+        det.values.clear();
+        det.present.clear();
+        for i in 0..self.dets.len() {
+            let row = self.dets.source(i) as usize;
+            det.values
+                .extend_from_slice(&input.values[row * width..(row + 1) * width]);
+        }
+        // The common case is all finite, which a fold does without stopping early; only a
+        // failure looks for the row.
+        let finite = det.values.iter().fold(true, |ok, v| ok & v.is_finite());
+        if !finite {
+            for (i, values) in det.values.chunks_exact(width).enumerate() {
+                if let Some(&value) = values.iter().find(|v| !v.is_finite()) {
+                    return Err(Error::EmbeddingValue {
+                        row: self.dets.source(i) as usize,
+                        value,
+                    });
+                }
+            }
+        }
+        for values in det.values.chunks_exact_mut(width) {
+            det.present.push(normalize(values));
+        }
+        det.dim = width;
+        Ok(())
+    }
+
     fn step(&mut self, time: f64, camera: Option<Affine>) {
         self.stats.frames += 1;
         self.stats.invalid_boxes += self.dets.dropped as u64;
         self.kept = None;
+        if self.det_vectors.dim > 0 {
+            self.tracks.set_appearance_width(self.det_vectors.dim);
+        }
         self.predict(time, camera);
         self.time = Some(time);
         self.split_detections();
-        self.match_stages();
+        self.match_stages(time);
         self.apply_matches(time);
         self.remove_unseen(time);
         self.start_tracks(time);
@@ -340,7 +426,7 @@ impl Engine {
             as f32
     }
 
-    fn match_stages(&mut self) {
+    fn match_stages(&mut self, time: f64) {
         self.track_bits.clear();
         self.track_bits
             .extend(self.tracks.state().iter().map(|&s| 1 << s as u8));
@@ -361,13 +447,17 @@ impl Engine {
             det_score: &self.dets.score,
             det_class: &self.dets.class_id,
             check_class,
+            track_vectors: self.tracks.appearance(),
+            det_vectors: &self.det_vectors,
+            fade: self.plan.fade,
+            now: time,
         };
         for stage in &self.plan.stages {
             let min = self.minimum(stage);
             self.matcher.run(
                 stage,
                 min,
-                sides,
+                &sides,
                 &mut self.track_bits,
                 &mut self.det_bits,
                 &mut self.rows,
@@ -396,6 +486,9 @@ impl Engine {
             CompiledMotion::Average { steps } => self.tracks.follow(&self.rows, steps),
             CompiledMotion::Stationary => self.tracks.follow(&self.rows, 0),
         }
+        if let Some(memory) = self.plan.memory {
+            self.remember(memory);
+        }
         for (&row, &col) in self.rows.iter().zip(&self.cols) {
             let col = col as usize;
             self.tracks.set_match(
@@ -420,6 +513,29 @@ impl Engine {
             self.tracks.state_mut()[row] = state;
         }
         self.tracks.remember();
+    }
+
+    /// Mix the embeddings of this frame's strong matches into the memories of their
+    /// tracks. Weak detections never change a memory.
+    fn remember(&mut self, memory: Memory) {
+        let strong = self.strong();
+        for (&row, &col) in self.rows.iter().zip(&self.cols) {
+            let col = col as usize;
+            let score = self.dets.score[col];
+            if score <= strong || !self.det_vectors.present[col] {
+                continue;
+            }
+            let keep = memory.keep;
+            let share = if memory.by_score {
+                // At the strong level the old memory keeps all of its weight; at score
+                // 1 it keeps `keep`. Above the strong level `1 - strong` is positive.
+                keep + (1.0 - keep) * (1.0 - (score - strong) / (1.0 - strong))
+            } else {
+                keep
+            };
+            self.tracks
+                .mix_vector(row as usize, self.det_vectors.row(col), share);
+        }
     }
 
     /// Remove unmatched tentative tracks and tracks unseen for too long.
@@ -471,6 +587,10 @@ impl Engine {
                     self.plan.noise,
                 )
                 .expect("there is a free row");
+            // A new track takes the embedding of its detection.
+            if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
+                self.tracks.set_vector(row, self.det_vectors.row(i));
+            }
             if self.plan.lifecycle.confirm_hits == 1 {
                 self.tracks.state_mut()[row] = TrackState::Confirmed;
             }
