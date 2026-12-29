@@ -1,0 +1,147 @@
+# Status
+
+As of 2026-12-30. What is done, what we learned, what is next. The full roadmap is in
+[`PLAN.md`](PLAN.md), the reasons for each design in [`decisions/`](decisions/).
+
+**Priorities:** 1. build the package, 2. research and add new techniques.
+
+**In one paragraph:** tracky has eight trackers, camera motion and appearance matching, all on one
+Rust engine. Without camera motion it is at least 37 times faster than the other packages we could
+time. Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
+best one. Nothing is published yet.
+
+## Done
+
+### Trackers
+
+All are configs of the same engine, so their parts can be mixed.
+
+| Preset | Based on | Notes |
+|---|---|---|
+| `sort` | SORT, 2016 | removes a track at its first miss, as in the paper |
+| `bytetrack` | ByteTrack, 2022 | |
+| `ocsort` | OC-SORT, 2023 | the paper's direction rule is toned down, see "Learned" |
+| `cbiou` | C-BIoU, 2023 | |
+| `sfsort` | SFSORT, 2024 | needs `image_size` |
+| `botsort` | BoT-SORT, 2022 | appearance is optional |
+| `deepocsort` | Deep OC-SORT, 2023 | needs embeddings |
+| `tracky` | our own | `botsort` with fading trust in lost tracks |
+
+### Package
+
+- [x] Rust core and engine, Python API with type hints; NumPy is the only required dependency
+- [x] Configs that are checked strictly, saved as TOML or JSON, and explained by `explain()`
+- [x] Time in seconds, so dropped frames and changing frame rates are handled
+- [x] Camera motion: `update(..., camera=)` with any matrix, and `CameraMotion`, which measures it without OpenCV
+- [x] Appearance: `update(..., embeddings=)`, a memory per track, two matching rules
+- [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
+- [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models
+- [x] Release workflow for PyPI, prepared but never run
+- [x] Written from papers only, MIT or Apache-2.0, with sources in [`PROVENANCE.md`](../PROVENANCE.md)
+
+### How it is tested
+
+- A slow, plain Python version of the tracker, written from the design, has to agree with the Rust engine on random videos.
+- New features are also tested by planting mistakes, to show that the tests notice them.
+- Fuzz tests, a 100,000-frame endurance test, and no memory allocation per frame after warm-up.
+- Every larger change is reviewed separately. The reviews found real bugs each time.
+
+## Results
+
+### Speed
+
+Median time of one update on an Apple M5, one thread, at default settings, on battery (repeat plugged in before publishing).
+
+| | tracky | Fastest other package |
+|---|---:|---:|
+| 30 boxes | 0.003 to 0.004 ms | 0.19 ms |
+| 100 boxes | 0.007 to 0.010 ms | 0.43 ms |
+| 500 boxes | 0.048 to 0.067 ms | 2.7 ms |
+| BoT-SORT with camera motion, full HD | 1.6 ms | **1.0 ms** |
+
+- With camera motion we are slower than BoxMOT. Measuring the camera takes nearly all of our time.
+- BoxMOT has an optional C++ version that we could not build, so it is not included.
+- `botsort` with appearance (512 numbers per person): 0.04 ms for 100 people, 0.19 ms for 500, without the model. `deepocsort`: 0.4 and 8.3 ms.
+- 50 crops from a full HD frame: about 3 to 5 ms. The target was 1.5 ms.
+
+### Accuracy
+
+MOT17 training videos with the detections that come with them, everyone at default settings with camera
+motion on and no appearance. These are the seven best of the 13 trackers we ran, by HOTA with SDP. Not comparable with published scores.
+
+| Tracker | HOTA, SDP | ID switches, SDP | HOTA, FRCNN | ID switches, FRCNN |
+|---|---:|---:|---:|---:|
+| BoxMOT OccluBoost | 56.6 | 590 | 49.5 | 467 |
+| BoxMOT BoT-SORT | 56.1 | 581 | 49.3 | 409 |
+| **tracky `tracky`** | 55.4 | 765 | 48.6 | 554 |
+| **tracky `botsort`** | 55.2 | 979 | 49.2 | 595 |
+| **tracky `bytetrack`** | 55.0 | 1,094 | 49.1 | 625 |
+| BoxMOT ByteTrack | 54.8 | 633 | 47.5 | 440 |
+| Roboflow BoT-SORT | 54.3 | 711 | 48.6 | 496 |
+
+More in [`accuracy.md`](accuracy.md).
+
+## Learned
+
+### About tracking
+
+1. **Camera motion matters most.** On videos from moving cameras it did more than any matching rule: HOTA of `botsort` rose by 1.4 (SDP) and 1.2 (FRCNN), and id switches fell by 22% and 36%.
+2. **Why ids switch.** In about half of the cases with SDP detections, and a third with FRCNN, another track, often one that has lost its own person, takes the detection of someone who is still being tracked. In about a quarter to a third, a track jumps to a neighbour or to a partial box.
+3. **Trusting lost tracks less over time helps,** if the detector rarely misses people. With a detector that misses many it can hurt, because the tracker cannot tell "missed for a moment" from "gone".
+4. **A paper's rule can fail when read literally.** OC-SORT's direction rule multiplied id switches for people who stand or walk slowly: over three frames their direction is mostly detector noise.
+5. **Ideas that did not work:** matching tracks that are still followed before lost ones, letting the speed of lost tracks fade, a higher minimum overlap, and no new track on top of another.
+6. **Appearance as in these papers does not find people again.** It only helps to choose between boxes that already overlap a track.
+7. **Part of a low id-switch count is reporting less.** A tracker that reports people later, or leaves out hard ones, switches less.
+
+### About testing
+
+1. **Good news needs the hardest check.** The first test of the id-switch fix looked better than it was: our loader dropped most of the MEVA boxes. One of the three fixes turned out not to help at all.
+2. **Fix the pass rule before seeing results,** and confirm once on data nobody has looked at.
+3. **MOT17 is only a test.** Settings are chosen on MEVA and made-up scenes. Where a MOT17 result made us look for a problem, `accuracy.md` says so.
+4. **Compare like with like.** We looked best until the other packages had their camera compensation on too.
+5. **A test that cannot fail is worse than none.** Planting mistakes found several.
+6. **Simulated detectors are too kind.** Ours did not include one that misses about half the people, and that is where the preset failed.
+
+## Known limits
+
+- More id switches than the best package.
+- `CameraMotion` can mistake a moving object for the camera if the background is completely blank.
+- Appearance has not been tested with a real model on real video.
+- Speed has only been measured on an Apple M5.
+- Upright boxes only.
+
+## To do next
+
+1. [ ] Review appearance, the image tools and the `tracky` preset together
+2. [ ] Find lost people again by their looks alone, even in another place, as an option of `tracky`
+3. [ ] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
+4. [ ] Test appearance on MOT17 with a real model whose licence allows it
+5. [ ] Presets `hybridsort`, `boosttrack`, `tracktrack`
+6. [ ] Repeat the speed comparison plugged in, and on Linux
+
+## Planned
+
+**Fully configurable:** settings per class, changing settings while running, saving a tracker's state, own
+building blocks in Python and Rust, score levels suggested from sample detections, many camera streams.
+
+**Rotated boxes** for all motion-only trackers.
+
+**Appearance:** run the model only where the match is unclear.
+
+**Tools:** own HOTA, CLEAR and IDF1 scores, a cache for detections and embeddings, a tuner, and a trace that says why an id switched.
+
+**Research, when the package work allows it:**
+- Learn how often the detector misses objects, and fade trust in lost tracks accordingly
+- One probability instead of several hand-set limits: is the track still there, and how likely is this overlap?
+- Trust a detection less when two tracks could have taken it
+- One setting for all frame rates, tested from 5 to 60 frames per second
+
+An arXiv paper is possible later. It needs tests on MOT20, DanceTrack and SportsMOT with the detections that
+others use, and a closer look at related work. Fading trust alone is too small a step.
+
+## Decisions for the owner
+
+- [ ] Official trademark search for "tracky"
+- [ ] When to publish 0.1 on PyPI and make the repository public. Until then the name is not reserved
+- [ ] An appearance model and its licence, for testing
+- [ ] A Linux machine for speed tests, if there is one
