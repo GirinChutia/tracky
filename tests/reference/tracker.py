@@ -56,6 +56,7 @@ IOU, SCORE, IOU_LAST_SEEN, BBSI, APPEARANCE, HEIGHT_OVERLAP = 0, 1, 2, 3, 4, 5
 CONSTANT_VELOCITY, AVERAGE_VELOCITY, STATIONARY = 0, 1, 2
 # Preferences, as (kind, a, b, c). Each stage holds at most one of each kind.
 DIRECTION, APPEARANCE_FLOOR, APPEARANCE_BONUS, CONFIDENCE = 0, 1, 2, 3
+SHAPE, MAHALANOBIS = 4, 5
 MAX_EMBEDDING_WIDTH = 8192
 # A memory result shorter than this is taken as length 0, and e stays. A mix this short
 # comes from two nearly opposite looks, so its direction is mostly rounding noise, and each
@@ -338,6 +339,8 @@ class ReferenceEngine:
             self.velocity_steps = int(parameters[0])
         self.replay_gaps = replay_gaps
         self.stages = stages
+        # The terms of the stage being matched, read by Shape.
+        self.current_terms: list[tuple[int, float]] = [(IOU, 0.0)]
         self.edge_margin = edge_margin
         self.edge_unseen_s = edge_unseen_s
         self.image_size = image_size
@@ -345,7 +348,9 @@ class ReferenceEngine:
         # The memory exists if some stage matches by appearance or prefers an appearance floor
         # or bonus.
         uses = any(kind == APPEARANCE for stage in stages for kind, _buffer in stage[2]) or any(
-            kind not in (DIRECTION, CONFIDENCE) for stage in stages for kind, *_ in stage[5]
+            kind not in (DIRECTION, CONFIDENCE, SHAPE, MAHALANOBIS)
+            for stage in stages
+            for kind, *_ in stage[5]
         )
         self.appearance = appearance if uses else None
         self.dim: int | None = None  # embedding width, from the first accepted frame
@@ -665,6 +670,7 @@ class ReferenceEngine:
                     for b, i in enumerate(dets):
                         allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
             # The largest sum of adjusted values over allowed pairs.
+            self.current_terms = terms
             values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
             for a, b in best_matching(np.where(allowed, values, 0.0)):
                 matches[tracks[a]] = dets[b]
@@ -752,7 +758,7 @@ class ReferenceEngine:
                 result *= rows[dets, 4]
         return result
 
-    def adjusted(
+    def adjusted(  # noqa: PLR0912 (one preference after another, read in order)
         self,
         tracks: list[int],
         rows: FloatArray,
@@ -765,9 +771,9 @@ class ReferenceEngine:
         """What each pair counts in the assignment, in the order of the design.
 
         The similarity, then the appearance floor and bonus, then the direction, then the
-        confidence cue. Each step works on the value the step before left. The floor's
-        test reads ``before``, the similarity before fading (the same as ``similarity``
-        without fading); the value it raises is the faded one.
+        confidence, shape and Mahalanobis cues. Each step works on the value the step
+        before left. The floor's test reads ``before``, the similarity before fading (the
+        same as ``similarity`` without fading); the value it raises is the faded one.
         """
         if before is None:
             before = similarity
@@ -798,7 +804,75 @@ class ReferenceEngine:
         if CONFIDENCE in kinds:
             weight, _, _ = kinds[CONFIDENCE]
             values = self.confidence(tracks, rows, dets, values, weight)
+        if SHAPE in kinds:
+            weight, _, _ = kinds[SHAPE]
+            values = self.shape(tracks, rows, dets, values, weight)
+        if MAHALANOBIS in kinds:
+            weight, _, _ = kinds[MAHALANOBIS]
+            values = self.mahalanobis(tracks, rows, dets, values, weight)
         return values
+
+    def shape(
+        self,
+        tracks: list[int],
+        rows: FloatArray,
+        dets: list[int],
+        values: FloatArray,
+        weight: float,
+    ) -> FloatArray:
+        """Add BoostTrack++'s shape cue to every pair, rounded to float32 as the engine does."""
+        predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+        last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
+        measure = next(
+            (
+                kind
+                for kind, _buffer in self.current_terms
+                if kind in (IOU, IOU_LAST_SEEN, BBSI, APPEARANCE)
+            ),
+            IOU,
+        )
+        boxes = last_seen if measure == IOU_LAST_SEEN else predicted
+        detections = rows[dets, :4]
+        out = values.copy()
+        for a in range(len(tracks)):
+            track_width = boxes[a, 2] - boxes[a, 0]
+            track_height = boxes[a, 3] - boxes[a, 1]
+            for b in range(len(dets)):
+                det_width = detections[b, 2] - detections[b, 0]
+                det_height = detections[b, 3] - detections[b, 1]
+                largest_w = max(track_width, det_width)
+                largest_h = max(track_height, det_height)
+                dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
+                dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
+                out[a, b] = values[a, b] + weight * math.exp(-(dw + dh))
+        return out.astype(np.float32).astype(np.float64)
+
+    def mahalanobis(
+        self,
+        tracks: list[int],
+        rows: FloatArray,
+        dets: list[int],
+        values: FloatArray,
+        weight: float,
+    ) -> FloatArray:
+        """Add BoostTrack++'s Kalman cue, rounded to float32 as the engine does."""
+        predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+        detections = rows[dets, :4]
+        out = values.copy()
+        for a, t in enumerate(tracks):
+            track = self.tracks[t]
+            t_box = centre_size(predicted[a])
+            p_pp = np.array([track.p[0, 0], track.p[1, 1], track.p[2, 2], track.p[3, 3]])
+            variance = p_pp + self.r * size_squared(track.x)
+            for b in range(len(dets)):
+                d_box = centre_size(detections[b])
+                d2 = 0.0
+                for k in range(4):
+                    if variance[k] > 0.0:
+                        diff = t_box[k] - d_box[k]
+                        d2 += diff * diff / variance[k]
+                out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
+        return out.astype(np.float32).astype(np.float64)
 
     def confidence(
         self,

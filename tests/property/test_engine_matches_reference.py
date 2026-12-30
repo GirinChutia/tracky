@@ -79,10 +79,14 @@ from reference.tracker import (
     IOU,
     IOU_LAST_SEEN,
     LOST,
+    MAHALANOBIS,
     SCORE,
+    SHAPE,
     ReferenceEngine,
     Stage,
     Track,
+    centre_size,
+    size_squared,
 )
 from tracky import _core
 
@@ -222,6 +226,12 @@ def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage
     if new and rng.random() < 0.5:
         weight = float(rng.choice([0.0, 0.2, 0.5, 1.0]))
         prefer.append((CONFIDENCE, weight, 0.0, 0.0))
+    if new and rng.random() < 0.5:
+        weight = float(rng.choice([0.0, 0.25, 0.5, 1.0]))
+        prefer.append((SHAPE, weight, 0.0, 0.0))
+    if new and rng.random() < 0.5:
+        weight = float(rng.choice([0.0, 0.25, 0.5, 1.0, 2.0]))
+        prefer.append((MAHALANOBIS, weight, 0.0, 0.0))
     if appearance and kind != APPEARANCE:
         if rng.random() < 0.6:
             distance = float(rng.choice([0.05, 0.25, 0.5, 1.0, 2.0]))
@@ -298,6 +308,9 @@ def random_config(rng: np.random.Generator, width: float, appearance: bool) -> d
         if rng.random() < 0.5:
             edge_margin = float(rng.choice([0.05, 0.1, 0.25, 0.49]))
             edge_unseen_s = float(rng.choice([0, 1 / 30, 0.1, 0.7, 1, 100]))
+    if motion[0] != CONSTANT_VELOCITY:
+        # Mahalanobis needs the Kalman filter's position variance.
+        stages = [(*stage[:5], [p for p in stage[5] if p[0] != MAHALANOBIS]) for stage in stages]
     new_track = rng.choice([strong, min(1.0, strong + 0.1), 1.0 - 0.3 * rng.random()])
     if not (strong_step or new_track_step):
         new_track = max(new_track, strong)  # it may only be below with a step
@@ -1222,6 +1235,113 @@ def confidence_ignored(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
+def shape_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray | None = None,
+        ) -> FloatArray:
+            gone = [(kind, 0.0 if kind == SHAPE else a, b, c) for kind, a, b, c in prefer]
+            return super().adjusted(tracks, rows, dets, similarity, gone, before=before)
+
+    return Mistake
+
+
+def shape_uses_squared_error(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def shape(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            values: FloatArray,
+            weight: float,
+        ) -> FloatArray:
+            predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+            last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(
+                -1, 4
+            )
+            measure = next(
+                (
+                    kind
+                    for kind, _buffer in self.current_terms
+                    if kind in (IOU, IOU_LAST_SEEN, BBSI, APPEARANCE)
+                ),
+                IOU,
+            )
+            boxes = last_seen if measure == IOU_LAST_SEEN else predicted
+            detections = rows[dets, :4]
+            out = values.copy()
+            for a in range(len(tracks)):
+                track_width = boxes[a, 2] - boxes[a, 0]
+                track_height = boxes[a, 3] - boxes[a, 1]
+                for b in range(len(dets)):
+                    det_width = detections[b, 2] - detections[b, 0]
+                    det_height = detections[b, 3] - detections[b, 1]
+                    largest_w = max(track_width, det_width)
+                    largest_h = max(track_height, det_height)
+                    dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
+                    dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
+                    out[a, b] = values[a, b] + weight * math.exp(-(dw * dw + dh * dh))
+            return out
+
+    return Mistake
+
+
+def mahalanobis_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray | None = None,
+        ) -> FloatArray:
+            gone = [(kind, 0.0 if kind == MAHALANOBIS else a, b, c) for kind, a, b, c in prefer]
+            return super().adjusted(tracks, rows, dets, similarity, gone, before=before)
+
+    return Mistake
+
+
+def mahalanobis_without_filter_variance(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def mahalanobis(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            values: FloatArray,
+            weight: float,
+        ) -> FloatArray:
+            predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+            detections = rows[dets, :4]
+            out = values.copy()
+            for a, t in enumerate(tracks):
+                track = self.tracks[t]
+                t_box = centre_size(predicted[a])
+                variance = self.r * size_squared(track.x)
+                for b in range(len(dets)):
+                    d_box = centre_size(detections[b])
+                    d2 = 0.0
+                    for k in range(4):
+                        if variance[k] > 0.0:
+                            diff = t_box[k] - d_box[k]
+                            d2 += diff * diff / variance[k]
+                    out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
+            return out
+
+    return Mistake
+
+
 def zero_rows_are_vectors(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
         def embedding_vectors(
@@ -1529,6 +1649,10 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "height overlap ignored": height_overlap_ignored,
     "confidence cue has the wrong sign": confidence_wrong_sign,
     "confidence cue ignored": confidence_ignored,
+    "shape cue ignored": shape_ignored,
+    "shape cue uses squared error": shape_uses_squared_error,
+    "mahalanobis cue ignored": mahalanobis_ignored,
+    "mahalanobis ignores filter variance": mahalanobis_without_filter_variance,
 }
 
 
@@ -1538,8 +1662,9 @@ def test_the_property_test_catches_the_mistake(name: str, monkeypatch: pytest.Mo
     mistake = MISTAKES[name](LoggingReference)
     monkeypatch.setattr(sys.modules[__name__], "LoggingReference", mistake)
     # Scene 577 has a lost track with its own look and fading, which catches the floor's
-    # similarity being read after fading even when the first 300 scenes do not.
-    for scene in (*range(MAX_SCENES), 577):
+    # similarity being read after fading even when the first 300 scenes do not. Scene 485
+    # catches an appearance stage being faded.
+    for scene in (*range(MAX_SCENES), 485, 577):
         try:
             run_scene(scene)
         except AssertionError as error:

@@ -8,9 +8,11 @@ use tracky_core::appearance::{
 use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
 use tracky_core::candidates::Candidates;
+use tracky_core::filter::Noise;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::pairs::{
-    DirectionScratch, add_confidence, add_direction, bbsi, multiply_height_overlap,
+    DirectionScratch, add_confidence, add_direction, add_mahalanobis, add_shape, bbsi,
+    multiply_height_overlap,
 };
 use tracky_core::tracks::{TrackState, Tracks};
 
@@ -38,6 +40,8 @@ pub(crate) struct Sides<'a> {
     pub(crate) fade: Option<Fade>,
     /// Time of this frame, which the fading of lost tracks is measured to.
     pub(crate) now: f64,
+    /// Noise of the Kalman filter, all 0 without one.
+    pub(crate) noise: Noise,
 }
 
 impl<'a> Sides<'a> {
@@ -343,6 +347,11 @@ impl Matcher {
 
         self.appearance(stage, sides, all_tracks, all_dets, floor_before_fade);
         // Derived again: the appearance step borrows the matcher.
+        let track_boxes = if all_tracks {
+            source
+        } else {
+            self.tracks.boxes.as_ref()
+        };
         let det_boxes = if all_dets {
             sides.det_boxes
         } else {
@@ -367,6 +376,20 @@ impl Matcher {
                 sides.det_score,
                 (!all_dets).then_some(&self.dets.index[..]),
                 confidence.weight,
+                &mut self.candidates,
+            );
+        }
+        if let Some(shape) = stage.shape {
+            add_shape(track_boxes, det_boxes, shape.weight, &mut self.candidates);
+        }
+        if let Some(mahalanobis) = stage.mahalanobis {
+            add_mahalanobis(
+                sides.tracks,
+                sides.track_boxes,
+                (!all_tracks).then_some(&self.tracks.index[..]),
+                det_boxes,
+                sides.noise.r,
+                mahalanobis.weight,
                 &mut self.candidates,
             );
         }

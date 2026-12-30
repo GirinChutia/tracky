@@ -28,9 +28,11 @@ from tracky import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     Score,
     ScoreLevels,
+    Shape,
     Stationary,
     config,
 )
@@ -70,6 +72,8 @@ def test_every_new_block_is_off_by_default() -> None:
     assert Direction() == Direction(per_radian=0.2, steps=3, min_shift=1.0)
     assert Direction(min_shift=0).min_shift == 0.0
     assert Confidence() == Confidence(weight=0.2)
+    assert Shape() == Shape(weight=0.25)
+    assert Mahalanobis() == Mahalanobis(weight=0.25)
     assert AverageVelocity() == AverageVelocity(steps=5)
 
 
@@ -141,6 +145,8 @@ def test_new_track_follows_strong() -> None:
         HeightOverlap,
         Score,
         Confidence,
+        Shape,
+        Mahalanobis,
     ],
 )
 def test_frozen_and_slotted(cls: type) -> None:
@@ -163,6 +169,8 @@ def test_frozen_and_slotted(cls: type) -> None:
         Stationary,
         Direction,
         Confidence,
+        Shape,
+        Mahalanobis,
     ],
 )
 def test_keyword_only(cls: type) -> None:
@@ -279,6 +287,29 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Confidence(weight=-0.1), "Confidence.weight must be between 0 and 1, got -0.1"),
         (lambda: Confidence(weight=1.1), "Confidence.weight must be between 0 and 1, got 1.1"),
         (lambda: Confidence(weight=float("nan")), "Confidence.weight must be finite"),
+        (lambda: Shape(weight=-0.1), "Shape.weight must be between 0 and 10, got -0.1"),
+        (lambda: Shape(weight=10.1), "Shape.weight must be between 0 and 10, got 10.1"),
+        (lambda: Match(prefer=[Shape()] * 2), "Match.prefer can hold only one Shape"),
+        (
+            lambda: Mahalanobis(weight=-0.1),
+            "Mahalanobis.weight must be between 0 and 10, got -0.1",
+        ),
+        (
+            lambda: Mahalanobis(weight=10.1),
+            "Mahalanobis.weight must be between 0 and 10, got 10.1",
+        ),
+        (
+            lambda: Match(prefer=[Mahalanobis()] * 2),
+            "Match.prefer can hold only one Mahalanobis",
+        ),
+        (
+            lambda: valid_config(stages=[Match(prefer=[Mahalanobis()])], motion=AverageVelocity()),
+            "Mahalanobis needs ConstantVelocity motion",
+        ),
+        (
+            lambda: valid_config(stages=[Match(prefer=[Mahalanobis()])], motion=Stationary()),
+            "Mahalanobis needs ConstantVelocity motion",
+        ),
         (lambda: Direction(per_radian=11), "Direction.per_radian must be between 0 and 10"),
         (lambda: Direction(steps=31), "Direction.steps must be between 1 and 30, got 31"),
         (
@@ -301,7 +332,7 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Lifecycle(edge_margin=0.5), "Lifecycle.edge_margin must be at least 0 and below"),
         (lambda: Lifecycle(edge_unseen_s=-1), "Lifecycle.edge_unseen_s must be at least 0"),
     ],
-    ids=range(64),
+    ids=range(72),
 )
 def test_rejects(build: Callable[[], object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
@@ -414,6 +445,21 @@ def test_confidence_is_a_preference() -> None:
     assert stage.prefer == (Confidence(), Direction())
     assert hash(stage) == hash(Match(prefer=(Confidence(), Direction())))
     assert Match(similarity=Appearance(), prefer=[Confidence()]).prefer == (Confidence(),)
+
+
+def test_shape_and_mahalanobis_are_preferences() -> None:
+    shape = Shape(weight=0.3)
+    mahalanobis = Mahalanobis(weight=0.4)
+    stage = Match(prefer=[shape, mahalanobis])
+    assert stage.prefer == (shape, mahalanobis)
+    assert hash(stage) == hash(Match(prefer=(shape, mahalanobis)))
+    # Like Direction and Confidence, they are allowed with an Appearance stage.
+    assert Match(similarity=Appearance(), prefer=[shape, mahalanobis]).prefer == (
+        shape,
+        mahalanobis,
+    )
+    # With ConstantVelocity motion, Mahalanobis is allowed.
+    assert valid_config(stages=[Match(prefer=[mahalanobis])]).stages[0].prefer == (mahalanobis,)
 
 
 @pytest.mark.parametrize("other", [2, None, "score"])

@@ -178,6 +178,12 @@ impl Tracks {
         &self.h
     }
 
+    /// Predicted position variance of each coordinate, in order `cx, cy, w, h`.
+    #[must_use]
+    pub fn position_variances(&self) -> [&[f32]; 4] {
+        [&self.cx.p_pp, &self.cy.p_pp, &self.w.p_pp, &self.h.p_pp]
+    }
+
     /// Track ids, strictly increasing with the row.
     #[must_use]
     pub fn id(&self) -> &[i64] {

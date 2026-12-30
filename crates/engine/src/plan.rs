@@ -45,7 +45,7 @@ const BBSI_WITHOUT_OVERLAP: f32 = 1.0 / 3.0;
 pub(crate) const BELOW_ONE: f32 = 1.0 - f32::EPSILON / 2.0;
 /// Largest `AppearanceFloor.max_distance`: a cosine distance, `1 - c` for `c` from -1 to 1.
 const LARGEST_DISTANCE: f32 = 2.0;
-/// Largest `AppearanceBonus.weight`.
+/// Largest `AppearanceBonus.weight`, `Shape.weight` and `Mahalanobis.weight`.
 const LARGEST_WEIGHT: f32 = 10.0;
 /// Largest `AppearanceBonus.boost`: the gap between two cosines.
 const LARGEST_BOOST: f32 = 2.0;
@@ -174,6 +174,26 @@ pub struct Stage {
     pub floor: Option<AppearanceFloor>,
     /// Raises pairs of appearance that stands out. Needs [`Spec::memory`].
     pub bonus: Option<AppearanceBonus>,
+    /// Prefers pairs whose boxes have similar shapes.
+    pub shape: Option<Shape>,
+    /// Prefers pairs close in the Kalman filter's Mahalanobis distance. Needs
+    /// [`Motion::ConstantVelocity`].
+    pub mahalanobis: Option<Mahalanobis>,
+}
+
+/// Prefer a detection whose box has a similar width and height ratio to the track's box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    /// Added when the two boxes have the same width and height; 0 to 10.
+    pub weight: f32,
+}
+
+/// Prefer a detection close to the track's predicted box relative to the filter's
+/// position uncertainty.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mahalanobis {
+    /// Added when the detection is exactly at the predicted box; 0 to 10.
+    pub weight: f32,
 }
 
 /// Prefer a detection whose score is close to the track's latest matched detection.
@@ -331,6 +351,8 @@ pub(crate) struct CompiledStage {
     pub(crate) confidence: Option<Confidence>,
     pub(crate) floor: Option<appearance::Floor>,
     pub(crate) bonus: Option<appearance::Bonus>,
+    pub(crate) shape: Option<Shape>,
+    pub(crate) mahalanobis: Option<Mahalanobis>,
 }
 
 /// The term that finds the candidate pairs and gives their value.
@@ -415,6 +437,13 @@ impl Plan {
             .enumerate()
             .map(|(i, s)| compile(i, s))
             .collect::<Result<_, _>>()?;
+        if let Some(stage) = stages
+            .iter()
+            .position(|s| s.mahalanobis.is_some())
+            .filter(|_| !matches!(motion, CompiledMotion::Kalman))
+        {
+            return Err(Error::MahalanobisMotion { stage });
+        }
 
         let life = spec.lifecycle;
         if life.confirm_hits == 0 {
@@ -618,6 +647,7 @@ fn compile_direction(
     }
 }
 
+#[allow(clippy::too_many_lines)] // The checks are read in order, one value each.
 fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
     if s.dets == 0 || s.dets & !(dets::STRONG | dets::WEAK) != 0 {
         return Err(Error::StageDets {
@@ -703,6 +733,14 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         .transpose()?;
     let floor = s.floor.map(|f| compile_floor(stage, f)).transpose()?;
     let bonus = s.bonus.map(|b| compile_bonus(stage, b)).transpose()?;
+    let shape = s
+        .shape
+        .map(|shape| compile_shape(stage, shape))
+        .transpose()?;
+    let mahalanobis = s
+        .mahalanobis
+        .map(|mahalanobis| compile_mahalanobis(stage, mahalanobis))
+        .transpose()?;
     Ok(CompiledStage {
         dets: s.dets,
         tracks: s.tracks,
@@ -714,7 +752,31 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         confidence,
         floor,
         bonus,
+        shape,
+        mahalanobis,
     })
+}
+
+/// The shape preference of a stage, checked.
+fn compile_shape(stage: usize, shape: Shape) -> Result<Shape, Error> {
+    if !(0.0..=LARGEST_WEIGHT).contains(&shape.weight) {
+        return Err(Error::ShapeWeight {
+            stage,
+            value: shape.weight,
+        });
+    }
+    Ok(shape)
+}
+
+/// The Mahalanobis preference of a stage, checked.
+fn compile_mahalanobis(stage: usize, mahalanobis: Mahalanobis) -> Result<Mahalanobis, Error> {
+    if !(0.0..=LARGEST_WEIGHT).contains(&mahalanobis.weight) {
+        return Err(Error::MahalanobisWeight {
+            stage,
+            value: mahalanobis.weight,
+        });
+    }
+    Ok(mahalanobis)
 }
 
 /// The confidence preference of a stage, checked.

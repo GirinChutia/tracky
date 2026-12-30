@@ -42,6 +42,14 @@ pub struct Noise {
     pub var_vel: f32,
 }
 
+/// Measurement variance of one coordinate of a box `size` pixels across, with
+/// noise variance `r` per squared box size and scale `r_scale` (1.0 for none).
+#[inline]
+#[must_use]
+pub fn measurement_variance(r: f32, size: f32, r_scale: f32) -> f32 {
+    r * r_scale * (size * size)
+}
+
 /// Filter state of one coordinate, one entry per track. All five vectors have
 /// the same length.
 #[derive(Clone, Debug, Default)]
@@ -146,7 +154,7 @@ impl Coord {
 
         for k in 0..m {
             let i = rows[k] as usize;
-            let r = noise.r * r_scale[k] * (size[k] * size[k]);
+            let r = measurement_variance(noise.r, size[k], r_scale[k]);
             debug_assert!(r > 0.0, "measurement variance must be positive");
             let (pp, pv, vv) = (p_pp[i], p_pv[i], p_vv[i]);
             let inv = 1.0 / (pp + r);

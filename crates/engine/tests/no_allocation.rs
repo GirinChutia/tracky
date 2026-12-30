@@ -12,7 +12,7 @@ use std::hint::black_box;
 use common::{ALL, KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, Confidence, ConstantVelocity, Direction, EmbeddingInput,
-    Memory, Motion, Options, Spec, Stage, Term, dets, states,
+    Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets, states,
 };
 
 thread_local! {
@@ -73,6 +73,7 @@ fn base() -> Spec {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One block after another, with its comment.
 fn frames_do_not_allocate_after_warm_up() {
     let before = allocations();
     drop(black_box(Vec::<u8>::with_capacity(1)));
@@ -147,6 +148,22 @@ fn frames_do_not_allocate_after_warm_up() {
     recovery.similarity = vec![Term::IouLastSeen { buffer: 0.0 }, Term::HeightOverlap];
     hybrid.stages.push(recovery);
 
+    // Those of `boosttrack`: Shape and Mahalanobis after Confidence, in one stage.
+    let mut boosted = base();
+    boosted.stages = vec![Stage {
+        dets: dets::STRONG | dets::WEAK,
+        tracks: ALL,
+        similarity: vec![Term::Iou { buffer: 0.15 }],
+        min_similarity: 0.25,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
+        confidence: None,
+        floor: None,
+        bonus: None,
+        shape: Some(Shape { weight: 0.25 }),
+        mahalanobis: Some(Mahalanobis { weight: 0.25 }),
+    }];
+
     // An appearance-only re-identification stage for lost tracks, with a memory.
     let mut reid = base();
     reid.stages.push(Stage {
@@ -159,6 +176,8 @@ fn frames_do_not_allocate_after_warm_up() {
         confidence: None,
         floor: None,
         bonus: None,
+        shape: None,
+        mahalanobis: None,
     });
     reid.memory = Some(Memory {
         keep: 0.9,
@@ -173,6 +192,7 @@ fn frames_do_not_allocate_after_warm_up() {
         appearing,
         fading,
         hybrid,
+        boosted,
         reid,
     ] {
         check(&s);

@@ -27,9 +27,11 @@ __all__ = [
     "HeightOverlap",
     "IoU",
     "Lifecycle",
+    "Mahalanobis",
     "Match",
     "Score",
     "ScoreLevels",
+    "Shape",
     "Stationary",
 ]
 
@@ -419,7 +421,51 @@ class Confidence:
         object.__setattr__(self, "weight", weight)
 
 
-_PREFERENCES = (Direction, Confidence, AppearanceFloor, AppearanceBonus)
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Shape:
+    """A preference for detections whose box has a similar shape, used in ``Match.prefer``.
+
+    Used in ``Match.prefer``. It never changes which pairs are allowed. Each allowed
+    pair's value gains ``weight * exp(-(dw + dh))``, where ``dw`` is
+    ``abs(track_width - det_width) / max(track_width, det_width)`` and ``dh`` is the same
+    for height; both are 0 when the larger size is not above 0. The value lies between
+    ``exp(-2)`` and 1, and equals 1 for boxes of the same aspect ratio. From
+    BoostTrack++'s shape similarity cue (Stanojevic and Todorovic, MVA 2024).
+    """
+
+    weight: float = 0.25
+    """How much an identical width and height adds, 0 to 10."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        weight = _number("Shape.weight", self.weight, 0.0, _MAX_WEIGHT)
+        object.__setattr__(self, "weight", weight)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Mahalanobis:
+    """A preference for detections close to the predicted box in the Kalman metric.
+
+    Used in ``Match.prefer``. It never changes which pairs are allowed. It needs
+    `ConstantVelocity` motion, whose filter keeps the position variance of each box
+    coordinate. Each allowed pair's value gains ``weight * exp(-d2 / 9.4877)``, where
+    ``d2`` is the squared diagonal Mahalanobis distance between the predicted track box
+    and the detection box in ``(cx, cy, w, h)``, over the innovation variance of each
+    coordinate: the predicted position variance plus the measurement noise. The constant
+    9.4877 is the 95% gate of a chi-squared distribution with 4 degrees of freedom. From
+    BoostTrack++'s motion-uncertainty cue (Stanojevic and Todorovic, MVA 2024).
+    """
+
+    weight: float = 0.25
+    """How much a detection exactly at the predicted box adds, 0 to 10."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        weight = _number("Mahalanobis.weight", self.weight, 0.0, _MAX_WEIGHT)
+        object.__setattr__(self, "weight", weight)
+
+
+_PREFERENCES = (Direction, Confidence, Shape, Mahalanobis, AppearanceFloor, AppearanceBonus)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -441,11 +487,14 @@ class Match:
     min_similarity_per_tenfold: float = 0.0
     """Added to ``min_similarity`` for every tenfold increase in the number of objects
     in the frame, -1 to 1. The result stays in the range above."""
-    prefer: Sequence[Direction | Confidence | AppearanceFloor | AppearanceBonus] = ()
+    prefer: Sequence[
+        Direction | Confidence | Shape | Mahalanobis | AppearanceFloor | AppearanceBonus
+    ] = ()
     """What to prefer among the allowed pairs: any of one `Direction`, one `Confidence`,
-    one `AppearanceFloor` and one `AppearanceBonus`, in any order. The order they are
-    applied in is fixed. `AppearanceFloor` and `AppearanceBonus` cannot be used with an
-    `Appearance` similarity. Stored as a tuple."""
+    one `Shape`, one `Mahalanobis`, one `AppearanceFloor` and one `AppearanceBonus`, in
+    any order. The order they are applied in is fixed. `AppearanceFloor` and
+    `AppearanceBonus` cannot be used with an `Appearance` similarity. `Mahalanobis`
+    needs `ConstantVelocity` motion. Stored as a tuple."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -488,8 +537,8 @@ class Match:
         for i, preference in enumerate(prefer):
             if not isinstance(preference, _PREFERENCES):
                 raise ConfigError(
-                    f"Match.prefer[{i}] must be a Direction, Confidence, AppearanceFloor or "
-                    f"AppearanceBonus, got {preference!r}"
+                    f"Match.prefer[{i}] must be a Direction, Confidence, Shape, Mahalanobis, "
+                    f"AppearanceFloor or AppearanceBonus, got {preference!r}"
                 )
         for kind in _PREFERENCES:
             count = sum(isinstance(preference, kind) for preference in prefer)
@@ -651,6 +700,13 @@ class Config:
             raise ConfigError(
                 "Config.motion must be a ConstantVelocity, AverageVelocity or Stationary, "
                 f"got {self.motion!r}"
+            )
+        if not isinstance(self.motion, ConstantVelocity) and any(
+            isinstance(preference, Mahalanobis) for stage in stages for preference in stage.prefer
+        ):
+            raise ConfigError(
+                "Mahalanobis needs ConstantVelocity motion, because only the Kalman filter "
+                "keeps a position variance"
             )
         _instance("Config.lifecycle", self.lifecycle, Lifecycle)
         _instance("Config.same_class", self.same_class, bool)

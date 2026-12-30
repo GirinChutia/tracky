@@ -17,6 +17,8 @@ from tracky.config import (
     ConstantVelocity,
     Direction,
     IoU,
+    Mahalanobis,
+    Shape,
     _number,
     _sequence,
     uses_appearance,
@@ -45,9 +47,9 @@ class Tracker:
     """Tracks the objects of one video stream.
 
     Args:
-        config: a `Config`, or the name of a preset: ``"botsort"``, ``"bytetrack"``,
-            ``"cbiou"``, ``"deepocsort"``, ``"hybridsort"``, ``"ocsort"``, ``"sfsort"``,
-            ``"sort"`` or ``"tracky"``.
+        config: a `Config`, or the name of a preset: ``"boosttrack"``, ``"botsort"``,
+            ``"bytetrack"``, ``"cbiou"``, ``"deepocsort"``, ``"hybridsort"``, ``"ocsort"``,
+            ``"sfsort"``, ``"sort"`` or ``"tracky"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
@@ -211,6 +213,32 @@ class Tracker:
         direction_weight: float = 0.2,
         direction_steps: int = 3,
         confidence_weight: float = 0.2,
+        same_class: bool = True,
+        appearance: bool = False,
+        appearance_weight: float = 0.75,
+        appearance_boost: float = 0.5,
+        appearance_keep: float = 0.95,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["boosttrack"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float = 0.7,
+        min_iou: float = 0.25,
+        buffer: float = 0.15,
+        confirm_hits: int = 3,
+        max_unseen_s: float = 1.0,
+        shape_weight: float = 0.25,
+        mahalanobis_weight: float = 0.25,
         same_class: bool = True,
         appearance: bool = False,
         appearance_weight: float = 0.75,
@@ -561,13 +589,17 @@ def _compile(
 
 
 def _preference(
-    preference: Direction | Confidence | AppearanceFloor | AppearanceBonus,
+    preference: Direction | Confidence | Shape | Mahalanobis | AppearanceFloor | AppearanceBonus,
 ) -> tuple[int, float, float, float]:
     """A preference as the engine's ``(kind, a, b, c)``."""
     if isinstance(preference, Direction):
         return (0, preference.per_radian, float(preference.steps), preference.min_shift)
     if isinstance(preference, Confidence):
         return (3, preference.weight, 0.0, 0.0)
+    if isinstance(preference, Shape):
+        return (4, preference.weight, 0.0, 0.0)
+    if isinstance(preference, Mahalanobis):
+        return (5, preference.weight, 0.0, 0.0)
     if isinstance(preference, AppearanceFloor):
         return (1, preference.max_distance, preference.min_iou, 0.0)
     return (2, preference.weight, preference.boost, 0.0)

@@ -28,10 +28,12 @@ from tracky.config import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     Product,
     Score,
     ScoreLevels,
+    Shape,
     Similarity,
     Stationary,
 )
@@ -62,6 +64,8 @@ _TERMS: dict[str, type] = {
 _PREFERENCES: dict[str, type] = {
     "direction": Direction,
     "confidence": Confidence,
+    "shape": Shape,
+    "mahalanobis": Mahalanobis,
     "appearance_floor": AppearanceFloor,
     "appearance_bonus": AppearanceBonus,
 }

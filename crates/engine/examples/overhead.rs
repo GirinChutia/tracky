@@ -56,6 +56,8 @@ fn engine() -> Engine {
         confidence: None,
         floor: None,
         bonus: None,
+        shape: None,
+        mahalanobis: None,
     };
     let spec = Spec {
         scores: ScoreLevels {

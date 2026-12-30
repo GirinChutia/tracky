@@ -23,6 +23,8 @@ pub fn stage(dets: u8, tracks: u8, min_similarity: f32) -> Stage {
         confidence: None,
         floor: None,
         bonus: None,
+        shape: None,
+        mahalanobis: None,
     }
 }
 

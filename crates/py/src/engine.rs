@@ -9,8 +9,8 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, CameraInput, Confidence, ConstantVelocity, Direction,
-    EmbeddingInput, Engine, Error, Lifecycle, Memory, Motion, Options, Output, Plan, ScoreLevels,
-    Spec, Stage, Term,
+    EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options, Output, Plan,
+    ScoreLevels, Shape, Spec, Stage, Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -34,8 +34,9 @@ const DETACH_PAIRS: usize = 1_500_000;
 /// a `Score` `(1, 0)`, an `IoULastSeen` `(2, buffer)`, a `BBSI` `(3, 0)`, an
 /// `Appearance` `(4, 0)` or a `HeightOverlap` `(5, 0)`. A preference is a `Direction`
 /// `(0, per_radian, steps, min_shift)`, an `AppearanceFloor` `(1, max_distance,
-/// min_iou, 0)`, an `AppearanceBonus` `(2, weight, boost, 0)` or a `Confidence`
-/// `(3, weight, 0, 0)`.
+/// min_iou, 0)`, an `AppearanceBonus` `(2, weight, boost, 0)`, a `Confidence`
+/// `(3, weight, 0, 0)`, a `Shape` `(4, weight, 0, 0)` or a `Mahalanobis`
+/// `(5, weight, 0, 0)`.
 type StageTuple = (
     i64,
     i64,
@@ -48,6 +49,8 @@ type StageTuple = (
 type StagePreferences = (
     Vec<Direction>,
     Option<Confidence>,
+    Option<Shape>,
+    Option<Mahalanobis>,
     Option<AppearanceFloor>,
     Option<AppearanceBonus>,
 );
@@ -122,7 +125,8 @@ fn steps(value: f64, name: &str) -> PyResult<u32> {
 
 /// The preferences of one stage, sorted by kind. At most one of each.
 fn preferences(stage: usize, list: Vec<(i64, f64, f64, f64)>) -> PyResult<StagePreferences> {
-    let (mut direction, mut confidence, mut floor, mut bonus) = (Vec::new(), None, None, None);
+    let (mut direction, mut confidence, mut shape, mut mahalanobis, mut floor, mut bonus) =
+        (Vec::new(), None, None, None, None, None);
     for (kind, a, b, c) in list {
         let duplicate = |name: &str| {
             PyValueError::new_err(format!(
@@ -150,15 +154,23 @@ fn preferences(stage: usize, list: Vec<(i64, f64, f64, f64)>) -> PyResult<StageP
             3 if confidence.is_none() => {
                 confidence = Some(Confidence { weight: a as f32 });
             }
+            4 if shape.is_none() => {
+                shape = Some(Shape { weight: a as f32 });
+            }
+            5 if mahalanobis.is_none() => {
+                mahalanobis = Some(Mahalanobis { weight: a as f32 });
+            }
             1 => return Err(duplicate("AppearanceFloor")),
             2 => return Err(duplicate("AppearanceBonus")),
             3 => return Err(duplicate("Confidence")),
+            4 => return Err(duplicate("Shape")),
+            5 => return Err(duplicate("Mahalanobis")),
             _ => {
                 return Err(PyValueError::new_err(format!("unknown preference {kind}")));
             }
         }
     }
-    Ok((direction, confidence, floor, bonus))
+    Ok((direction, confidence, shape, mahalanobis, floor, bonus))
 }
 
 fn stage(
@@ -179,7 +191,7 @@ fn stage(
             ))),
         })
         .collect::<PyResult<_>>()?;
-    let (prefer, confidence, floor, bonus) = preferences(stage_index, prefer)?;
+    let (prefer, confidence, shape, mahalanobis, floor, bonus) = preferences(stage_index, prefer)?;
     Ok(Stage {
         dets: integer(dets, "stage dets")?,
         tracks: integer(tracks, "stage tracks")?,
@@ -190,6 +202,8 @@ fn stage(
         confidence,
         floor,
         bonus,
+        shape,
+        mahalanobis,
     })
 }
 

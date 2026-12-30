@@ -30,6 +30,6 @@ pub use engine::{Engine, Frame, Options, Output, Stats};
 pub use error::Error;
 pub use input::EmbeddingInput;
 pub use plan::{
-    AppearanceBonus, AppearanceFloor, Confidence, ConstantVelocity, Direction, Lifecycle, Memory,
-    Motion, Plan, ScoreLevels, Spec, Stage, Term, dets, states,
+    AppearanceBonus, AppearanceFloor, Confidence, ConstantVelocity, Direction, Lifecycle,
+    Mahalanobis, Memory, Motion, Plan, ScoreLevels, Shape, Spec, Stage, Term, dets, states,
 };

@@ -44,6 +44,12 @@ pub enum Error {
     HeightOverlapDuplicate { stage: usize },
     /// `Confidence.weight` outside its range.
     ConfidenceWeight { stage: usize, value: f32 },
+    /// `Shape.weight` outside its range.
+    ShapeWeight { stage: usize, value: f32 },
+    /// `Mahalanobis.weight` outside its range.
+    MahalanobisWeight { stage: usize, value: f32 },
+    /// `Mahalanobis` used without `ConstantVelocity` motion.
+    MahalanobisMotion { stage: usize },
     /// A step of the minimum similarity outside -1 to 1.
     MinSimilarityStep { stage: usize, value: f32 },
     /// More than one `Direction`.
@@ -195,6 +201,19 @@ impl fmt::Display for Error {
             Self::ConfidenceWeight { stage, value } => write!(
                 f,
                 "stages[{stage}].prefer: Confidence.weight must be between 0 and 1, got {value:?}"
+            ),
+            Self::ShapeWeight { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Shape.weight must be between 0 and 10, got {value:?}"
+            ),
+            Self::MahalanobisWeight { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Mahalanobis.weight must be between 0 and 10, got {value:?}"
+            ),
+            Self::MahalanobisMotion { stage } => write!(
+                f,
+                "stages[{stage}].prefer: Mahalanobis needs ConstantVelocity motion, because only \
+                 the Kalman filter keeps a position variance"
             ),
             Self::MinSimilarityStep { stage, value } => write!(
                 f,

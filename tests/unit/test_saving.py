@@ -28,9 +28,11 @@ from tracky import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     Score,
     ScoreLevels,
+    Shape,
     Stationary,
     _saving,
     presets,
@@ -66,11 +68,34 @@ def configs(draw: st.DrawFn) -> Config:
         steps=st.integers(1, 30),
         min_shift=floats(0, 100),
     )
+    motion = draw(
+        st.one_of(
+            st.builds(
+                ConstantVelocity,
+                position_noise=floats(0, 1e6),
+                velocity_noise=floats(0, 1e6),
+                detection_noise=floats(1e-6, 1e6),
+                start_position_noise=floats(1e-6, 1e6),
+                start_velocity_noise=floats(0, 1e6),
+                replay_gaps=st.booleans(),
+            ),
+            st.builds(AverageVelocity, steps=st.integers(1, 30)),
+            st.just(Stationary()),
+        )
+    )
     # At most one of each kind, as the config allows.
     confidence = st.none() | st.builds(Confidence, weight=floats(0, 1))
+    shape = st.none() | st.builds(Shape, weight=floats(0, 10))
+    mahalanobis = (
+        st.none() | st.builds(Mahalanobis, weight=floats(0, 10))
+        if isinstance(motion, ConstantVelocity)
+        else st.none()
+    )
     prefer = st.tuples(
         direction,
         confidence,
+        shape,
+        mahalanobis,
         st.none() | st.builds(AppearanceFloor, max_distance=floats(0, 2), min_iou=floats(0, 0.99)),
         st.none() | st.builds(AppearanceBonus, weight=floats(0, 10), boost=floats(0, 2)),
     ).map(lambda kinds: [kind for kind in kinds if kind is not None])
@@ -108,21 +133,7 @@ def configs(draw: st.DrawFn) -> Config:
             strong_per_tenfold=strong_step,
             new_track_per_tenfold=draw(floats(-1, 1)),
         ),
-        motion=draw(
-            st.one_of(
-                st.builds(
-                    ConstantVelocity,
-                    position_noise=floats(0, 1e6),
-                    velocity_noise=floats(0, 1e6),
-                    detection_noise=floats(1e-6, 1e6),
-                    start_position_noise=floats(1e-6, 1e6),
-                    start_velocity_noise=floats(0, 1e6),
-                    replay_gaps=st.booleans(),
-                ),
-                st.builds(AverageVelocity, steps=st.integers(1, 30)),
-                st.just(Stationary()),
-            )
-        ),
+        motion=motion,
         lifecycle=lifecycle,
         same_class=draw(st.booleans()),
         appearance=draw(st.builds(AppearanceMemory, keep=floats(0, 1), by_score=st.booleans()))
@@ -252,6 +263,34 @@ def test_height_overlap_and_confidence_round_trip(tmp_path: Path) -> None:
         assert Config.load(path) == hybrid
 
 
+def test_shape_and_mahalanobis_round_trip(tmp_path: Path) -> None:
+    config = Config(
+        stages=[
+            Match(
+                dets="any",
+                min_similarity=0.25,
+                prefer=[Shape(weight=0.3), Mahalanobis(weight=0.4)],
+            )
+        ],
+    )
+    data = config.to_dict()
+    assert data["stages"][0]["prefer"] == [
+        {"type": "shape", "weight": 0.3},
+        {"type": "mahalanobis", "weight": 0.4},
+    ]
+    for name in ("boost.toml", "boost.json"):
+        path = tmp_path / name
+        config.save(path)
+        assert Config.load(path) == config
+    assert config.to_dict() == Config.from_dict(data).to_dict()
+    # The boosttrack preset also survives a round trip.
+    boost = presets.boosttrack(appearance=True)
+    for name in ("boosttrack.toml", "boosttrack.json"):
+        path = tmp_path / name
+        boost.save(path)
+        assert Config.load(path) == boost
+
+
 def test_toml_strings_are_escaped() -> None:
     nasty = 'a"b\\c\n\t\x00\x1f\x7f é \U0001f600'
     text = f"x = {_saving._toml_value(nasty)}"
@@ -371,8 +410,8 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         (changed(["stages", 0, "prefer"], {}), r"^stages\[0\].prefer must be a list"),
         (
             changed(["stages", 0, "prefer"], [{"type": "speed"}]),
-            r"^stages\[0\].prefer\[0\].type must be 'direction', 'confidence', "
-            r"'appearance_floor' or 'appearance_bonus', got 'speed'",
+            r"^stages\[0\].prefer\[0\].type must be 'direction', 'confidence', 'shape', "
+            r"'mahalanobis', 'appearance_floor' or 'appearance_bonus', got 'speed'",
         ),
         (
             changed(["stages", 0, "prefer"], [{"type": "direction", "per_radian": 1}]),

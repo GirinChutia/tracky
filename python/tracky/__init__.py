@@ -24,12 +24,14 @@ from tracky.config import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     Score,
     ScoreLevels,
+    Shape,
     Stationary,
 )
-from tracky.presets import hybridsort
+from tracky.presets import boosttrack, hybridsort
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
@@ -49,15 +51,18 @@ __all__ = [
     "HeightOverlap",
     "IoU",
     "Lifecycle",
+    "Mahalanobis",
     "Match",
     "Score",
     "ScoreLevels",
+    "Shape",
     "Stationary",
     "Stats",
     "Track",
     "Tracker",
     "Tracks",
     "__version__",
+    "boosttrack",
     "hybridsort",
     "presets",
 ]

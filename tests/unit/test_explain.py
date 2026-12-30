@@ -91,6 +91,16 @@ def test_missing_stage_is_marked() -> None:
             ],
         ),
         (
+            "boosttrack",
+            [
+                "type                  ConstantVelocity",
+                "similarity            IoU(buffer=0.15)",
+                "min_similarity        0.25",
+                "confirm_hits          3",
+                "prefer                Shape(weight=0.25), Mahalanobis(weight=0.25)",
+            ],
+        ),
+        (
             "cbiou",
             ["type                  AverageVelocity", "similarity            IoU(buffer=0.5)"],
         ),
@@ -129,6 +139,17 @@ def test_turning_a_setting_off_is_marked() -> None:
     text = Tracker("hybridsort", appearance=True).explain()
     assert "appearance" in text
     assert "AppearanceBonus(weight=0.75, boost=0.5)" in text
+    text = Tracker("boosttrack", shape_weight=0, mahalanobis_weight=0).explain()
+    assert (
+        "prefer                none   (you; boosttrack uses Shape(weight=0.25), "
+        "Mahalanobis(weight=0.25))" in text
+    )
+    text = Tracker("boosttrack", appearance=True).explain()
+    assert "appearance" in text
+    assert (
+        "Shape(weight=0.25), Mahalanobis(weight=0.25), "
+        "AppearanceBonus(weight=0.75, boost=0.5)" in text
+    )
 
 
 def test_another_motion_model_is_marked_once() -> None:

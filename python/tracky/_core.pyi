@@ -26,7 +26,8 @@ class _Engine:
         # (5, 0.0) HeightOverlap.
         # prefer holds (kind, a, b, c): 0 Direction (per_radian, steps, min_shift),
         # 1 AppearanceFloor (max_distance, min_iou, 0), 2 AppearanceBonus
-        # (weight, boost, 0), 3 Confidence (weight, 0, 0). At most one of each kind.
+        # (weight, boost, 0), 3 Confidence (weight, 0, 0), 4 Shape (weight, 0, 0),
+        # 5 Mahalanobis (weight, 0, 0). At most one of each kind.
         stages: list[
             tuple[
                 int,

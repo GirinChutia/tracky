@@ -451,6 +451,7 @@ impl Engine {
             det_vectors: &self.det_vectors,
             fade: self.plan.fade,
             now: time,
+            noise: self.plan.noise,
         };
         for stage in &self.plan.stages {
             let min = self.minimum(stage);

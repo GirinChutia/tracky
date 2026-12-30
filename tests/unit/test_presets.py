@@ -21,8 +21,10 @@ from tracky import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     ScoreLevels,
+    Shape,
     Stationary,
     Tracker,
     presets,
@@ -38,6 +40,75 @@ def test_sort() -> None:
         lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=0.0),
         same_class=True,
     )
+
+
+def test_boosttrack() -> None:
+    assert presets.boosttrack() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        stages=[
+            Match(
+                dets="any",
+                similarity=IoU(buffer=0.15),
+                min_similarity=0.25,
+                prefer=[Shape(weight=0.25), Mahalanobis(weight=0.25)],
+            )
+        ],
+        motion=ConstantVelocity(),
+        lifecycle=Lifecycle(confirm_hits=3, max_unseen_s=1.0),
+        same_class=True,
+    )
+    assert presets.boosttrack() == presets.boosttrack(appearance=False)
+    assert presets.boosttrack().appearance == AppearanceMemory()
+    with_appearance = presets.boosttrack(appearance=True)
+    assert with_appearance.stages[0].prefer == (
+        Shape(weight=0.25),
+        Mahalanobis(weight=0.25),
+        AppearanceBonus(weight=0.75, boost=0.5),
+    )
+    assert with_appearance.appearance == AppearanceMemory(keep=0.95, by_score=True)
+
+
+def test_boosttrack_options() -> None:
+    config = presets.boosttrack(
+        strong_score=0.7,
+        weak_score=0.2,
+        new_track_score=0.8,
+        min_iou=0.2,
+        buffer=0.3,
+        confirm_hits=2,
+        max_unseen_s=2,
+        shape_weight=1.0,
+        mahalanobis_weight=2.0,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.7, weak=0.2, new_track=0.8)
+    stage = config.stages[0]
+    assert stage.dets == "any"
+    assert stage.similarity == IoU(buffer=0.3)
+    assert stage.min_similarity == 0.2
+    assert stage.prefer == (Shape(weight=1.0), Mahalanobis(weight=2.0))
+    assert config.motion == ConstantVelocity()
+    assert config.lifecycle == Lifecycle(confirm_hits=2, max_unseen_s=2)
+    assert config.same_class is False
+    # Each preference can be turned off.
+    plain = presets.boosttrack(shape_weight=0, mahalanobis_weight=0)
+    assert plain.stages[0].prefer == ()
+    only_shape = presets.boosttrack(shape_weight=0.5, mahalanobis_weight=0)
+    assert only_shape.stages[0].prefer == (Shape(weight=0.5),)
+    only_motion = presets.boosttrack(shape_weight=0, mahalanobis_weight=0.5)
+    assert only_motion.stages[0].prefer == (Mahalanobis(weight=0.5),)
+
+
+def test_boosttrack_appearance_options_need_appearance() -> None:
+    for name, value in [
+        ("appearance_weight", 0.5),
+        ("appearance_boost", 0.25),
+        ("appearance_keep", 0.5),
+    ]:
+        with pytest.raises(
+            ConfigError, match=rf"{name} \({value}\) needs boosttrack\(appearance=True\)"
+        ):
+            presets.boosttrack(**{name: value})
 
 
 def test_botsort() -> None:
@@ -416,7 +487,10 @@ def test_unknown_option_message() -> None:
 
 
 def test_unknown_preset() -> None:
-    allowed = "botsort, bytetrack, cbiou, deepocsort, hybridsort, ocsort, sfsort, sort, tracky"
+    allowed = (
+        "boosttrack, botsort, bytetrack, cbiou, deepocsort, hybridsort, ocsort, sfsort, sort, "
+        "tracky"
+    )
     with pytest.raises(ConfigError, match=rf"unknown preset 'deepsort'\. Allowed: {allowed}"):
         Tracker("deepsort")
 
@@ -513,6 +587,20 @@ def test_options_need_a_preset_name() -> None:
         ),
         ("hybridsort", {"direction_steps": 0}, "direction_steps must be between 1 and 30, got 0"),
         ("hybridsort", {"appearance": 1}, "appearance must be a bool, got 1"),
+        ("boosttrack", {"shape_weight": 11}, "shape_weight must be between 0 and 10, got 11.0"),
+        (
+            "boosttrack",
+            {"mahalanobis_weight": -1},
+            "mahalanobis_weight must be between 0 and 10, got -1.0",
+        ),
+        ("boosttrack", {"buffer": 101}, "buffer must be between 0 and 100, got 101.0"),
+        ("boosttrack", {"confirm_hits": 0}, "confirm_hits must be between 1 and 1000000, got 0"),
+        (
+            "boosttrack",
+            {"weak_score": 0.9},
+            "strong_score (0.6, the default) must not be below weak_score (0.9)",
+        ),
+        ("boosttrack", {"appearance": 1}, "appearance must be a bool, got 1"),
     ],
 )
 def test_option_errors_name_the_option(name: str, options: dict[str, object], message: str) -> None:

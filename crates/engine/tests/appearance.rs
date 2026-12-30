@@ -320,6 +320,8 @@ fn with_reid(min_similarity: f32, similarity: Vec<Term>) -> Spec {
         confidence: None,
         floor: None,
         bonus: None,
+        shape: None,
+        mahalanobis: None,
     });
     s.memory = Some(Memory {
         keep: 0.9,

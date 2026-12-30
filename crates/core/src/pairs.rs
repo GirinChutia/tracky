@@ -1,6 +1,7 @@
 //! Values computed for candidate pairs only: the box similarity of `SFSORT`,
-//! the vertical overlap of `Hybrid-SORT`, the direction penalty of `OC-SORT`
-//! and the confidence cue of `Hybrid-SORT`.
+//! the vertical overlap of `Hybrid-SORT`, the direction penalty of `OC-SORT`,
+//! the confidence cue of `Hybrid-SORT`, the shape cue of `BoostTrack++` and the
+//! Kalman motion cue of `BoostTrack++`.
 //!
 //! Rows of [`Candidates`] are tracks and columns detections, as made by
 //! [`crate::overlap::iou_candidates`].
@@ -11,12 +12,17 @@ use std::f32::consts::{FRAC_PI_2, PI};
 /// by this.
 const FLOOR: f32 = 1000.0;
 
+/// The 95% gate of a 4-DOF chi-squared distribution, used by the Mahalanobis cue.
+/// `BoostTrack++` uses the same gate for its squared Mahalanobis distance.
+const CHI2_GATE: f32 = 9.4877;
+
 /// The smallest positive `f32`. A similarity below about 7e-43 divided by [`FLOOR`]
 /// would round to 0, and then an allowed pair could not be matched.
 const SMALLEST: f32 = f32::from_bits(1);
 
 use crate::boxes::BoxesRef;
 use crate::candidates::Candidates;
+use crate::filter::measurement_variance;
 use crate::tracks::{Observation, Tracks};
 
 /// Replace the `IoU` of each pair with the `BBSI` of its two boxes:
@@ -98,6 +104,107 @@ pub fn add_confidence(
         for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
             let det = det_rows.map_or(col as usize, |rows| rows[col as usize] as usize);
             *gain += weight * (1.0 - (track_score - det_scores[det]).abs());
+        }
+        start = end;
+    }
+}
+
+/// Add the shape cue of `BoostTrack++` to each candidate pair:
+/// `weight * exp(-(dw + dh))`, where `dw = abs(tw - dw) / max(tw, dw)` and
+/// `dh = abs(th - dh) / max(th, dh)` are the relative width and height differences,
+/// or 0 when the larger of the two sizes is at most 0.
+///
+/// Only the candidate pairs are touched, so this never changes which pairs are
+/// allowed. Allocates nothing.
+pub fn add_shape(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, weight: f32, c: &mut Candidates) {
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let (tx1, ty1, tx2, ty2) = (
+            tracks.x1[row],
+            tracks.y1[row],
+            tracks.x2[row],
+            tracks.y2[row],
+        );
+        let (tw, th) = (tx2 - tx1, ty2 - ty1);
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let (det_w, det_h) = (dets.x2[j] - dets.x1[j], dets.y2[j] - dets.y1[j]);
+            let largest_w = tw.max(det_w);
+            let largest_h = th.max(det_h);
+            let dw = if largest_w > 0.0 {
+                (tw - det_w).abs() / largest_w
+            } else {
+                0.0
+            };
+            let dh = if largest_h > 0.0 {
+                (th - det_h).abs() / largest_h
+            } else {
+                0.0
+            };
+            *gain += weight * (-(dw + dh)).exp();
+        }
+        start = end;
+    }
+}
+
+/// Add the Kalman motion-uncertainty cue of `BoostTrack++` to each candidate pair:
+/// `weight * exp(-d2 / 9.4877)`, where `d2` is the squared diagonal Mahalanobis
+/// distance between the predicted track box and the detection box in
+/// `(cx, cy, w, h)`, over the innovation variance `p_pp + r` of each coordinate.
+///
+/// `r` is the measurement noise variance per squared box size, as in [`crate::filter::Noise::r`].
+/// `track_rows[i]` is the row in `tracks` and `track_boxes` of candidate row `i`;
+/// `None` means they are the same. `track_boxes` holds the predicted boxes of all
+/// tracks, in row order. Allocates nothing.
+pub fn add_mahalanobis(
+    tracks: &Tracks,
+    track_boxes: BoxesRef<'_>,
+    track_rows: Option<&[u32]>,
+    dets: BoxesRef<'_>,
+    r: f32,
+    weight: f32,
+    c: &mut Candidates,
+) {
+    let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
+    let (widths, heights) = (&tracks.w().pos, &tracks.h().pos);
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let track = track_rows.map_or(row, |rows| rows[row] as usize);
+        let (x1, y1) = (track_boxes.x1[track], track_boxes.y1[track]);
+        let (x2, y2) = (track_boxes.x2[track], track_boxes.y2[track]);
+        let track_box = [
+            f32::midpoint(x1, x2),
+            f32::midpoint(y1, y2),
+            x2 - x1,
+            y2 - y1,
+        ];
+        let w = widths[track];
+        let h = heights[track];
+        let variance = [
+            p_cx[track] + measurement_variance(r, w, 1.0),
+            p_cy[track] + measurement_variance(r, h, 1.0),
+            p_w[track] + measurement_variance(r, w, 1.0),
+            p_h[track] + measurement_variance(r, h, 1.0),
+        ];
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let detection = [
+                f32::midpoint(dets.x1[j], dets.x2[j]),
+                f32::midpoint(dets.y1[j], dets.y2[j]),
+                dets.x2[j] - dets.x1[j],
+                dets.y2[j] - dets.y1[j],
+            ];
+            let mut d2 = 0.0;
+            for k in 0..4 {
+                let s = variance[k];
+                if s > 0.0 {
+                    let diff = track_box[k] - detection[k];
+                    d2 += diff * diff / s;
+                }
+            }
+            *gain += weight * (-d2 / CHI2_GATE).exp();
         }
         start = end;
     }
@@ -406,6 +513,161 @@ mod tests {
         }
         for (x, y) in [(0.0, 0.0), (-0.0, 0.0), (-0.0, -0.0)] {
             assert_eq!(angle(y, x), 0.0);
+        }
+    }
+
+    /// The shape similarity of the contract, in f64.
+    fn shape_f64(a: [f32; 4], b: [f32; 4]) -> f64 {
+        let (tw, th) = (
+            f64::from(a[2]) - f64::from(a[0]),
+            f64::from(a[3]) - f64::from(a[1]),
+        );
+        let (dw, dh) = (
+            f64::from(b[2]) - f64::from(b[0]),
+            f64::from(b[3]) - f64::from(b[1]),
+        );
+        let relative = |first: f64, second: f64| {
+            let largest = first.max(second);
+            if largest > 0.0 {
+                (first - second).abs() / largest
+            } else {
+                0.0
+            }
+        };
+        (-(relative(tw, dw) + relative(th, dh))).exp()
+    }
+
+    #[test]
+    fn shape_matches_f64() {
+        let mut rng = Rng(4);
+        let (tracks, a) = boxes(&mut rng, 40);
+        let (dets, b) = boxes(&mut rng, 50);
+        let mut c = pairs(&tracks, &dets);
+        let before = c.gain.clone();
+        add_shape(tracks.as_ref(), dets.as_ref(), 0.25, &mut c);
+        assert!(c.col.len() > 100);
+        for (row, &a) in a.iter().enumerate() {
+            for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
+                let shape = shape_f64(a, b[c.col[k] as usize]);
+                let expected = f64::from(before[k]) + 0.25 * shape;
+                assert!((f64::from(c.gain[k]) - expected).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn mahalanobis_matches_f64_and_follows_row_maps() {
+        let noise = Noise {
+            q_pos: 0.0,
+            q_vel: 0.0,
+            r: 0.0025,
+            var_pos: 0.01,
+            var_vel: 0.0,
+        };
+        let mut tracks = Tracks::new(3);
+        let raw = [
+            [0.0, 0.0, 10.0, 10.0],
+            [2.0, 0.0, 12.0, 10.0],
+            [100.0, 100.0, 140.0, 140.0],
+        ];
+        for b in raw {
+            tracks.add(b, 0.9, 0, 0, 0.0, noise).unwrap();
+        }
+        let mut track_boxes = Boxes::default();
+        tracks.write_boxes(&mut track_boxes);
+        let raw_dets = [
+            [0.0, 0.0, 10.0, 10.0],
+            [2.0, 0.0, 12.0, 10.0],
+            [0.0, 0.0, 12.0, 10.0],
+            [105.0, 100.0, 145.0, 140.0],
+            [101.0, 100.0, 141.0, 140.0],
+        ];
+        let mut dets = Boxes::default();
+        for b in raw_dets {
+            dets.push(b);
+        }
+        let mut c = pairs(&track_boxes, &dets);
+        assert_eq!(c.col.len(), 8);
+        let before = c.gain.clone();
+        // Candidate row 0 is track 2 and row 1 is track 0.
+        let track_rows = [2_u32, 0];
+        let mut subset_c = Candidates::default();
+        subset_c.reset(5);
+        subset_c.col.extend([0, 2]);
+        subset_c.gain.extend([0.5, 0.4]);
+        subset_c.finish_row();
+        subset_c.col.push(3);
+        subset_c.gain.push(0.2);
+        subset_c.finish_row();
+        assert_eq!(subset_c.rows(), 2);
+        add_mahalanobis(
+            &tracks,
+            track_boxes.as_ref(),
+            Some(&track_rows),
+            dets.as_ref(),
+            noise.r,
+            0.3,
+            &mut subset_c,
+        );
+        let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
+        let variances = |track: usize| {
+            let w = f64::from(tracks.w().pos[track]);
+            let h = f64::from(tracks.h().pos[track]);
+            let r = f64::from(noise.r);
+            let cx = f64::from(p_cx[track]) + r * w * w;
+            let cy = f64::from(p_cy[track]) + r * h * h;
+            let width = f64::from(p_w[track]) + r * w * w;
+            let height = f64::from(p_h[track]) + r * h * h;
+            [cx, cy, width, height]
+        };
+        let centre_size = |b: [f32; 4]| {
+            let [x1, y1, x2, y2] = b.map(f64::from);
+            [
+                f64::midpoint(x1, x2),
+                f64::midpoint(y1, y2),
+                x2 - x1,
+                y2 - y1,
+            ]
+        };
+        let expected = |row: usize, col: usize, before: f32| {
+            let track = track_rows[row] as usize;
+            let t = centre_size(raw[track]);
+            let d = centre_size(raw_dets[col]);
+            let s = variances(track);
+            let d2: f64 = (0..4)
+                .filter(|&k| s[k] > 0.0)
+                .map(|k| (t[k] - d[k]).powi(2) / s[k])
+                .sum();
+            f64::from(before) + 0.3 * (-d2 / 9.4877).exp()
+        };
+        assert!((f64::from(subset_c.gain[0]) - expected(0, 0, 0.5)).abs() < 1e-5);
+        assert!((f64::from(subset_c.gain[1]) - expected(0, 2, 0.4)).abs() < 1e-5);
+        assert!((f64::from(subset_c.gain[2]) - expected(1, 3, 0.2)).abs() < 1e-5);
+
+        // Without a row map, every row uses the track of the same row.
+        add_mahalanobis(
+            &tracks,
+            track_boxes.as_ref(),
+            None,
+            dets.as_ref(),
+            noise.r,
+            0.3,
+            &mut c,
+        );
+        for row in 0..3 {
+            let t = centre_size(raw[row]);
+            let s = variances(row);
+            for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
+                let j = c.col[k] as usize;
+                let d = centre_size(raw_dets[j]);
+                let d2: f64 = (0..4)
+                    .filter(|&i| s[i] > 0.0)
+                    .map(|i| (t[i] - d[i]).powi(2) / s[i])
+                    .sum();
+                let want = f64::from(before[k]) + 0.3 * (-d2 / 9.4877).exp();
+                assert!((f64::from(c.gain[k]) - want).abs() < 1e-5);
+            }
         }
     }
 

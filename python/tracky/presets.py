@@ -22,8 +22,10 @@ from tracky.config import (
     HeightOverlap,
     IoU,
     Lifecycle,
+    Mahalanobis,
     Match,
     ScoreLevels,
+    Shape,
     Stationary,
     _count,
     _instance,
@@ -32,6 +34,7 @@ from tracky.config import (
 )
 
 __all__ = [
+    "boosttrack",
     "botsort",
     "bytetrack",
     "cbiou",
@@ -154,6 +157,106 @@ def sort(
         stages=[Match(dets="strong", min_similarity=min_iou)],
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+    )
+
+
+def boosttrack(
+    *,
+    strong_score: float = 0.6,
+    weak_score: float = 0.1,
+    new_track_score: float = 0.7,
+    min_iou: float = 0.25,
+    buffer: float = 0.15,
+    confirm_hits: int = 3,
+    max_unseen_s: float = 1.0,
+    shape_weight: float = 0.25,
+    mahalanobis_weight: float = 0.25,
+    same_class: bool = True,
+    appearance: bool = False,
+    appearance_weight: float = 0.75,
+    appearance_boost: float = 0.5,
+    appearance_keep: float = 0.95,
+) -> Config:
+    """BoostTrack++: Stanojevic and Todorovic, MVA 2024 (arXiv 2408.13003).
+
+    One matching stage takes every strong and weak detection over the predicted box
+    enlarged by ``buffer``, and prefers pairs close in shape (`Shape`), close in the
+    Kalman filter's motion metric (`Mahalanobis`), and, with ``appearance=True``, pairs
+    whose embeddings stand out (`AppearanceBonus`). The motion is a constant-velocity
+    Kalman filter, which supports ``camera=`` in ``update``.
+
+    With ``appearance=True``, ``update`` needs ``embeddings=``, and each track's embedding
+    is updated with a weight that depends on the detection's score. The appearance
+    options then apply and must otherwise be left at their defaults.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. Ours.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. Ours.
+        new_track_score: an unmatched strong detection above this starts a track,
+            ``strong_score`` to 1. Ours.
+        min_iou: a pair must overlap more than this, at least 0 and below 1. Ours.
+        buffer: each side of both boxes grows by this fraction of its own width or height
+            before computing the similarity, 0 to 100. Ours.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours.
+        max_unseen_s: seconds a lost track is kept. Ours.
+        shape_weight: how much a pair with identical width and height adds, 0 to 10. 0
+            turns the shape cue off. Ours, from BoostTrack++'s shape similarity cue.
+        mahalanobis_weight: how much a pair at the predicted box in the Kalman metric
+            adds, 0 to 10. 0 turns the motion-uncertainty cue off. Ours, from
+            BoostTrack++'s Mahalanobis cue.
+        same_class: only match detections of the track's class. Ours.
+        appearance: prefer pairs whose embeddings stand out, and take ``embeddings`` in
+            ``update``. False, the default, uses boxes only, as the other
+            ``appearance_`` options then have no effect and must be left alone.
+        appearance_weight: the constant part of the appearance bonus, 0 to 10. From
+            Deep OC-SORT.
+        appearance_boost: the largest gap in cosine that counts for the bonus, 0 to 2.
+            From Deep OC-SORT.
+        appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
+            OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+    """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(boosttrack, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(boosttrack, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    enlargement = _number("buffer", buffer, 0.0, 100.0)
+    shape = _number("shape_weight", shape_weight, 0.0, 10.0)
+    mahalanobis = _number("mahalanobis_weight", mahalanobis_weight, 0.0, 10.0)
+    _instance("appearance", appearance, bool)
+    weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
+    boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    _check_appearance_options(
+        boosttrack,
+        appearance,
+        appearance_weight=weight,
+        appearance_boost=boost,
+        appearance_keep=keep,
+    )
+    prefer: list[Shape | Mahalanobis | AppearanceBonus] = []
+    if shape:
+        prefer.append(Shape(weight=shape))
+    if mahalanobis:
+        prefer.append(Mahalanobis(weight=mahalanobis))
+    if appearance:
+        prefer.append(AppearanceBonus(weight=weight, boost=boost))
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=[
+            Match(
+                dets="any",
+                similarity=IoU(buffer=enlargement),
+                min_similarity=min_iou,
+                prefer=prefer,
+            )
+        ],
+        motion=ConstantVelocity(),
+        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        same_class=same_class,
+        appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
     )
 
 
@@ -820,6 +923,7 @@ def sfsort(
 
 # The names `Tracker` accepts.
 PRESETS: dict[str, Callable[..., Config]] = {
+    "boosttrack": boosttrack,
     "botsort": botsort,
     "bytetrack": bytetrack,
     "cbiou": cbiou,
