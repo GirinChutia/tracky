@@ -598,6 +598,57 @@ mixed = dataclasses.replace(
 tracker = tracky.Tracker(mixed, fps=30, image_size=(1920, 1080))
 ```
 
+### Custom similarity blocks
+
+`tracky.Custom(fn)` multiplies a stage's similarity by factors from your own Python
+function. It must be multiplied with `IoU()`, `BBSI()` or `Appearance()`, optionally with
+`HeightOverlap()` and/or `Score()`; a bare `Custom` is an error. The function is called at
+most once per stage and frame, only when the stage has candidate pairs, never once per
+pair. Those pairs are the stage's selected tracks and detections that already pass the
+base similarity and the stage minimum.
+
+```python
+def same_lane(tracks, dets, pairs):
+    track_x = (tracks.boxes[pairs[:, 0], 0] + tracks.boxes[pairs[:, 0], 2]) / 2
+    det_x = (dets.boxes[pairs[:, 1], 0] + dets.boxes[pairs[:, 1], 2]) / 2
+    return ((track_x < 100) == (det_x < 100)).astype(np.float32)
+
+
+custom_config = tracky.Config(
+    stages=[
+        tracky.Match(dets="any", similarity=tracky.IoU() * tracky.Custom(same_lane)),
+    ],
+)
+custom_tracker = tracky.Tracker(custom_config, fps=30)
+custom_tracker.update([[20, 0, 40, 20, 0.9, 0]])
+custom_tracker.update([[21, 0, 41, 20, 0.9, 0]])
+```
+
+The arguments are the stage's selected rows: `tracks` has `ids` (int64), `boxes` (float32
+`[T, 4]`, x1, y1, x2, y2), `scores` (float32), `class_ids` (int32) and `states` (uint8:
+0 tentative, 1 confirmed, 2 lost); `dets` has `boxes` (float32), `scores` (float32) and
+`class_ids` (int32). `tracks.boxes` are the stage's track boxes: predicted, or last seen
+with `IoU(track_box="last_seen")`. `pairs` is int32 `[K, 2]`: column 0 is a row into
+`tracks` and column 1 a column into `dets`.
+
+The return value must become a 1D float32 array of length `K`, finite and in `[0, 1]`.
+Each factor multiplies its pair's similarity; 0 removes the pair, and the final value
+still has to pass `min_similarity`. If the callback raises or returns a bad shape or
+value, the frame is rejected with that error (`ValueError` for a bad result), and the
+tracks, timestamp and stats stay as before, so the frame can be retried.
+
+A config with `Custom` cannot be saved: `Config.to_dict()`, `Config.save()`,
+`Tracker.to_state()` and `Tracker.save_state()` raise `ConfigError` ("Config with
+Custom(...) cannot be saved to dict/TOML/JSON"). `explain()` shows `Custom(name)`, or the
+callback's `repr` if it has no name. `reconfigure()` can switch callbacks or remove them
+live.
+
+In Rust, implement `tracky_engine::CustomFactor` and pass it to
+`Engine::update_with_custom`. Its `evaluate` receives the stage and factor indices, the
+`CustomTracks`, `CustomDetections` and `CustomPairs` views, and fills `out` with one
+factor per pair. A missing hook raises `Error::CustomMissing`; a hook error or bad factor
+fails the frame and leaves the engine unchanged.
+
 ## Every setting
 
 All types take keyword arguments and check them when created. A wrong value raises
@@ -614,6 +665,8 @@ All types take keyword arguments and check them when created. A wrong value rais
 | `lifecycle` | `Lifecycle` | `Lifecycle()` | when tracks are confirmed and removed |
 | `same_class` | `True`, `False` | `True` | a track only matches detections of its own class |
 | `appearance` | `AppearanceMemory` | `AppearanceMemory()` | how tracks keep their appearance; used by stages with an `Appearance` similarity or that prefer `AppearanceFloor` or `AppearanceBonus`, and other configs must leave it alone |
+| `per_class` | mapping or pairs of `(class_id, ClassOverride)` | `()` | settings that one class changes from the global ones; see [Per-class settings and class groups](#per-class-settings-and-class-groups) |
+| `class_groups` | groups of at least two class IDs, no class in two groups | `()` | classes that may share a track with `same_class=True`; see [Per-class settings and class groups](#per-class-settings-and-class-groups) |
 
 If `scores.weak` is below `scores.strong`, or `scores.strong_per_tenfold` is above 0,
 at least one stage must take weak detections. A stage must also be able to find tracks: `tentative` exists only if
@@ -646,7 +699,7 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
 | `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"` | all three | which tracks, by their state when the frame began |
-| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `HeightOverlap` and/or `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
+| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `HeightOverlap`, `Score()` and/or `Custom(fn)` | `IoU()` | how a track and a detection are compared, 0 to 1 |
 | `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
 | `prefer` | up to one each of `Direction`, `Confidence`, `Shape`, `Mahalanobis`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction, confidence, shape, motion or appearance; the last two not with `Appearance()` |
@@ -659,6 +712,7 @@ Weak detections can keep a track going but never start one.
 | `HeightOverlap` | none | | | multiplies by the vertical overlap along `y`: intersection over union, 0 to 1 |
 | `Appearance` | none | | | cosine of the track's memory and the detection's embedding, clamped to 0 to 1; no spatial gate |
 | `Score` | none | | | multiplies by the detection's score |
+| `Custom` | `fn` | callable | — | calls `fn(tracks, dets, pairs)` once per stage and frame and multiplies by its factors in 0 to 1; see [Custom similarity blocks](#custom-similarity-blocks) |
 
 `HeightOverlap` is HIoU: the length of the boxes' intersection along `y` divided by the
 length of their union along `y`, 0 when they do not overlap vertically. `IoU() *
@@ -686,7 +740,8 @@ cosine by the detection's score. See [Appearance](#appearance).
 
 Each similarity needs exactly one `IoU`, `BBSI` or `Appearance`. `min_similarity` applies to
 the final product, so with `Score()` a low score, or with `HeightOverlap()` a low vertical
-overlap, also makes a pair harder to match.
+overlap, also makes a pair harder to match. A `Custom` term must be multiplied with one of
+those measures; it cannot be used alone.
 
 ### `Direction`
 
@@ -887,6 +942,46 @@ These change input and output, not tracking, so they are not saved in a config.
 `update(dets, ..., embeddings=None)` takes the embeddings of the appearance rules, one row per
 detection, including for `tracky(reid=True)`. See [Appearance](#appearance).
 
+## Per-class settings and class groups
+
+`Config.per_class` maps a class ID to a `ClassOverride`, or to a dict of its fields.
+Fields left as `None` (or out of the dict) inherit the global setting; at least one field
+must be set. The ranges and checks are the same as the global settings:
+
+| `ClassOverride` field | Overrides |
+|---|---|
+| `strong_score`, `weak_score`, `new_track_score` | score levels for that class |
+| `confirm_hits` | matches before a track of that class is confirmed |
+| `max_unseen_s`, `edge_unseen_s` | seconds a lost track of that class stays |
+| `fade_s`, `fade_to` | fading of a lost track of that class |
+| `new_track_max_iou` | new-track suppression overlap for that class |
+
+Other settings, such as `max_tracks` or `edge_margin`, are global. Detections are split
+into strong, weak and ignored using their own class's levels. A track uses the override
+of its current class for confirmation, removal, fading and new-track suppression; a new
+track starts with its detection's class, and a match updates it to the detection's class.
+The config checks that the stages can use any weak detections, tentative or lost tracks
+that the overrides can produce.
+
+```python
+grouped = tracky.Config(
+    stages=[tracky.Match(dets="any")],
+    same_class=True,
+    per_class={1: tracky.ClassOverride(max_unseen_s=2.0)},
+    class_groups=[[1, 2]],
+)
+grouped_tracker = tracky.Tracker(grouped, fps=30)
+```
+
+`Config.class_groups` lists groups of class IDs that may share a track while
+`same_class=True`. Classes in one group match each other like one class, and also count
+as one class for `new_track_max_iou` suppression. A matched track takes the detection's
+class ID, so its output `class_id` and per-class overrides switch to that class. Each
+group needs at least two class IDs, no class may appear in two groups, and groups and
+their classes are stored sorted. `class_groups` requires `same_class=True`; with
+`same_class=False` every class already matches every other, so grouping raises
+`ConfigError`.
+
 ## Save and load
 
 `save` writes every value, so a file keeps its meaning if a default changes later.
@@ -903,7 +998,47 @@ True
 ```
 
 `to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict:
-a missing or unknown field is an error.
+a missing or unknown field is an error. Tables carry `schema: 2`, which adds `per_class`
+and `class_groups` to schema 1. A schema 1 table has neither field; it loads with both
+empty and is written back as schema 2. A schema newer than 2 raises `ConfigError`.
+
+## Save and load tracker state
+
+`to_state()` returns the tracker's config, options, stats and live tracks as bytes.
+`from_state(data)` restores them, accepting `bytes`, `bytearray` or `memoryview`.
+`save_state(path)` and `load_state(path)` read and write those bytes as a file.
+
+```python
+saved_tracker = tracky.Tracker("bytetrack", fps=30)
+saved_tracker.update([[100, 50, 140, 130, 0.9, 0]])
+data = saved_tracker.to_state()
+restored = tracky.Tracker.from_state(data)
+restored.save_state("tracker.state")
+loaded = tracky.Tracker.load_state("tracker.state")
+print(loaded.to_state() == data)
+```
+
+```text
+True
+```
+
+A restored tracker continues bit for bit: later `update` calls return the same `Tracks`
+fields byte for byte and the same `stats` as the original, and `to_state()` matches.
+This holds mid-stream for every preset, with appearance, camera matrices, skipped
+frames, `reset()` and `reconfigure()`, because the state includes the config, preset
+name and options, tracker options (`fps`, `invalid`, `on_bad_time`, `include`,
+`image_size`), statistics, time, camera history, appearance memory and track history.
+
+The container is little-endian with no padding: the 8-byte magic `TRKYSTAT`, a `u32`
+format version (currently 1), a `u32` metadata length, UTF-8 strict JSON metadata, a
+`u32` state length, the native state bytes, and a `u32` CRC-32 over the metadata followed
+by the state. Bad magic, an unknown version, truncation, trailing bytes and a CRC mismatch
+raise `ValueError`. The metadata is strict JSON with every config and option field
+checked; duplicate, missing or unknown keys and non-finite numbers raise `ConfigError`.
+No pickling is used: the JSON holds no code.
+
+A config with `Custom` cannot be saved to dict, TOML, JSON or tracker state. `to_state()`
+and `save_state()` raise `ConfigError`, as do `Config.to_dict()` and `Config.save()`.
 
 ## See what a tracker does: `explain()`
 
@@ -924,18 +1059,150 @@ lifecycle
 ```
 
 If you pass a `Config` object, even one from `tracky.presets`, it is shown as
-`custom config` with no marks.
+`custom config` with no marks. Per-class overrides appear after `stages` as
+`per_class[<id>]`, showing only the fields that are set, each marked
+`(class override; global <value>)`. `class_groups` is shown under `classes` only when it
+is nonempty.
+
+```python
+override_config = tracky.Config(
+    stages=[tracky.Match(dets="any")],
+    scores=tracky.ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+    per_class={2: tracky.ClassOverride(max_unseen_s=3.0)},
+)
+text = tracky.Tracker(override_config).explain()
+print(text.split("per_class[2]", 1)[1].split("\n\n", 1)[0].strip())
+```
+
+```text
+max_unseen_s          3.0    (class override; global 1.0)
+```
 
 `tracker.config` is the `Config` in use.
 
-## Coming in v0.2
+## Changing a live tracker: `reconfigure()`
 
-Not available yet:
+`Tracker.reconfigure(config=None, *, fps=..., invalid=..., on_bad_time=..., include=..., image_size=..., **options)`
+changes the config or tracker options between frames and keeps every existing track.
+`config` may be a new `Config`, a preset name, or `None` to keep the current config and
+change options.
 
-- your own similarity and filter blocks, in Python or Rust
-- per-class settings and class groups
-- `reconfigure()`, to change settings while tracking
-- `calibrate()`, to work out score levels for your detector
-- saving and loading the state of a running tracker
-- more presets, for example `deepocsort`
-- a pool for many camera streams
+```python
+live = tracky.Tracker("bytetrack", fps=30)
+live.update([[100, 50, 140, 130, 0.9, 0]])
+live.reconfigure("tracky", max_unseen_s=2.0)
+live.reconfigure(include=("lost",))
+live.reconfigure(min_iou=0.25)
+```
+
+Tracker options are the same as for `Tracker`; `image_size=None` clears it, which is
+refused while `edge_margin` is above 0. Passing `fps` raises `ConfigError`, even with the
+same value: create a new tracker instead. With a preset name, `options` are that preset's
+options and replace its defaults; with `config=None` and preset options, the options merge
+with the tracker's previous preset options. Passing options with a `Config` is an error;
+change a `Config` with `dataclasses.replace(tracker.config, ...)`. `reconfigure()` with no
+arguments does nothing. Existing tracks and stats stay, and the change applies from the
+next `update`; use `reset()` only when you want to forget the tracks.
+
+Validation and compilation run before anything changes. If a value is invalid or the
+change cannot keep the live tracks, `reconfigure()` raises `ConfigError` and the config,
+options, tracks, stats and `to_state()` bytes are unchanged.
+
+| Change | Live? |
+|---|---|
+| `fps` | No: cannot be changed; create a new tracker |
+| Motion type (`ConstantVelocity`, `AverageVelocity`, `Stationary`) | No: needs a new tracker |
+| `replay_gaps` from `False` to `True` while tracks exist | No: needs a new tracker; `True` to `False` is live, and turning it on with no tracks is live |
+| `max_tracks` below the number of live tracks | No: needs a new tracker; raising it, or lowering it to at least the live count, is live |
+| Growing history past evicted observations (for example higher `Direction.steps` or `AverageVelocity.steps`, or from no history with live tracks) | No: needs a new tracker; shrinking, or growing before anything was evicted, is live |
+| Everything else: scores, stages and similarities, `per_class`, `class_groups`, `same_class`, `lifecycle`, other motion settings, appearance (including switching it on or off), presets, and `invalid`, `on_bad_time`, `include`, `image_size` | Live and atomic |
+
+Switching appearance on or off live keeps the appearance memory; switching `Custom`
+callbacks live is allowed, though a tracker with `Custom` cannot be saved.
+
+## Calibrating score levels: `calibrate()`
+
+`tracky.calibrate(sample, *, invalid="raise"|"drop")` suggests `ScoreLevels` from an
+unlabeled sample of detector scores. `sample` can be one `[N]` score array, one `[N, 6]`
+detection array (column 4 is the score), or any iterable of those, one per frame; empty
+frames are skipped.
+
+```python
+scores = np.concatenate([np.full(100, 0.15), np.full(50, 0.85)])
+levels = tracky.calibrate(scores)
+print(levels.weak, levels.strong, levels.new_track)
+```
+
+```text
+0.15 0.51 0.61
+```
+
+`levels` has `0 <= weak <= strong <= new_track <= 1`. It splits the scores with Otsu's
+method over a 100-bin histogram of 0 to 1 (the mean of tied best split bins), rounds to
+two decimals, and clamps:
+
+- `strong`: the split clamped to 0.2 through 0.85. If the scores have a spread of at most
+  0.001 or no split, 80% of the median (0 if all scores are 0, otherwise clamped to 0.05
+  through 0.85).
+- `weak`: the 15th percentile of positive scores not above `strong`, clamped to 0.05
+  through `strong`; when there are none, 0.1 capped at `strong`.
+- `new_track`: `strong + 0.1`, capped at 0.95 and at the highest sample score, never
+  below `strong`.
+
+`invalid="raise"` (the default) raises `ValueError` on a score that is not finite or is
+outside 0 to 1; `invalid="drop"` ignores it. Any other mode raises `ConfigError`. Bad
+shapes or non-numeric values raise `ValueError`, as does a sample with no valid scores.
+The result is an ordinary `ScoreLevels`, so it saves, loads and works with `Config` and
+`reconfigure()`.
+
+## Many camera streams: `StreamPool`
+
+`tracky.StreamPool(config=None, *, workers=None, fps=None, invalid="raise", on_bad_time="raise", include=(), image_size=None, **options)`
+tracks independent camera streams on a shared pool of worker threads. `config` is the
+default `Config` or preset name, or `None` if every stream gets its own. `workers`
+defaults to `os.cpu_count() or 1` and must be at least 1. The other options are the same
+as for `Tracker` and apply to every stream; preset `**options` need a preset name.
+
+```python
+with tracky.StreamPool("bytetrack", workers=2, fps=30) as pool:
+    pool.add("cam-0")
+    pool.add("cam-1", "botsort", max_unseen_s=2.0)
+    pending = [
+        pool.submit("cam-0", [[20, 30, 60, 90, 0.9, 0]]),
+        pool.submit("cam-1", [[200, 30, 240, 90, 0.9, 0]]),
+    ]
+    for future in pool.as_completed(pending):
+        tracks = future.result()
+```
+
+Streams:
+
+- `add(stream_id, config=None, **overrides)` adds a stream with a `Config`, preset name,
+  `Tracker`, or the pool's default config. `overrides` are preset options, merged with the
+  pool's default options when `config` is omitted; they cannot be given with a `Tracker`.
+  Duplicate IDs or a missing default config raise `ValueError`.
+- `remove(stream_id)` waits for that stream's queued frames to finish, removes it and
+  returns its `Tracker`; `tracker(stream_id)` returns it without removing it.
+- `streams` is the sorted tuple of stream IDs; `len(pool)` and `stream_id in pool` work as
+  expected.
+
+Frames:
+
+- `submit(stream_id, dets=None, *, boxes=None, scores=None, class_ids=None, timestamp=None, camera=None, embeddings=None)`
+  queues a frame and returns at once with a `concurrent.futures.Future` whose `result()`
+  is its `Tracks`. The arguments are the same as for `Tracker.update`. Do not change
+  input arrays until the future is done.
+- `update(...)` has the same arguments, submits and waits for the result.
+- `as_completed(futures)` works like `concurrent.futures.as_completed`.
+- An error in one frame is raised by its future (or `update` call) and does not break the
+  stream or pool; later frames continue.
+- Frames of one stream run in submission order, one at a time; frames of different
+  streams run concurrently on the workers. A slow camera or callback never holds up
+  another stream, and each stream's output is bit-identical to a standalone `Tracker`
+  for any number of workers.
+
+Use the pool as a context manager or call `close(wait=True)`. After closing, `add`,
+`submit` and `update` raise `RuntimeError`; `wait=False` lets queued frames keep running
+on the workers. The Rust `tracky_engine::StreamPool` has the same design using only
+`std`: `new(workers)`, `add_stream`, `remove_stream`, `submit` returning a `Ticket`
+(`wait`, `try_wait`), `has_stream` and `stream_ids`.

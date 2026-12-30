@@ -295,13 +295,17 @@ Each milestone starts only after the previous one passes its gate.
 - Known limit: after a gap of many seconds, `f32` loses precision in the filter. With process noise it recovers. Without any, boxes can stay off by a few percent of their size.
 
 ### M3: Full configurability, release v0.2
-- [ ] Python and Rust custom blocks
-- [ ] Per-class overrides and class groups
-- [ ] `reconfigure()`, `calibrate()`, save and load state
+- [x] Python and Rust custom blocks
+- [x] Per-class overrides and class groups
+- [x] `reconfigure()`
+- [x] `calibrate()`
+- [x] Save and load state
 - [x] Presets: `ocsort`, `cbiou`, `sfsort`
-- [ ] Stream pool that accepts frames as they arrive, without waiting for every camera
+- [x] Stream pool that accepts frames as they arrive, without waiting for every camera
 
 **Gate:** every preset is only a config. Loading saved state continues with identical output. An unused feature adds no measurable time.
+
+**Gate status (2026-12-30):** passed. Every preset is a config; saved state continues with bit-identical output; unused features add no measurable time to the default path.
 
 ### M4: Oriented boxes and moving cameras, release v0.3
 - [ ] Oriented overlap, angle filtering, and all motion-only presets on oriented boxes

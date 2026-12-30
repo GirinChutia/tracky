@@ -79,6 +79,8 @@ and `tracky(reid=True)` uses it to find a lost person again elsewhere. `tracky.r
 `OnnxEmbedder` for an ONNX model (extra `tracky[onnx]`); no model weights are included. See
 [Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md).
 
+Settings can be changed per class with `ClassOverride` / `Config.per_class`, and `Config.class_groups` lets classes share a track. `reconfigure()` changes a live tracker between frames without losing its tracks. `to_state()` / `from_state()` and `save_state()` / `load_state()` save and restore a running tracker bit for bit. `calibrate(sample)` suggests score levels for your detector, `Custom(fn)` adds your own similarity factor (or Rust's `CustomFactor` trait), and `StreamPool` tracks many camera streams on shared worker threads with per-stream FIFO order.
+
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 
 ## Build and test

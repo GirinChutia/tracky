@@ -34,6 +34,15 @@ All are configs of the same engine, so their parts can be mixed.
 
 - [x] Rust core and engine, Python API with type hints; NumPy is the only required dependency
 - [x] Configs that are checked strictly, saved as TOML or JSON, and explained by `explain()`
+- [x] Per-class overrides (`ClassOverride`, `Config.per_class`) and class groups
+      (`Config.class_groups`); config schema 2 still loads schema 1 files
+- [x] Custom similarity blocks: `tracky.Custom(fn)` in Python and the `CustomFactor` trait in
+      Rust, called once per stage with all candidate pairs
+- [x] Live `Tracker.reconfigure()` with atomic validation, keeping existing tracks
+- [x] `tracky.calibrate(sample)` suggests score levels from detector scores with Otsu's method
+- [x] Bit-identical tracker state: `to_state()` / `from_state()` and `save_state()` / `load_state()`
+- [x] `StreamPool` for many camera streams, with per-stream FIFO order and deterministic output,
+      in Rust and Python
 - [x] Time in seconds, so dropped frames and changing frame rates are handled
 - [x] Camera motion: `update(..., camera=)` with any matrix, and `CameraMotion`, which measures it without OpenCV
 - [x] Appearance: `update(..., embeddings=)`, a memory per track, two matching rules
@@ -147,9 +156,6 @@ with other packages are not in the repository yet.
 7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
 ## Planned
-
-**Fully configurable:** settings per class, changing settings while running, saving a tracker's state, own
-building blocks in Python and Rust, score levels suggested from sample detections, many camera streams.
 
 **Rotated boxes** for all motion-only trackers.
 

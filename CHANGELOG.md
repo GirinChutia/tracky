@@ -3,6 +3,26 @@
 Until 1.0, a new minor version (0.x) may change names, settings and defaults. Such
 changes are listed here.
 
+## 0.2.0
+
+Full configurability.
+
+- Per-class overrides with `ClassOverride` and `Config.per_class`, and `Config.class_groups`
+  for classes that may share a track while `same_class=True`. Configs use schema 2 and still
+  load schema 1 files.
+- `Tracker.reconfigure(...)` changes settings and tracker options between frames, keeping
+  existing tracks, with atomic validation and a clear error when a change needs a new tracker.
+- `tracky.calibrate(sample, invalid=...)` suggests `ScoreLevels` from detector scores with
+  Otsu's method.
+- Bit-identical tracker state with `to_state()` / `from_state()` and `save_state()` /
+  `load_state()`, in a versioned `TRKYSTAT` container with strict metadata and a CRC-32.
+- Custom similarity blocks: `tracky.Custom(fn)` in Python and the `CustomFactor` trait in
+  Rust, called once per stage and frame with all candidate pairs. They cannot be saved to
+  dict, TOML, JSON or tracker state.
+- `tracky.StreamPool` tracks many camera streams on shared worker threads, with per-stream
+  FIFO order and output identical for any number of workers. The Rust `tracky_engine::StreamPool`
+  does the same using only `std`.
+
 ## 0.1.0
 
 First release.
@@ -47,7 +67,7 @@ First release.
 - Wheels for Linux, macOS on Apple silicon and Windows, also for free-threaded
   Python 3.14 and 3.15.
 
-Known limits: no custom Python blocks, settings per class or oriented boxes yet.
+Known limits: no oriented boxes yet.
 Appearance needs embeddings from a model you supply; `tracky.reid` includes crops and an ONNX embedder, but no weights. Camera motion is measured from the images only, so it needs texture. On a blank background,
 such as a plain wall, empty sky or fog, a moving object can be taken for the camera, with `ok`
 True. Without objects in view `ok` is False. Do not pass the matrix there.
