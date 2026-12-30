@@ -3,6 +3,22 @@
 Until 1.0, a new minor version (0.x) may change names, settings and defaults. Such
 changes are listed here.
 
+## 0.3.0
+
+Oriented boxes.
+
+- `Config.geometry` (`"axis_aligned"` by default, or `"oriented"`) and `geometry=` on all
+  eleven presets. Oriented input is `[N, 7]` (`cx, cy, w, h, angle, score, class_id`) or
+  `boxes=[N, 5], scores=, class_ids=`; `Tracks.boxes` is `float32 [M, 5]` with `cx, cy,
+  w, h, angle`. Angles are in radians, counter-clockwise as seen in the image, normalized
+  to `[-pi/2, pi/2)`. Configs use schema 3, which adds `geometry`; schema 2 and schema 1
+  files still load with `geometry="axis_aligned"`.
+- Exact oriented IoU by stack Sutherland-Hodgman polygon clipping with buffered AABB
+  pre-gating, a continuous angle filter with 90°/180° alignment, and oriented `BBSI`,
+  `HeightOverlap`, `Direction`, `Shape`, `Mahalanobis`, `new_track_max_iou` and `Custom`
+  boxes. `Config.geometry` cannot change in `reconfigure()`: it needs a new tracker. See
+  `docs/decisions/0008-oriented-boxes.md`.
+
 ## 0.2.0
 
 Full configurability.
@@ -29,7 +45,7 @@ First release.
 
 - `Tracker` with the eleven presets `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`,
   `botsort`, `deepocsort`, `tracky`, `hybridsort`, `boosttrack` and `tracktrack`, for
-  `x1, y1, x2, y2` boxes.
+  `x1, y1, x2, y2` boxes (`[N, 6]`); oriented boxes (`[N, 7]`) were added in 0.3.0.
 - `CameraMotion` measures how the camera moved between two images, from corners, pyramidal
   optical flow and a robust fit. Its `[2, 3]` matrix goes to `Tracker.update(..., camera=matrix)`,
   which works with every preset and moves the tracks before they are predicted. Without
@@ -67,7 +83,7 @@ First release.
 - Wheels for Linux, macOS on Apple silicon and Windows, also for free-threaded
   Python 3.14 and 3.15.
 
-Known limits: no oriented boxes yet.
+Known limits in 0.1.0: no oriented boxes; they were added in 0.3.0.
 Appearance needs embeddings from a model you supply; `tracky.reid` includes crops and an ONNX embedder, but no weights. Camera motion is measured from the images only, so it needs texture. On a blank background,
 such as a plain wall, empty sky or fog, a moving object can be taken for the camera, with `ok`
 True. Without objects in view `ok` is False. Do not pass the matrix there.

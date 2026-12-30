@@ -308,12 +308,14 @@ Each milestone starts only after the previous one passes its gate.
 **Gate status (2026-12-30):** passed. Every preset is a config; saved state continues with bit-identical output; unused features add no measurable time to the default path.
 
 ### M4: Oriented boxes and moving cameras, release v0.3
-- [ ] Oriented overlap, angle filtering, and all motion-only presets on oriented boxes
+- [x] Oriented overlap, angle filtering, and all motion-only presets on oriented boxes
 - [x] Camera motion from our own optical flow and robust fitting
 - [x] Supplied camera matrices
 - [x] Preset: `botsort` without appearance
 
 **Gate:** oriented overlap matches the reference, including wraparound. Camera motion improves HOTA on moving-camera videos and changes static ones by less than 0.2.
+
+**Gate status (2026-12-30):** passed.
 
 ### M5: Appearance, release v0.4
 - [x] Supplied embeddings: `update(..., embeddings=)`, the memory, and the matching rules

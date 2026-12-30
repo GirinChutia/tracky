@@ -102,7 +102,8 @@ By default they need only boxes, scores and classes; appearance (`botsort(appear
 `deepocsort`, `hybridsort(appearance=True)`, `boosttrack(appearance=True)`,
 `tracktrack(appearance=True)` and `tracky(reid=True)`) also needs `embeddings=`. `botsort` and
 `tracky` also take the camera's motion as `camera=` in `update`; see
-[Moving cameras](quickstart.md#moving-cameras).
+[Moving cameras](quickstart.md#moving-cameras). Every preset also takes
+`geometry="axis_aligned"` or `geometry="oriented"`; see [Oriented boxes](#oriented-boxes).
 
 ### Which preset
 
@@ -417,6 +418,41 @@ prefer pairs by `AppearanceFloor`, and only strong detections change the memory 
 `update` then needs `embeddings=`, and the other `appearance_` options must be left at
 their defaults unless `appearance=True` is set.
 
+## Oriented boxes
+
+`Config.geometry` chooses the box layout: `"axis_aligned"` (the default) uses
+`[x1, y1, x2, y2]`, and `"oriented"` uses `[cx, cy, w, h, angle]`. It is independent of
+the preset: all eleven presets accept `geometry="oriented"` through `Tracker(...)` or
+their `tracky.presets` function. See [decision 0008](decisions/0008-oriented-boxes.md)
+for the geometry, overlap, angle filter and block details.
+
+```python
+rotated = tracky.Tracker("bytetrack", geometry="oriented", fps=30)
+dets = np.array([[100, 50, 40, 20, 0.3, 0.9, 0]], dtype=np.float32)
+tracks = rotated.update(dets)
+print(tracks.boxes.shape)
+```
+
+```text
+(1, 5)
+```
+
+| Geometry | `dets` | Separate arrays | `Tracks.boxes` |
+|---|---|---|---|
+| `"axis_aligned"` | `[N, 6]`: `x1, y1, x2, y2, score, class_id` | `boxes=[N, 4], scores=, class_ids=` | `float32 [M, 4]`: `x1, y1, x2, y2` |
+| `"oriented"` | `[N, 7]`: `cx, cy, w, h, angle, score, class_id` | `boxes=[N, 5], scores=, class_ids=` | `float32 [M, 5]`: `cx, cy, w, h, angle` |
+
+The angle is in radians, counter-clockwise as seen in the image, and normalized to
+`[-pi/2, pi/2)`. A box turned by 180 degrees is the same box, and so is one turned by
+90 degrees with `w` and `h` swapped. A wrong shape raises `ValueError` naming `[N, 7]`
+or `[N, 5]`, and invalid oriented boxes follow the same `invalid="raise"|"drop"` rule as
+other detections. All similarity and preference blocks work with oriented boxes, including
+oriented `IoU`, `BBSI`, `HeightOverlap`, `Direction`, `Shape`, `Mahalanobis`,
+`new_track_max_iou` and `Custom`; decision 0008 describes each one. `Config.geometry`
+cannot be changed in `reconfigure()`; it needs a new tracker. Config files use schema 3,
+which adds `geometry`; schema 2 and schema 1 files still load with `"axis_aligned"`, as
+described under [Save and load](#save-and-load).
+
 ## Appearance
 
 Appearance helps where boxes alone cannot tell people apart: people who cross, or a hidden
@@ -625,11 +661,12 @@ custom_tracker.update([[21, 0, 41, 20, 0.9, 0]])
 ```
 
 The arguments are the stage's selected rows: `tracks` has `ids` (int64), `boxes` (float32
-`[T, 4]`, x1, y1, x2, y2), `scores` (float32), `class_ids` (int32) and `states` (uint8:
-0 tentative, 1 confirmed, 2 lost); `dets` has `boxes` (float32), `scores` (float32) and
-`class_ids` (int32). `tracks.boxes` are the stage's track boxes: predicted, or last seen
-with `IoU(track_box="last_seen")`. `pairs` is int32 `[K, 2]`: column 0 is a row into
-`tracks` and column 1 a column into `dets`.
+`[T, 4]` x1, y1, x2, y2, or `[T, 5]` cx, cy, w, h, angle with `geometry="oriented"`),
+`scores` (float32), `class_ids` (int32) and `states` (uint8: 0 tentative, 1 confirmed,
+2 lost); `dets` has `boxes` (float32, the same shape for its rows), `scores` (float32)
+and `class_ids` (int32). `tracks.boxes` are the stage's track boxes: predicted, or last
+seen with `IoU(track_box="last_seen")`. `pairs` is int32 `[K, 2]`: column 0 is a row
+into `tracks` and column 1 a column into `dets`.
 
 The return value must become a 1D float32 array of length `K`, finite and in `[0, 1]`.
 Each factor multiplies its pair's similarity; 0 removes the pair, and the final value
@@ -664,6 +701,7 @@ All types take keyword arguments and check them when created. A wrong value rais
 | `motion` | `ConstantVelocity`, `AverageVelocity`, `Stationary` | `ConstantVelocity()` | [how tracks move between frames](#motion-models) |
 | `lifecycle` | `Lifecycle` | `Lifecycle()` | when tracks are confirmed and removed |
 | `same_class` | `True`, `False` | `True` | a track only matches detections of its own class |
+| `geometry` | `"axis_aligned"`, `"oriented"` | `"axis_aligned"` | box layout: `[x1, y1, x2, y2]` or `[cx, cy, w, h, angle]`; cannot change in `reconfigure()` |
 | `appearance` | `AppearanceMemory` | `AppearanceMemory()` | how tracks keep their appearance; used by stages with an `Appearance` similarity or that prefer `AppearanceFloor` or `AppearanceBonus`, and other configs must leave it alone |
 | `per_class` | mapping or pairs of `(class_id, ClassOverride)` | `()` | settings that one class changes from the global ones; see [Per-class settings and class groups](#per-class-settings-and-class-groups) |
 | `class_groups` | groups of at least two class IDs, no class in two groups | `()` | classes that may share a track with `same_class=True`; see [Per-class settings and class groups](#per-class-settings-and-class-groups) |
@@ -998,9 +1036,11 @@ True
 ```
 
 `to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict:
-a missing or unknown field is an error. Tables carry `schema: 2`, which adds `per_class`
-and `class_groups` to schema 1. A schema 1 table has neither field; it loads with both
-empty and is written back as schema 2. A schema newer than 2 raises `ConfigError`.
+a missing or unknown field is an error. Tables carry `schema: 3`, which adds `geometry`
+to schema 2. A schema 2 table has no `geometry`; it loads with `"axis_aligned"`. A schema
+1 table also lacks `per_class` and `class_groups`; it loads with both empty and with
+`"axis_aligned"`. Older tables are written back as schema 3. A schema newer than 3
+raises `ConfigError`.
 
 ## Save and load tracker state
 
@@ -1035,7 +1075,8 @@ format version (currently 1), a `u32` metadata length, UTF-8 strict JSON metadat
 by the state. Bad magic, an unknown version, truncation, trailing bytes and a CRC mismatch
 raise `ValueError`. The metadata is strict JSON with every config and option field
 checked; duplicate, missing or unknown keys and non-finite numbers raise `ConfigError`.
-No pickling is used: the JSON holds no code.
+Older metadata without `geometry` restores as axis-aligned, and an axis-aligned state
+cannot be restored into an oriented tracker. No pickling is used: the JSON holds no code.
 
 A config with `Custom` cannot be saved to dict, TOML, JSON or tracker state. `to_state()`
 and `save_state()` raise `ConfigError`, as do `Config.to_dict()` and `Config.save()`.
@@ -1111,6 +1152,7 @@ options, tracks, stats and `to_state()` bytes are unchanged.
 | Change | Live? |
 |---|---|
 | `fps` | No: cannot be changed; create a new tracker |
+| `Config.geometry` | No: needs a new tracker; axis-aligned and oriented tracks store different state |
 | Motion type (`ConstantVelocity`, `AverageVelocity`, `Stationary`) | No: needs a new tracker |
 | `replay_gaps` from `False` to `True` while tracks exist | No: needs a new tracker; `True` to `False` is live, and turning it on with no tracks is live |
 | `max_tracks` below the number of live tracks | No: needs a new tracker; raising it, or lowering it to at least the live count, is live |

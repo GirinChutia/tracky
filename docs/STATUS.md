@@ -5,10 +5,11 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
-**In one paragraph:** tracky has eleven trackers, camera motion, appearance matching and looks-only
-re-identification, all on one Rust engine. Without camera motion and appearance it is at least 37 times
-faster than the other packages we could time. Its accuracy is close to the best of them but not ahead, and it
-switches ids more often than the best one. Nothing is published yet.
+**In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
+appearance matching and looks-only re-identification, all on one Rust engine. Without camera motion
+and appearance it is at least 37 times faster than the other packages we could time. Its accuracy is
+close to the best of them but not ahead, and it switches ids more often than the best one. Nothing is
+published yet.
 
 ## Done
 
@@ -35,7 +36,10 @@ All are configs of the same engine, so their parts can be mixed.
 - [x] Rust core and engine, Python API with type hints; NumPy is the only required dependency
 - [x] Configs that are checked strictly, saved as TOML or JSON, and explained by `explain()`
 - [x] Per-class overrides (`ClassOverride`, `Config.per_class`) and class groups
-      (`Config.class_groups`); config schema 2 still loads schema 1 files
+      (`Config.class_groups`); config schema 3 still loads schema 2 and schema 1 files
+- [x] Oriented boxes: `Config.geometry="oriented"`, `[N, 7]` input and `[M, 5]` output,
+      oriented IoU with AABB pre-gating, angle filtering and 90°/180° alignment, on all
+      eleven presets, see [decision 0008](decisions/0008-oriented-boxes.md)
 - [x] Custom similarity blocks: `tracky.Custom(fn)` in Python and the `CustomFactor` trait in
       Rust, called once per stage with all candidate pairs
 - [x] Live `Tracker.reconfigure()` with atomic validation, keeping existing tracks
@@ -143,7 +147,6 @@ with other packages are not in the repository yet.
 - Re-identification is still bounded by `max_unseen_s` / `edge_unseen_s` and usable prediction
   bounds; its 0.75 minimum is BoT-SORT's cosine distance, not tuned on real video.
 - Speed has only been measured on an Apple M5.
-- Upright boxes only.
 
 ## To do next
 
@@ -156,8 +159,6 @@ with other packages are not in the repository yet.
 7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
 ## Planned
-
-**Rotated boxes** for all motion-only trackers.
 
 **Appearance:** run the model only where the match is unclear.
 

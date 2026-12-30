@@ -70,7 +70,9 @@ We have not measured other machines yet. To measure yours, see the
 Early development: settings and names may still change between versions. The
 [changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has eleven
 trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `botsort`, `deepocsort`, `tracky`,
-`hybridsort`, `boosttrack` and `tracktrack`, for upright boxes. It has
+`hybridsort`, `boosttrack` and `tracktrack`, for upright boxes (`[N, 6]`: `x1, y1, x2, y2,
+score, class_id`) and rotated/oriented boxes (`[N, 7]`: `cx, cy, w, h, angle, score,
+class_id`, with `geometry="oriented"`; output boxes are `[M, 5]`). It has
 camera motion compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has appearance:
 `update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)`,
 `hybridsort(appearance=True)`, `boosttrack(appearance=True)`, `tracktrack(appearance=True)` and
