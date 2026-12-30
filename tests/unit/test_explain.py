@@ -3,7 +3,7 @@
 import pytest
 
 import tracky
-from tracky import Tracker
+from tracky import ClassOverride, Config, Match, ScoreLevels, Tracker
 from tracky._explain import explain
 
 
@@ -191,3 +191,52 @@ def test_reid_shows_the_appearance_section_and_its_stage() -> None:
 def test_long_values_keep_a_space_before_the_mark() -> None:
     text = Tracker("bytetrack", max_unseen_s=1234567.0).explain()
     assert "1234567.0 (you; bytetrack uses 1.0)" in text
+
+
+def test_class_groups_are_shown_only_when_nonempty() -> None:
+    config = Config(
+        stages=[Match(dets="any")],
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.6),
+    )
+    text = explain(config, None, {})
+    assert "class_groups" not in text
+    grouped = Config(
+        stages=[Match(dets="any")],
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.6),
+        class_groups=[[5, 2, 7]],
+    )
+    text = explain(grouped, None, {})
+    assert "same_class            True" in text
+    assert "class_groups          (2, 5, 7)" in text
+
+
+def test_per_class_sections_show_only_set_fields_and_global_value() -> None:
+    config = Config(
+        stages=[Match(dets="any")],
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        lifecycle=tracky.Lifecycle(max_unseen_s=1.0),
+        per_class={
+            2: ClassOverride(max_unseen_s=3.0, strong_score=0.8, new_track_score=0.8),
+        },
+    )
+    text = explain(config, None, {})
+    assert "per_class[2]" in text
+    assert "strong_score          0.8    (class override; global 0.6)" in text
+    assert "new_track_score       0.8    (class override; global 0.7)" in text
+    assert "max_unseen_s          3.0    (class override; global 1.0)" in text
+    section = text.split("per_class[2]", 1)[1].split("\n\n", 1)[0]
+    assert "weak_score" not in section
+    assert "confirm_hits" not in section
+    assert "(you" not in text
+
+
+def test_per_class_explain_keeps_an_override_equal_to_the_global_value() -> None:
+    config = Config(
+        stages=[Match(dets="any")],
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.6),
+        per_class={0: ClassOverride(fade_s=0.0, fade_to=0.25)},
+    )
+    text = explain(config, None, {})
+    assert "per_class[0]" in text
+    assert "fade_s                0.0    (class override; global 0.0)" in text
+    assert "fade_to               0.25   (class override; global 0.5)" in text

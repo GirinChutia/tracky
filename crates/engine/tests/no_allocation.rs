@@ -11,8 +11,8 @@ use std::hint::black_box;
 
 use common::{ALL, KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
-    AppearanceBonus, AppearanceFloor, Confidence, ConstantVelocity, Direction, EmbeddingInput,
-    Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets, states,
+    AppearanceBonus, AppearanceFloor, ClassOverride, Confidence, ConstantVelocity, Direction,
+    EmbeddingInput, Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets, states,
 };
 
 thread_local! {
@@ -188,6 +188,33 @@ fn frames_do_not_allocate_after_warm_up() {
     let mut track_aware = base();
     track_aware.lifecycle.new_track_max_iou = 0.5;
 
+    // Per-class overrides, both with and without class groups.
+    let mut overrides = base();
+    overrides.per_class = vec![
+        ClassOverride {
+            class_id: 1,
+            strong: Some(0.5),
+            weak: Some(0.05),
+            new_track: Some(0.7),
+            confirm_hits: Some(2),
+            max_unseen_s: Some(2.0),
+            edge_unseen_s: Some(0.1),
+            fade_s: Some(1.0),
+            fade_to: Some(0.2),
+            new_track_max_iou: Some(0.5),
+        },
+        ClassOverride {
+            class_id: 2,
+            fade_s: Some(0.0),
+            fade_to: Some(0.4),
+            ..ClassOverride::default()
+        },
+    ];
+    let mut grouped = overrides.clone();
+    grouped.class_groups = vec![vec![0, 1, 2]];
+    grouped.lifecycle.edge_margin = 0.1;
+    grouped.image_size = Some((900.0, 900.0));
+
     for s in [
         base(),
         observed,
@@ -199,6 +226,8 @@ fn frames_do_not_allocate_after_warm_up() {
         boosted,
         reid,
         track_aware,
+        overrides,
+        grouped,
     ] {
         check(&s);
     }

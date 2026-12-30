@@ -11,6 +11,7 @@ from tracky.config import (
     AppearanceBonus,
     AppearanceFloor,
     AverageVelocity,
+    ClassOverride,
     Confidence,
     Config,
     ConfigError,
@@ -551,6 +552,35 @@ def _motion(config: Config) -> tuple[int, list[float]]:
     return 2, []
 
 
+def _class_override(
+    class_id: int, override: ClassOverride
+) -> tuple[
+    int,
+    float | None,
+    float | None,
+    float | None,
+    int | None,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+]:
+    """An override as the engine's 10-tuple."""
+    return (
+        class_id,
+        override.strong_score,
+        override.weak_score,
+        override.new_track_score,
+        override.confirm_hits,
+        override.max_unseen_s,
+        override.edge_unseen_s,
+        override.fade_s,
+        override.fade_to,
+        override.new_track_max_iou,
+    )
+
+
 def _compile(
     config: Config,
     include: tuple[str, ...],
@@ -610,6 +640,11 @@ def _compile(
             if uses_appearance(config)
             else None
         ),
+        per_class=[
+            _class_override(class_id, override)
+            for class_id, override in cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
+        ],
+        class_groups=[list(group) for group in config.class_groups],
     )
 
 

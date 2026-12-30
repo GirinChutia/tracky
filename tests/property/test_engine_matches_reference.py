@@ -354,9 +354,86 @@ def random_config(rng: np.random.Generator, width: float, appearance: bool) -> d
         "edge_unseen_s": edge_unseen_s,
         "image_size": (width, width) if edge_margin > 0 or rng.random() < 0.1 else None,
         "appearance": memory,
-        # Filled in by `track_aware`, which has its own generator.
+        # Filled in by `track_aware` and `class_settings`, each with its own generator.
         "new_track_max_iou": 1.0,
+        "per_class": [],
+        "class_groups": [],
     }
+
+
+def class_settings(seed: int, config: dict[str, Any]) -> dict[str, Any]:
+    """``per_class`` and ``class_groups`` of a scene, from their own generator.
+
+    Class IDs 0, 1 and 2 are the classes of the video. Overrides are chosen to satisfy
+    the config's effective score order, so every scene is accepted by the plan.
+    """
+    rng = np.random.default_rng([seed, 7])
+    per_class: list[Any] = []
+    if rng.random() < 0.65:
+        count = 1 if rng.random() < 0.55 else 2
+        classes = sorted(int(c) for c in rng.choice(np.arange(3), size=count, replace=False))
+        strong = float(config["strong"])
+        weak = float(config["weak"])
+        new_track = float(config["new_track"])
+        scaled = config["strong_per_tenfold"] != 0.0 or config["new_track_per_tenfold"] != 0.0
+        for class_id in classes:
+            strong_o = weak_o = new_o = None
+            if rng.random() < 0.55:
+                strong_eff = strong
+                if rng.random() < 0.5:
+                    strong_o = float(rng.uniform(0.2, 0.85))
+                    strong_eff = strong_o
+                if weak <= strong_eff and rng.random() < 0.5:
+                    weak_o = None
+                else:
+                    weak_o = float(rng.uniform(0.0, strong_eff))
+                if scaled and rng.random() < 0.2:
+                    new_o = float(rng.uniform(0.0, 1.0))
+                elif new_track >= strong_eff and rng.random() < 0.5:
+                    new_o = None
+                else:
+                    new_o = float(rng.uniform(strong_eff, 1.0))
+            confirm_hits = int(rng.choice([1, 2, 3, 4])) if rng.random() < 0.45 else None
+            max_unseen = (
+                float(rng.choice([0.0, 1 / 30, 0.1, 0.3, 1.0, 5.0, 100.0]))
+                if rng.random() < 0.45
+                else None
+            )
+            edge_unseen = float(rng.choice([0.0, 0.1, 0.7, 100.0])) if rng.random() < 0.35 else None
+            fade_s = float(rng.choice([0.0, 0.05, 0.5, 1.0, 10.0])) if rng.random() < 0.4 else None
+            fade_to = float(rng.choice([0.0, 0.2, 0.5, 1.0])) if rng.random() < 0.4 else None
+            max_iou = float(rng.choice([0.05, 0.5, 1.0])) if rng.random() < 0.4 else None
+            if (
+                strong_o is None
+                and weak_o is None
+                and new_o is None
+                and confirm_hits is None
+                and max_unseen is None
+                and edge_unseen is None
+                and fade_s is None
+                and fade_to is None
+                and max_iou is None
+            ):
+                max_unseen = float(rng.choice([0.0, 0.5, 2.0]))
+            per_class.append(
+                (
+                    class_id,
+                    strong_o,
+                    weak_o,
+                    new_o,
+                    confirm_hits,
+                    max_unseen,
+                    edge_unseen,
+                    fade_s,
+                    fade_to,
+                    max_iou,
+                )
+            )
+    class_groups: list[list[int]] = []
+    if config["same_class"] and rng.random() < 0.45:
+        groups = [[0, 1], [1, 2], [0, 2], [0, 1, 2]]
+        class_groups = [groups[int(rng.integers(len(groups)))]]
+    return {"per_class": per_class, "class_groups": class_groups}
 
 
 class Video:
@@ -727,12 +804,25 @@ def prove_tie(config: dict[str, Any], reference: LoggingReference, theirs: dict[
     """
     assert len(set(theirs.values())) == len(theirs), f"a detection is used twice: {theirs}"
     remaining = dict(theirs)
+    group_of = {
+        int(class_id): index
+        for index, group in enumerate(config.get("class_groups", []))
+        for class_id in group
+    }
+
+    def class_key(class_id: int) -> tuple[int, int]:
+        if class_id in group_of:
+            return 1, group_of[class_id]
+        return 0, class_id
+
     for number, (_, log) in enumerate(zip(config["stages"], reference.log, strict=False)):
         ids, dets, similarity, values, minimum, track_class, det_class = log[:7]
         uncertain = log.uncertain if log.uncertain is not None else np.zeros(similarity.shape, bool)
         same = np.ones(similarity.shape, dtype=bool)
         if config["same_class"]:
-            same = np.equal.outer(track_class, det_class).reshape(similarity.shape)
+            for a, track in enumerate(track_class):
+                for b, det in enumerate(det_class):
+                    same[a, b] = class_key(track) == class_key(det)
 
         def best(above: float) -> dict[int, int]:
             pairs = best_matching(np.where(same & (similarity > above), values, 0.0))  # noqa: B023
@@ -802,7 +892,8 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
     rng = np.random.default_rng(seed)
     appearance = np.random.default_rng([seed, 3]).random() < APPEARANCE_SHARE
     video = Video(rng, int(rng.integers(1, 17)) if appearance else 0)
-    config = random_config(rng, video.width, appearance) | fading(seed) | track_aware(seed)
+    config = random_config(rng, video.width, appearance)
+    config |= fading(seed) | track_aware(seed) | class_settings(seed, config)
     everything = config | {"include": ALL_HIDDEN_STATES}
     engine = _core._Engine(**config)
     # A second engine that returns every track. ``include`` must only affect output.
@@ -1539,6 +1630,41 @@ def new_track_suppression_ignored(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
+def per_class_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 (the reference's keywords)
+            super().__init__(**kwargs)
+            self.per_class = {}
+            self.track_aware = self.new_track_max_iou < 1.0
+
+    return Mistake
+
+
+def per_class_lifecycle_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def confirm_hits_for(self, class_id: int) -> int:
+            return self.confirm_hits
+
+        def max_unseen_for(self, class_id: int) -> float:
+            return self.max_unseen_s
+
+        def edge_unseen_for(self, class_id: int) -> float:
+            return self.edge_unseen_s
+
+        def new_track_max_iou_for(self, class_id: int) -> float:
+            return self.new_track_max_iou
+
+    return Mistake
+
+
+def class_groups_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def classes_match(self, first: int, second: int) -> bool:
+            return first == second
+
+    return Mistake
+
+
 def missing_vectors_match(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
         def product(
@@ -1681,6 +1807,9 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "mahalanobis cue ignored": mahalanobis_ignored,
     "mahalanobis ignores filter variance": mahalanobis_without_filter_variance,
     "new track suppression ignored": new_track_suppression_ignored,
+    "per-class overrides ignored": per_class_ignored,
+    "per-class lifecycle ignored": per_class_lifecycle_ignored,
+    "class groups ignored": class_groups_ignored,
 }
 
 

@@ -51,6 +51,35 @@ const LARGEST_WEIGHT: f32 = 10.0;
 const LARGEST_BOOST: f32 = 2.0;
 /// Largest `Confidence.weight`.
 const LARGEST_CONFIDENCE: f32 = 1.0;
+/// Largest absolute class ID accepted by the engine and its class groups.
+const MOST_CLASS: i32 = 1 << 24;
+/// Largest `confirm_hits` of a per-class override.
+const MOST_HITS: u32 = 1_000_000;
+
+/// Overrides of the tracker's settings for one class.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClassOverride {
+    /// The class these overrides apply to.
+    pub class_id: i32,
+    /// Strong score level, 0 to 1.
+    pub strong: Option<f32>,
+    /// Weak score level, 0 to 1.
+    pub weak: Option<f32>,
+    /// New-track score level, 0 to 1.
+    pub new_track: Option<f32>,
+    /// Matches before confirmation, 1 to 1,000,000.
+    pub confirm_hits: Option<u32>,
+    /// Seconds a lost track stays unseen, finite and 0 or more.
+    pub max_unseen_s: Option<f64>,
+    /// Seconds a lost track near the edge stays unseen, finite and 0 or more.
+    pub edge_unseen_s: Option<f64>,
+    /// Seconds over which a lost track fades, finite and 0 or more.
+    pub fade_s: Option<f64>,
+    /// Lowest fading factor, 0 to 1.
+    pub fade_to: Option<f32>,
+    /// New-track suppression overlap, above 0 and at most 1.
+    pub new_track_max_iou: Option<f32>,
+}
 
 /// A tracker config as plain data. [`Plan::new`] checks it.
 #[derive(Clone, Debug)]
@@ -69,6 +98,10 @@ pub struct Spec {
     pub image_size: Option<(f64, f64)>,
     /// The appearance memory. Needed if a stage uses appearance; ignored otherwise.
     pub memory: Option<Memory>,
+    /// Overrides of settings for individual classes.
+    pub per_class: Vec<ClassOverride>,
+    /// Classes that may match across class IDs.
+    pub class_groups: Vec<Vec<i32>>,
 }
 
 /// How each track keeps its appearance, a unit vector of its own.
@@ -290,8 +323,103 @@ pub struct Plan {
     /// Whether some level depends on the number of objects.
     pub(crate) scaled: bool,
     pub(crate) edge: Option<Edge>,
-    /// Fading of lost tracks, or none when `fade_s` is 0.
-    pub(crate) fade: Option<Fade>,
+    /// Fading of lost tracks.
+    pub(crate) fade: FadeMode,
+    /// Per-class overrides, or none when no class overrides a setting.
+    pub(crate) per_class: Option<PerClass>,
+    /// Class groups, or none when classes only match themselves.
+    pub(crate) class_groups: Option<ClassGroups>,
+    /// Whether new-track suppression can apply to any class.
+    pub(crate) track_aware: bool,
+}
+
+/// The checked overrides of each class, sorted by class ID.
+#[derive(Clone, Debug)]
+pub(crate) struct PerClass {
+    entries: Vec<CompiledOverride>,
+}
+
+/// One checked per-class override.
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledOverride {
+    pub(crate) class_id: i32,
+    pub(crate) strong: Option<f32>,
+    pub(crate) weak: Option<f32>,
+    pub(crate) new_track: Option<f32>,
+    pub(crate) confirm_hits: Option<u32>,
+    pub(crate) max_unseen_s: Option<f64>,
+    pub(crate) edge_unseen_s: Option<f64>,
+    pub(crate) new_track_max_iou: Option<f32>,
+}
+
+impl PerClass {
+    fn find(&self, class_id: i32) -> Option<&CompiledOverride> {
+        self.entries
+            .binary_search_by_key(&class_id, |entry| entry.class_id)
+            .ok()
+            .map(|i| &self.entries[i])
+    }
+}
+
+/// Class IDs in groups and their group numbers, sorted by class ID.
+#[derive(Clone, Debug)]
+pub(crate) struct ClassGroups {
+    entries: Vec<(i32, u32)>,
+}
+
+impl ClassGroups {
+    /// The key of a class: its group's key, or the class itself when ungrouped.
+    pub(crate) fn key(&self, class_id: i32) -> u64 {
+        match self.entries.binary_search_by_key(&class_id, |&(id, _)| id) {
+            Ok(i) => (1_u64 << 32) | u64::from(self.entries[i].1),
+            Err(_) => u64::from(class_id as u32),
+        }
+    }
+}
+
+/// Fading of lost tracks, uniform or chosen per class.
+#[derive(Clone, Debug)]
+pub(crate) enum FadeMode {
+    /// Fading is off.
+    Off,
+    /// Every class fades alike.
+    Uniform(Fade),
+    /// Classes with an override fade as set, and the rest use the default.
+    PerClass(FadeTable),
+}
+
+/// Effective fading of each overridden class and the default.
+#[derive(Clone, Debug)]
+pub(crate) struct FadeTable {
+    default: Option<Fade>,
+    entries: Vec<(i32, Option<Fade>)>,
+}
+
+impl FadeMode {
+    /// Whether any class fades at all.
+    pub(crate) fn any(&self) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Uniform(_) => true,
+            Self::PerClass(table) => {
+                table.default.is_some() || table.entries.iter().any(|(_, fade)| fade.is_some())
+            }
+        }
+    }
+
+    /// The fading of a track of `class_id`, or none if that class does not fade.
+    pub(crate) fn for_class(&self, class_id: i32) -> Option<Fade> {
+        match self {
+            Self::Off => None,
+            Self::Uniform(fade) => Some(*fade),
+            Self::PerClass(table) => {
+                match table.entries.binary_search_by_key(&class_id, |&(id, _)| id) {
+                    Ok(i) => table.entries[i].1,
+                    Err(_) => table.default,
+                }
+            }
+        }
+    }
 }
 
 /// Lost tracks count for less the longer they are unseen, but never for less than
@@ -468,7 +596,16 @@ impl Plan {
             });
         }
         let edge = compile_edge(life, spec.image_size)?;
-        let fade = compile_fade(life)?;
+        let global_fade = compile_fade(life)?;
+        let (per_class, fade) = compile_overrides(spec, global_fade, scores_scaled)?;
+        let class_groups = compile_class_groups(spec)?;
+        let track_aware = life.new_track_max_iou < 1.0
+            || per_class.as_ref().is_some_and(|classes| {
+                classes
+                    .entries
+                    .iter()
+                    .any(|entry| entry.new_track_max_iou.is_some_and(|value| value < 1.0))
+            });
 
         let last_seen = stages.iter().any(|s| {
             matches!(
@@ -520,8 +657,233 @@ impl Plan {
             scaled,
             edge,
             fade,
+            per_class,
+            class_groups,
+            track_aware,
         })
     }
+
+    /// The override of `class_id`, if it has one.
+    pub(crate) fn class_override(&self, class_id: i32) -> Option<&CompiledOverride> {
+        self.per_class.as_ref()?.find(class_id)
+    }
+
+    /// Matches before a track of `class_id` is confirmed.
+    pub(crate) fn confirm_hits_for(&self, class_id: i32) -> u32 {
+        self.class_override(class_id)
+            .and_then(|entry| entry.confirm_hits)
+            .unwrap_or(self.lifecycle.confirm_hits)
+    }
+
+    /// Seconds a lost track of `class_id` stays unseen.
+    pub(crate) fn max_unseen_for(&self, class_id: i32) -> f64 {
+        self.class_override(class_id)
+            .and_then(|entry| entry.max_unseen_s)
+            .unwrap_or(self.lifecycle.max_unseen_s)
+    }
+
+    /// Seconds a lost track of `class_id` near the edge stays unseen.
+    pub(crate) fn edge_unseen_for(&self, class_id: i32) -> f64 {
+        self.class_override(class_id)
+            .and_then(|entry| entry.edge_unseen_s)
+            .unwrap_or(self.lifecycle.edge_unseen_s)
+    }
+
+    /// The overlap above which a new track of `class_id` is suppressed.
+    pub(crate) fn new_track_max_iou_for(&self, class_id: i32) -> f32 {
+        self.class_override(class_id)
+            .and_then(|entry| entry.new_track_max_iou)
+            .unwrap_or(self.lifecycle.new_track_max_iou)
+    }
+}
+
+/// Check and compile the per-class overrides, and resolve fading.
+#[allow(clippy::too_many_lines)] // The checks are read in order, one value each.
+fn compile_overrides(
+    spec: &Spec,
+    global_fade: Option<Fade>,
+    scores_scaled: bool,
+) -> Result<(Option<PerClass>, FadeMode), Error> {
+    let life = spec.lifecycle;
+    let mut entries = Vec::with_capacity(spec.per_class.len());
+    let mut fade_entries: Vec<(i32, Option<Fade>)> = Vec::new();
+    for ov in &spec.per_class {
+        let class_id = ov.class_id;
+        if !(-MOST_CLASS..=MOST_CLASS).contains(&class_id) {
+            return Err(Error::ClassId { value: class_id });
+        }
+        if ov.strong.is_none()
+            && ov.weak.is_none()
+            && ov.new_track.is_none()
+            && ov.confirm_hits.is_none()
+            && ov.max_unseen_s.is_none()
+            && ov.edge_unseen_s.is_none()
+            && ov.fade_s.is_none()
+            && ov.fade_to.is_none()
+            && ov.new_track_max_iou.is_none()
+        {
+            return Err(Error::ClassOverrideEmpty { class_id });
+        }
+        for (name, value) in [
+            ("strong", ov.strong),
+            ("weak", ov.weak),
+            ("new_track", ov.new_track),
+        ] {
+            if let Some(value) = value {
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(Error::ClassOverrideScoreLevel {
+                        class_id,
+                        name,
+                        value,
+                    });
+                }
+            }
+        }
+        if let Some(value) = ov.confirm_hits {
+            if !(1..=MOST_HITS).contains(&value) {
+                return Err(Error::ClassOverrideConfirmHits { class_id, value });
+            }
+        }
+        if let Some(value) = ov.max_unseen_s {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(Error::ClassOverrideMaxUnseen { class_id, value });
+            }
+        }
+        if let Some(value) = ov.edge_unseen_s {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(Error::ClassOverrideEdgeUnseen { class_id, value });
+            }
+        }
+        if let Some(value) = ov.fade_s {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(Error::ClassOverrideFadeSeconds { class_id, value });
+            }
+        }
+        if let Some(value) = ov.fade_to {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(Error::ClassOverrideFadeTo { class_id, value });
+            }
+        }
+        if let Some(value) = ov.new_track_max_iou {
+            if !(value > 0.0 && value <= 1.0) {
+                return Err(Error::ClassOverrideNewTrackMaxIou { class_id, value });
+            }
+        }
+        let weak = ov.weak.unwrap_or(spec.scores.weak);
+        let strong = ov.strong.unwrap_or(spec.scores.strong);
+        if weak > strong {
+            return Err(Error::ClassScoreOrder {
+                class_id,
+                weak,
+                strong,
+            });
+        }
+        let new_track = ov.new_track.unwrap_or(spec.scores.new_track);
+        if !scores_scaled && new_track < strong {
+            return Err(Error::ClassNewTrackOrder {
+                class_id,
+                new_track,
+                strong,
+            });
+        }
+        if ov.fade_s.is_some() || ov.fade_to.is_some() {
+            let fade_s = ov.fade_s.unwrap_or(life.fade_s);
+            let fade_to = ov.fade_to.unwrap_or(life.fade_to);
+            fade_entries.push((
+                class_id,
+                (fade_s > 0.0).then_some(Fade {
+                    seconds: fade_s,
+                    to: fade_to,
+                }),
+            ));
+        }
+        entries.push(CompiledOverride {
+            class_id,
+            strong: ov.strong,
+            weak: ov.weak,
+            new_track: ov.new_track,
+            confirm_hits: ov.confirm_hits,
+            max_unseen_s: ov.max_unseen_s,
+            edge_unseen_s: ov.edge_unseen_s,
+            new_track_max_iou: ov.new_track_max_iou,
+        });
+    }
+    entries.sort_by_key(|entry| entry.class_id);
+    for pair in entries.windows(2) {
+        if pair[0].class_id == pair[1].class_id {
+            return Err(Error::ClassOverrideDuplicate {
+                class_id: pair[0].class_id,
+            });
+        }
+    }
+    fade_entries.sort_by_key(|&(class_id, _)| class_id);
+    let fade = if fade_entries.is_empty() {
+        match global_fade {
+            Some(fade) => FadeMode::Uniform(fade),
+            None => FadeMode::Off,
+        }
+    } else {
+        FadeMode::PerClass(FadeTable {
+            default: global_fade,
+            entries: fade_entries,
+        })
+    };
+    let per_class = (!entries.is_empty()).then_some(PerClass { entries });
+    Ok((per_class, fade))
+}
+
+/// Check and compile the class groups.
+fn compile_class_groups(spec: &Spec) -> Result<Option<ClassGroups>, Error> {
+    if spec.class_groups.is_empty() {
+        return Ok(None);
+    }
+    if !spec.same_class {
+        return Err(Error::ClassGroupsSameClass);
+    }
+    let mut groups = Vec::with_capacity(spec.class_groups.len());
+    let mut seen = std::collections::HashMap::new();
+    for (number, group) in spec.class_groups.iter().enumerate() {
+        if group.len() < 2 {
+            return Err(Error::ClassGroupSize {
+                group: number,
+                len: group.len(),
+            });
+        }
+        let mut ids = group.clone();
+        for &class_id in &ids {
+            if !(-MOST_CLASS..=MOST_CLASS).contains(&class_id) {
+                return Err(Error::ClassGroupId {
+                    group: number,
+                    value: class_id,
+                });
+            }
+        }
+        ids.sort_unstable();
+        for pair in ids.windows(2) {
+            if pair[0] == pair[1] {
+                return Err(Error::ClassGroupDuplicate {
+                    group: number,
+                    class_id: pair[0],
+                });
+            }
+        }
+        for &class_id in &ids {
+            if seen.insert(class_id, number).is_some() {
+                return Err(Error::ClassGroupOverlap { class_id });
+            }
+        }
+        groups.push(ids);
+    }
+    groups.sort_by_key(|group| group[0]);
+    let mut entries = Vec::new();
+    for (number, group) in groups.into_iter().enumerate() {
+        let index = u32::try_from(number).expect("fewer groups than u32");
+        for class_id in group {
+            entries.push((class_id, index));
+        }
+    }
+    entries.sort_by_key(|&(class_id, _)| class_id);
+    Ok(Some(ClassGroups { entries }))
 }
 
 /// The motion model, the noise of its filter and whether it replays.

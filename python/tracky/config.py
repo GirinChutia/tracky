@@ -10,7 +10,7 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral, Real
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 __all__ = [
     "BBSI",
@@ -19,6 +19,7 @@ __all__ = [
     "AppearanceFloor",
     "AppearanceMemory",
     "AverageVelocity",
+    "ClassOverride",
     "Confidence",
     "Config",
     "ConfigError",
@@ -50,8 +51,20 @@ _MAX_SHIFT = 100.0
 _MAX_DISTANCE = 2.0  # a cosine distance, 1 - c for c from -1 to 1
 _MAX_WEIGHT = 10.0
 _MAX_BOOST = 2.0
+_MAX_CLASS = 16_777_216
 # Without overlap a BBSI is at most this, so only overlapping boxes are compared.
 _MIN_BBSI = 1 / 3
+_CLASS_OVERRIDE_FIELDS = (
+    "strong_score",
+    "weak_score",
+    "new_track_score",
+    "confirm_hits",
+    "max_unseen_s",
+    "edge_unseen_s",
+    "fade_s",
+    "fade_to",
+    "new_track_max_iou",
+)
 
 
 class ConfigError(ValueError):
@@ -252,6 +265,74 @@ class Product(Similarity):
     def __repr__(self) -> str:
         """Show the product as it is written."""
         return " * ".join(map(repr, self.terms))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ClassOverride:
+    """Settings that one class changes from the tracker's global settings.
+
+    Used in ``Config.per_class``. Every field that is None inherits the global value.
+    At least one field must be set.
+    """
+
+    strong_score: float | None = None
+    """Above this score a detection of this class is strong, 0 to 1. None inherits
+    ``Config.scores.strong``."""
+    weak_score: float | None = None
+    """Above this score a detection of this class is weak, 0 to 1. None inherits
+    ``Config.scores.weak``."""
+    new_track_score: float | None = None
+    """Above this score an unmatched strong detection of this class starts a track, 0 to 1.
+    None inherits ``Config.scores.new_track``."""
+    confirm_hits: int | None = None
+    """Matches before a track of this class is confirmed, a count from 1 to 1,000,000.
+    None inherits ``Config.lifecycle.confirm_hits``."""
+    max_unseen_s: float | None = None
+    """Seconds a lost track of this class stays unseen, finite and at least 0. None inherits
+    ``Config.lifecycle.max_unseen_s``."""
+    edge_unseen_s: float | None = None
+    """Seconds a lost track of this class near the edge stays unseen, finite and at least 0.
+    None inherits ``Config.lifecycle.edge_unseen_s``."""
+    fade_s: float | None = None
+    """Seconds over which a lost track of this class fades, finite and at least 0. 0 turns
+    fading off for this class. None inherits ``Config.lifecycle.fade_s``."""
+    fade_to: float | None = None
+    """The lowest factor of fading for this class, 0 to 1. None inherits
+    ``Config.lifecycle.fade_to``."""
+    new_track_max_iou: float | None = None
+    """Overlap above which a new track of this class is suppressed, above 0 and at most 1.
+    None inherits ``Config.lifecycle.new_track_max_iou``."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        for name in ("strong_score", "weak_score", "new_track_score"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _number(f"ClassOverride.{name}", value, 0.0, 1.0))
+        if self.confirm_hits is not None:
+            object.__setattr__(
+                self, "confirm_hits", _count("ClassOverride.confirm_hits", self.confirm_hits)
+            )
+        for name in ("max_unseen_s", "edge_unseen_s", "fade_s"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _number(f"ClassOverride.{name}", value, 0.0))
+        if self.fade_to is not None:
+            object.__setattr__(
+                self, "fade_to", _number("ClassOverride.fade_to", self.fade_to, 0.0, 1.0)
+            )
+        if self.new_track_max_iou is not None:
+            object.__setattr__(
+                self,
+                "new_track_max_iou",
+                _number(
+                    "ClassOverride.new_track_max_iou",
+                    self.new_track_max_iou,
+                    0.0,
+                    1.0,
+                    above_low=True,
+                ),
+            )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -686,6 +767,100 @@ class Stationary:
     """Motion model: a track's box stays at its latest detection until the next match."""
 
 
+def _class_id(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        raise ConfigError(f"{name} must be a whole number, got {value!r}")
+    number = int(value)
+    if not -_MAX_CLASS <= number <= _MAX_CLASS:
+        raise ConfigError(f"{name} must be between -{_MAX_CLASS} and {_MAX_CLASS}, got {number}")
+    return number
+
+
+def _class_override(path: str, value: object) -> ClassOverride:
+    if isinstance(value, ClassOverride):
+        override = value
+    elif isinstance(value, Mapping):
+        allowed = ", ".join(_CLASS_OVERRIDE_FIELDS)
+        values: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str) or key not in _CLASS_OVERRIDE_FIELDS:
+                raise ConfigError(f"{path}.{key} is not a known field. Allowed: {allowed}")
+            if item is None:
+                raise ConfigError(f"{path}.{key} must not be null")
+            values[key] = item
+        override = ClassOverride(**values)
+    else:
+        raise ConfigError(f"{path} must be a ClassOverride or a mapping, got {value!r}")
+    if all(getattr(override, field) is None for field in _CLASS_OVERRIDE_FIELDS):
+        raise ConfigError(f"{path} must not be empty: set at least one override field")
+    return override
+
+
+def _per_class(
+    value: object,
+) -> tuple[tuple[int, ClassOverride], ...]:
+    entries: list[tuple[int, ClassOverride]] = []
+    seen: set[int] = set()
+
+    def add(class_id: int, override: ClassOverride) -> None:
+        if class_id in seen:
+            raise ConfigError(f"Config.per_class holds class {class_id} more than once")
+        seen.add(class_id)
+        entries.append((class_id, override))
+
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            class_id = _class_id("Config.per_class class ID", key)
+            add(class_id, _class_override(f"Config.per_class[{class_id}]", item))
+    else:
+        pairs = _sequence("Config.per_class", value)
+        for i, pair in enumerate(pairs):
+            if isinstance(pair, str | bytes) or not isinstance(pair, Sequence) or len(pair) != 2:
+                raise ConfigError(
+                    f"Config.per_class[{i}] must be a (class_id, override) pair, got {pair!r}"
+                )
+            class_id = _class_id(f"Config.per_class[{i}] class ID", pair[0])
+            add(
+                class_id,
+                _class_override(f"Config.per_class[{class_id}]", pair[1]),
+            )
+    entries.sort(key=lambda item: item[0])
+    return tuple(entries)
+
+
+def _class_groups(value: object, same_class: bool) -> tuple[tuple[int, ...], ...]:
+    groups = _sequence("Config.class_groups", value)
+    if not groups:
+        return ()
+    if not same_class:
+        raise ConfigError(
+            "Config.class_groups requires same_class=True; with same_class=False "
+            "every class already matches"
+        )
+    result: list[tuple[int, ...]] = []
+    seen: set[int] = set()
+    for i, group in enumerate(groups):
+        members = _sequence(f"Config.class_groups[{i}]", group)
+        if len(members) < 2:
+            raise ConfigError(
+                f"Config.class_groups[{i}] must hold at least 2 class IDs, got {len(members)}"
+            )
+        ids: list[int] = []
+        local: set[int] = set()
+        for j, member in enumerate(members):
+            class_id = _class_id(f"Config.class_groups[{i}][{j}]", member)
+            if class_id in local:
+                raise ConfigError(f"Config.class_groups[{i}] holds class {class_id} more than once")
+            if class_id in seen:
+                raise ConfigError(f"class {class_id} appears in more than one class group")
+            local.add(class_id)
+            ids.append(class_id)
+        seen.update(local)
+        result.append(tuple(sorted(ids)))
+    result.sort(key=lambda group: group[0])
+    return tuple(result)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Config:
     """A whole tracker: what to do with each frame."""
@@ -706,6 +881,16 @@ class Config:
     """How tracks remember their appearance. Only stages with an `Appearance` similarity
     or that prefer `AppearanceFloor` or `AppearanceBonus` use it. Other configs must leave
     it at its default."""
+    per_class: (
+        Mapping[int, ClassOverride | Mapping[str, Any]] | Sequence[tuple[int, ClassOverride]]
+    ) = ()
+    """Settings overridden for individual classes, mapping a class ID to a
+    `ClassOverride` or a mapping of its fields. Stored as a sorted tuple of
+    ``(class_id, ClassOverride)`` pairs."""
+    class_groups: Sequence[Sequence[int]] = ()
+    """Groups of class IDs that may share a track with `same_class=True`, each with at
+    least two classes and no class in two groups. Stored as a sorted tuple of sorted
+    tuples. Requires `same_class=True`."""
 
     def __post_init__(self) -> None:
         """Check the values and how they fit together."""
@@ -730,7 +915,12 @@ class Config:
         _instance("Config.lifecycle", self.lifecycle, Lifecycle)
         _instance("Config.same_class", self.same_class, bool)
         _instance("Config.appearance", self.appearance, AppearanceMemory)
+        per_class = _per_class(self.per_class)
+        class_groups = _class_groups(self.class_groups, self.same_class)
         object.__setattr__(self, "stages", stages)
+        object.__setattr__(self, "per_class", per_class)
+        object.__setattr__(self, "class_groups", class_groups)
+        self._check_class_overrides()
         self._check_detections()
         self._check_track_states()
         if self.appearance != AppearanceMemory() and not uses_appearance(self):
@@ -740,10 +930,44 @@ class Config:
                 "AppearanceBonus to a Match"
             )
 
+    def _class_overrides(self) -> tuple[tuple[int, ClassOverride], ...]:
+        return cast(tuple[tuple[int, ClassOverride], ...], self.per_class)
+
+    def _check_class_overrides(self) -> None:
+        scores = self.scores
+        assert scores.new_track is not None
+        steps = scores.strong_per_tenfold != 0 or scores.new_track_per_tenfold != 0
+        for class_id, override in self._class_overrides():
+            strong = override.strong_score if override.strong_score is not None else scores.strong
+            weak = override.weak_score if override.weak_score is not None else scores.weak
+            new_track = (
+                override.new_track_score
+                if override.new_track_score is not None
+                else scores.new_track
+            )
+            if weak > strong:
+                raise ConfigError(
+                    f"Config.per_class[{class_id}].weak_score must not be above its strong "
+                    f"score ({strong}), got {weak}"
+                )
+            if not steps and new_track < strong:
+                raise ConfigError(
+                    f"Config.per_class[{class_id}].new_track_score must not be below its "
+                    f"strong score ({strong}), got {new_track}"
+                )
+
     def _check_detections(self) -> None:
-        has_weak_level = self.scores.weak < self.scores.strong
-        # A rising strong level leaves weak detections in crowded frames, even if none before.
-        can_have_weak = has_weak_level or self.scores.strong_per_tenfold > 0
+        scores = self.scores
+        can_have_weak = scores.weak < scores.strong or scores.strong_per_tenfold > 0
+        if not can_have_weak:
+            for _, override in self._class_overrides():
+                strong = (
+                    override.strong_score if override.strong_score is not None else scores.strong
+                )
+                weak = override.weak_score if override.weak_score is not None else scores.weak
+                if weak < strong:
+                    can_have_weak = True
+                    break
         if can_have_weak and all(stage.dets == "strong" for stage in self.stages):
             raise ConfigError(
                 "Config.scores can give weak detections, but no stage matches weak detections. "
@@ -759,10 +983,30 @@ class Config:
 
     def _check_track_states(self) -> None:
         possible = {"confirmed"}
-        if self.lifecycle.confirm_hits > 1:
-            possible.add("tentative")
         lifecycle = self.lifecycle
-        if lifecycle.max_unseen_s > 0 or (lifecycle.edge_margin and lifecycle.edge_unseen_s):
+        overrides = self._class_overrides()
+        if lifecycle.confirm_hits > 1 or any(
+            (override.confirm_hits if override.confirm_hits is not None else lifecycle.confirm_hits)
+            > 1
+            for _, override in overrides
+        ):
+            possible.add("tentative")
+        lost = lifecycle.max_unseen_s > 0 or any(
+            (override.max_unseen_s if override.max_unseen_s is not None else lifecycle.max_unseen_s)
+            > 0
+            for _, override in overrides
+        )
+        if not lost and lifecycle.edge_margin:
+            lost = lifecycle.edge_unseen_s > 0 or any(
+                (
+                    override.edge_unseen_s
+                    if override.edge_unseen_s is not None
+                    else lifecycle.edge_unseen_s
+                )
+                > 0
+                for _, override in overrides
+            )
+        if lost:
             possible.add("lost")
         for i, stage in enumerate(self.stages):
             if not possible.intersection(stage.tracks):

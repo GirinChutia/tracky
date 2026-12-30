@@ -11,7 +11,7 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from tracky.config import (
     BBSI,
@@ -20,6 +20,7 @@ from tracky.config import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    ClassOverride,
     Confidence,
     Config,
     ConfigError,
@@ -38,7 +39,7 @@ from tracky.config import (
     Stationary,
 )
 
-SCHEMA = 1
+SCHEMA = 2
 
 _Built = TypeVar("_Built")
 
@@ -69,7 +70,7 @@ _PREFERENCES: dict[str, type] = {
     "appearance_floor": AppearanceFloor,
     "appearance_bonus": AppearanceBonus,
 }
-_LATER = ("per_class", "class_groups")
+_LATER: tuple[str, ...] = ()
 
 
 def _fields(cls: type) -> list[str]:
@@ -78,9 +79,19 @@ def _fields(cls: type) -> list[str]:
 
 def to_dict(config: Config) -> dict[str, Any]:
     """See `Config.to_dict`."""
+    overrides = cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
     return {
         "schema": SCHEMA,
         "same_class": config.same_class,
+        "per_class": {
+            str(class_id): {
+                field: value
+                for field in _fields(ClassOverride)
+                if (value := getattr(override, field)) is not None
+            }
+            for class_id, override in overrides
+        },
+        "class_groups": [list(group) for group in config.class_groups],
         "scores": dataclasses.asdict(config.scores),
         "motion": _typed_dict(config.motion, _MOTIONS),
         "lifecycle": dataclasses.asdict(config.lifecycle),
@@ -176,6 +187,46 @@ def _stage(data: object, path: str) -> Match:
     return _build(Match, path, values)
 
 
+def _per_class(data: object) -> dict[int, ClassOverride]:
+    if not isinstance(data, Mapping):
+        raise ConfigError(f"per_class must be a table, got {data!r}")
+    allowed = ", ".join(_fields(ClassOverride))
+    entries: dict[int, ClassOverride] = {}
+    for key, value in data.items():
+        if not isinstance(key, str):
+            raise ConfigError(f"per_class keys must be strings of whole numbers, got {key!r}")
+        try:
+            class_id = int(key)
+        except ValueError:
+            raise ConfigError(f"per_class key {key!r} must be a whole class ID") from None
+        if str(class_id) != key:
+            raise ConfigError(f"per_class key {key!r} must be written as {str(class_id)!r}")
+        if not -16_777_216 <= class_id <= 16_777_216:
+            raise ConfigError(
+                f"per_class class ID must be between -16777216 and 16777216, got {class_id}"
+            )
+        path = f"per_class[{key}]"
+        if not isinstance(value, Mapping):
+            raise ConfigError(f"{path} must be a table, got {value!r}")
+        fields: dict[str, Any] = {}
+        for name, field_value in value.items():
+            if name not in _fields(ClassOverride):
+                raise ConfigError(f"{path}.{name} is not a known field. Allowed: {allowed}")
+            if field_value is None:
+                raise ConfigError(f"{path}.{name} must not be null")
+            fields[name] = field_value
+        if not fields:
+            raise ConfigError(f"{path} must not be empty: set at least one override field")
+        entries[class_id] = _build(ClassOverride, path, fields)
+    return dict(sorted(entries.items()))
+
+
+def _class_groups(data: object) -> list[list[Any]]:
+    return [
+        _array(group, f"class_groups[{i}]") for i, group in enumerate(_array(data, "class_groups"))
+    ]
+
+
 def from_dict(data: Mapping[str, Any]) -> Config:
     """See `Config.from_dict`."""
     if not isinstance(data, Mapping):
@@ -190,11 +241,17 @@ def from_dict(data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"schema {schema} is newer than this version of tracky reads ({SCHEMA}). Upgrade tracky"
         )
+    if schema == 1:
+        data = dict(data)
+        data.setdefault("per_class", {})
+        data.setdefault("class_groups", [])
     values = dict(_table(data, "", ["schema", *_fields(Config)]))
     del values["schema"]
     for name, cls in _PLAIN_TABLES.items():
         values[name] = _build(cls, name, _table(values[name], name, _fields(cls)))
     values["motion"] = _typed(values["motion"], "motion", _MOTIONS)
+    values["per_class"] = _per_class(values["per_class"])
+    values["class_groups"] = _class_groups(values["class_groups"])
     values["stages"] = [
         _stage(stage, f"stages[{i}]") for i, stage in enumerate(_array(values["stages"], "stages"))
     ]
@@ -202,6 +259,21 @@ def from_dict(data: Mapping[str, Any]) -> Config:
         return Config(**values)
     except ConfigError as error:
         raise ConfigError(str(error).removeprefix("Config.")) from None
+
+
+def _toml_string(value: str) -> str:
+    # JSON string escapes are valid in TOML. TOML also wants DEL escaped.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _toml_key(key: str) -> str:
+    if (
+        key
+        and (key[0].isascii() and (key[0].isalpha() or key[0] == "_"))
+        and all(c.isascii() and (c.isalnum() or c in "_-") for c in key)
+    ):
+        return key
+    return _toml_string(key)
 
 
 def _toml_value(value: object) -> str:
@@ -212,12 +284,13 @@ def _toml_value(value: object) -> str:
         # form it gives for a finite number is valid TOML.
         return repr(value)
     if isinstance(value, str):
-        # JSON string escapes are valid in TOML. TOML also wants DEL escaped.
-        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+        return _toml_string(value)
     if isinstance(value, list):
         return f"[{', '.join(map(_toml_value, value))}]"
     assert isinstance(value, dict)
-    return "{" + ", ".join(f"{k} = {_toml_value(v)}" for k, v in value.items()) + "}"
+    return (
+        "{" + ", ".join(f"{_toml_key(str(k))} = {_toml_value(v)}" for k, v in value.items()) + "}"
+    )
 
 
 def to_toml(data: Mapping[str, Any]) -> str:

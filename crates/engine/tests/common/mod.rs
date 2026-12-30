@@ -63,6 +63,8 @@ pub fn spec() -> Spec {
         same_class: true,
         image_size: None,
         memory: None,
+        per_class: Vec::new(),
+        class_groups: Vec::new(),
     }
 }
 

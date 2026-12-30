@@ -378,6 +378,8 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "fade_to": 0.5,
         "image_size": None,
         "appearance": None,
+        "per_class": [],
+        "class_groups": [],
     }
     Tracker(config, include=("tentative",), on_bad_time="skip", fps=25)
     assert (seen["include"], seen["drop_invalid"], seen["skip_bad_time"]) == (1, False, True)

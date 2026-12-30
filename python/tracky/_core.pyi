@@ -54,6 +54,23 @@ class _Engine:
         fps: float | None = None,
         # (keep, by_score) of the appearance memory; None if no stage uses appearance.
         appearance: tuple[float, bool] | None = None,
+        # (class_id, strong, weak, new_track, confirm_hits, max_unseen_s, edge_unseen_s,
+        # fade_s, fade_to, new_track_max_iou), with None where a field is not overridden.
+        per_class: list[
+            tuple[
+                int,
+                float | None,
+                float | None,
+                float | None,
+                int | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+            ]
+        ] = ...,
+        class_groups: list[list[int]] = ...,
     ) -> None: ...
     def update(
         self,

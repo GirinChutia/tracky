@@ -16,7 +16,7 @@ use tracky_core::pairs::{
 };
 use tracky_core::tracks::{TrackState, Tracks};
 
-use crate::plan::{CompiledStage, Factor, Fade, Measure};
+use crate::plan::{CompiledStage, Factor, FadeMode, Measure};
 
 /// What the stages of one frame read.
 #[derive(Clone, Copy)]
@@ -27,17 +27,21 @@ pub(crate) struct Sides<'a> {
     /// Last observed box of each track, only filled if some stage reads it.
     pub(crate) last_boxes: BoxesRef<'a>,
     pub(crate) track_class: &'a [i32],
+    /// Class-group key of each track, when class groups are set.
+    pub(crate) track_class_keys: Option<&'a [u64]>,
     pub(crate) det_boxes: BoxesRef<'a>,
     pub(crate) det_score: &'a [f32],
     pub(crate) det_class: &'a [i32],
+    /// Class-group key of each detection, when class groups are set.
+    pub(crate) det_class_keys: Option<&'a [u64]>,
     /// Whether any pair could differ in class, under `same_class`.
     pub(crate) check_class: bool,
     /// Appearance vector of each track, in its slot.
     pub(crate) track_vectors: TrackVectors<'a>,
     /// Appearance vector of each detection, empty if the frame has none.
     pub(crate) det_vectors: &'a Vectors,
-    /// Fading of lost tracks, if on.
-    pub(crate) fade: Option<Fade>,
+    /// Fading of lost tracks.
+    pub(crate) fade: &'a FadeMode,
     /// Time of this frame, which the fading of lost tracks is measured to.
     pub(crate) now: f64,
     /// Noise of the Kalman filter, all 0 without one.
@@ -82,6 +86,8 @@ struct Subset {
     boxes: Boxes,
     /// Classes, only filled when they are checked.
     class_id: Vec<i32>,
+    /// Class-group keys, only filled when classes are checked with groups.
+    class_key: Vec<u64>,
     /// Scores, only filled when a term needs them.
     score: Vec<f32>,
 }
@@ -134,27 +140,49 @@ impl Matcher {
     ) {
         let (all_tracks, all_dets) = all;
         if sides.check_class {
-            let track_class = if all_tracks {
-                sides.track_class
-            } else {
-                gather(
-                    sides.track_class,
-                    &self.tracks.index,
-                    &mut self.tracks.class_id,
+            if let (Some(track_keys), Some(det_keys)) =
+                (sides.track_class_keys, sides.det_class_keys)
+            {
+                let track_key = if all_tracks {
+                    track_keys
+                } else {
+                    gather(track_keys, &self.tracks.index, &mut self.tracks.class_key);
+                    &self.tracks.class_key
+                };
+                let det_key = if all_dets {
+                    det_keys
+                } else {
+                    gather(det_keys, &self.dets.index, &mut self.dets.class_key);
+                    &self.dets.class_key
+                };
+                prune(
+                    &mut self.candidates,
+                    compact_floor.then_some(&mut self.floor),
+                    |row, col, gain| track_key[row] == det_key[col] && gain > min,
                 );
-                &self.tracks.class_id
-            };
-            let det_class = if all_dets {
-                sides.det_class
             } else {
-                gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
-                &self.dets.class_id
-            };
-            prune(
-                &mut self.candidates,
-                compact_floor.then_some(&mut self.floor),
-                |row, col, gain| track_class[row] == det_class[col] && gain > min,
-            );
+                let track_class = if all_tracks {
+                    sides.track_class
+                } else {
+                    gather(
+                        sides.track_class,
+                        &self.tracks.index,
+                        &mut self.tracks.class_id,
+                    );
+                    &self.tracks.class_id
+                };
+                let det_class = if all_dets {
+                    sides.det_class
+                } else {
+                    gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
+                    &self.dets.class_id
+                };
+                prune(
+                    &mut self.candidates,
+                    compact_floor.then_some(&mut self.floor),
+                    |row, col, gain| track_class[row] == det_class[col] && gain > min,
+                );
+            }
         } else if lowered {
             prune(
                 &mut self.candidates,
@@ -320,23 +348,30 @@ impl Matcher {
 
         // Only spatial measures fade: an appearance match must not become less likely
         // because the track has been unseen.
-        let fade = sides.fade.filter(|_| stage.measure.fades());
+        let fade_active = sides.fade.any() && stage.measure.fades();
         // When fading is on, the floor's test reads the similarity before fading. Compute
         // what it would raise each pair to now; apply it after pruning, so the minimum
         // still decides which pairs are allowed using the faded value.
-        let floor_before_fade = fade.is_some() && stage.floor.is_some();
+        let floor_before_fade = fade_active && stage.floor.is_some();
         if floor_before_fade {
             self.prepare_floor(stage, sides, all_tracks, all_dets);
         }
 
         // Overlap pruning above used the value before fading. That is safe: a factor is at
         // most 1, so a pair below the minimum before fading stays below it after.
-        if let Some(fade) = fade {
+        if fade_active {
             let index = (!all_tracks).then_some(&self.tracks.index[..]);
-            fade_pairs(&mut self.candidates, fade, sides.now, sides.tracks, index);
+            fade_pairs(
+                &mut self.candidates,
+                sides.fade,
+                sides.now,
+                sides.tracks,
+                sides.track_class,
+                index,
+            );
         }
 
-        let lowered = replaced || !stage.factors.is_empty() || fade.is_some();
+        let lowered = replaced || !stage.factors.is_empty() || fade_active;
         self.prune_pairs(
             sides,
             (all_tracks, all_dets),
@@ -493,17 +528,46 @@ fn gather_vectors(source: &impl Rows, index: Option<&[u32]>, count: usize, out: 
 
 /// Multiply the pairs of each lost track by its factor. `index` gives the track of each
 /// row, or nothing if the stage takes all tracks. Allocates nothing.
-fn fade_pairs(c: &mut Candidates, fade: Fade, now: f64, tracks: &Tracks, index: Option<&[u32]>) {
-    let (state, last_seen) = (tracks.state(), tracks.last_seen());
-    for row in 0..c.rows() {
-        let track = index.map_or(row, |index| index[row] as usize);
-        if state[track] != TrackState::Lost {
-            continue;
+fn fade_pairs(
+    c: &mut Candidates,
+    fade: &FadeMode,
+    now: f64,
+    tracks: &Tracks,
+    track_class: &[i32],
+    index: Option<&[u32]>,
+) {
+    match fade {
+        FadeMode::Off => {}
+        FadeMode::Uniform(fade) => {
+            let (state, last_seen) = (tracks.state(), tracks.last_seen());
+            for row in 0..c.rows() {
+                let track = index.map_or(row, |index| index[row] as usize);
+                if state[track] != TrackState::Lost {
+                    continue;
+                }
+                let factor = fade.factor(now - last_seen[track]);
+                let (start, end) = (c.row_start[row] as usize, c.row_start[row + 1] as usize);
+                for gain in &mut c.gain[start..end] {
+                    *gain *= factor;
+                }
+            }
         }
-        let factor = fade.factor(now - last_seen[track]);
-        let (start, end) = (c.row_start[row] as usize, c.row_start[row + 1] as usize);
-        for gain in &mut c.gain[start..end] {
-            *gain *= factor;
+        FadeMode::PerClass(_) => {
+            let (state, last_seen) = (tracks.state(), tracks.last_seen());
+            for row in 0..c.rows() {
+                let track = index.map_or(row, |index| index[row] as usize);
+                if state[track] != TrackState::Lost {
+                    continue;
+                }
+                let Some(fade) = fade.for_class(track_class[track]) else {
+                    continue;
+                };
+                let factor = fade.factor(now - last_seen[track]);
+                let (start, end) = (c.row_start[row] as usize, c.row_start[row + 1] as usize);
+                for gain in &mut c.gain[start..end] {
+                    *gain *= factor;
+                }
+            }
         }
     }
 }

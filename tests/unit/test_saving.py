@@ -20,6 +20,7 @@ from tracky import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    ClassOverride,
     Confidence,
     Config,
     ConfigError,
@@ -174,7 +175,7 @@ def test_save_and_load(tmp_path: Path, name: str, preset: Any) -> None:
 
 def test_file_holds_every_value() -> None:
     data = presets.bytetrack().to_dict()
-    assert data["schema"] == 1
+    assert data["schema"] == 2
     assert set(data) == {
         "schema",
         "same_class",
@@ -182,8 +183,12 @@ def test_file_holds_every_value() -> None:
         "motion",
         "lifecycle",
         "appearance",
+        "per_class",
+        "class_groups",
         "stages",
     }
+    assert data["per_class"] == {}
+    assert data["class_groups"] == []
     assert data["appearance"] == {"keep": 0.9, "by_score": False}
     assert data["scores"] == {
         "strong": 0.6,
@@ -303,6 +308,66 @@ def test_track_aware_initialization_round_trips(tmp_path: Path) -> None:
         assert Config.load(path) == config
 
 
+def test_per_class_and_class_groups_round_trip(tmp_path: Path) -> None:
+    config = Config(
+        stages=[Match(dets="any")],
+        same_class=True,
+        per_class={
+            -1: ClassOverride(fade_s=0.0, fade_to=0.25),
+            0: {"max_unseen_s": 3.0, "strong_score": 0.7, "new_track_score": 0.7},
+            10: ClassOverride(
+                strong_score=0.5,
+                weak_score=0.2,
+                new_track_score=0.8,
+                confirm_hits=2,
+                max_unseen_s=1.5,
+                edge_unseen_s=0.3,
+                fade_s=2.0,
+                fade_to=0.4,
+                new_track_max_iou=0.5,
+            ),
+        },
+        class_groups=[[10, 0], [-1, 2]],
+    )
+    # The groups are sorted and ordered by their smallest class ID.
+    assert config.class_groups == ((-1, 2), (0, 10))
+    data = config.to_dict()
+    assert list(data["per_class"]) == ["-1", "0", "10"]
+    assert data["per_class"]["-1"] == {"fade_s": 0.0, "fade_to": 0.25}
+    assert data["per_class"]["0"] == {
+        "strong_score": 0.7,
+        "new_track_score": 0.7,
+        "max_unseen_s": 3.0,
+    }
+    assert data["class_groups"] == [[-1, 2], [0, 10]]
+    for name in ("overrides.toml", "overrides.json"):
+        path = tmp_path / name
+        config.save(path)
+        loaded = Config.load(path)
+        assert loaded == config
+        assert loaded.to_dict() == data
+    text = _saving.to_toml(data)
+    assert '"2"' not in text  # no class 2 here
+    assert '"10" =' in text
+    assert '"-1" =' in text
+    reparsed = tomllib.loads(text)
+    assert list(reparsed["per_class"]) == ["-1", "0", "10"]
+    assert Config.from_dict(reparsed) == config
+
+
+def test_schema_one_config_still_loads() -> None:
+    data = presets.bytetrack().to_dict()
+    data["schema"] = 1
+    del data["per_class"]
+    del data["class_groups"]
+    loaded = Config.from_dict(data)
+    assert loaded == presets.bytetrack()
+    assert loaded.to_dict()["schema"] == 2
+    as_toml = _saving.to_toml(data)
+    parsed = tomllib.loads(as_toml)
+    assert Config.from_dict(parsed) == presets.bytetrack()
+
+
 def test_toml_strings_are_escaped() -> None:
     nasty = 'a"b\\c\n\t\x00\x1f\x7f é \U0001f600'
     text = f"x = {_saving._toml_value(nasty)}"
@@ -360,12 +425,42 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
     ("data", "message"),
     [
         (changed(["schema"]), "schema is missing"),
-        (changed(["schema"], 2), "schema 2 is newer than this version"),
-        (changed(["schema"], 0), "schema must be 1, got 0"),
-        (changed(["schema"], 1.0), "schema must be 1, got 1.0"),
-        (changed(["schema"], True), "schema must be 1, got True"),
+        (changed(["schema"], 3), "schema 3 is newer than this version"),
+        (changed(["schema"], 0), "schema must be 2, got 0"),
+        (changed(["schema"], 1.0), "schema must be 2, got 1.0"),
+        (changed(["schema"], True), "schema must be 2, got True"),
         (changed(["extra"], 1), "^extra is not a known field"),
-        (changed(["per_class"], {}), r"per_class is not a known field \(it comes in v0.2\)"),
+        (changed(["per_class"], []), "^per_class must be a table"),
+        (
+            changed(["per_class"], {"2": {"unknown": 1}}),
+            r"^per_class\[2\]\.unknown is not a known field",
+        ),
+        (
+            changed(["per_class"], {"2": {}}),
+            r"^per_class\[2\] must not be empty",
+        ),
+        (
+            changed(["per_class"], {"2": {"max_unseen_s": None}}),
+            r"^per_class\[2\]\.max_unseen_s must not be null",
+        ),
+        (
+            changed(["per_class"], {"x": {"max_unseen_s": 1}}),
+            r"^per_class key 'x' must be a whole class ID",
+        ),
+        (
+            changed(["per_class"], {"02": {"max_unseen_s": 1}}),
+            r"^per_class key '02' must be written as '2'",
+        ),
+        (
+            changed(["per_class"], {"2.5": {"max_unseen_s": 1}}),
+            r"^per_class key '2\.5' must be a whole class ID",
+        ),
+        (
+            changed(["per_class"], {"2": {"max_unseen_s": -1.5}}),
+            r"^per_class\[2\]\.max_unseen_s must be at least 0",
+        ),
+        (changed(["class_groups"], 1), "^class_groups must be a list"),
+        (changed(["class_groups"], [1]), r"^class_groups\[0\] must be a list"),
         (changed(["same_class"]), "^same_class is missing"),
         (changed(["same_class"], 1), "^same_class must be a bool"),
         (changed(["scores"]), "^scores is missing"),
@@ -464,4 +559,4 @@ def test_loading_is_strict(data: dict[str, Any], message: str) -> None:
 
 def test_newer_schema_is_reported_before_its_fields() -> None:
     with pytest.raises(ConfigError, match="newer"):
-        Config.from_dict({"schema": 2, "something_new": 1})
+        Config.from_dict({"schema": 3, "something_new": 1})

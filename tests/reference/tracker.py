@@ -26,6 +26,7 @@ safeguard that holds a velocity variance at its lower bound against rounding.
 
 import math
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -97,6 +98,21 @@ class Limits:
     strong: float
     new_track: float
     min_similarity: list[float]  # one per stage
+    tenfolds: float = 0.0
+
+
+ClassOverrideTuple = tuple[
+    int,
+    float | None,
+    float | None,
+    float | None,
+    int | None,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+]
 
 
 @dataclass
@@ -324,7 +340,7 @@ def moved_box(box: FloatArray, linear: FloatArray, offset: FloatArray) -> FloatA
 class ReferenceEngine:
     """The engine of one video stream. See ``tracky._core._Engine``."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0912, PLR0915
         self,
         *,
         strong: float,
@@ -349,6 +365,8 @@ class ReferenceEngine:
         fade_s: float = 0.0,
         fade_to: float = 0.5,
         new_track_max_iou: float = 1.0,
+        per_class: Sequence[ClassOverrideTuple] = (),
+        class_groups: Sequence[Sequence[int]] = (),
     ) -> None:
         """Start with no tracks and no time. ``appearance`` is ``(keep, by_score)``.
 
@@ -375,7 +393,48 @@ class ReferenceEngine:
         self.edge_margin = edge_margin
         self.edge_unseen_s = edge_unseen_s
         self.image_size = image_size
+        self.fade_s_raw = fade_s
+        self.fade_to_raw = fade_to
         self.fade = (fade_s, fade_to) if fade_s > 0 else None
+        self.per_class: dict[int, dict[str, Any]] = {}
+        for entry in per_class:
+            (
+                class_id,
+                strong_o,
+                weak_o,
+                new_track_o,
+                confirm_o,
+                max_unseen_o,
+                edge_unseen_o,
+                fade_s_o,
+                fade_to_o,
+                max_iou_o,
+            ) = entry
+            fields: dict[str, Any] = {}
+            if strong_o is not None:
+                fields["strong_score"] = float(np.float32(strong_o))
+            if weak_o is not None:
+                fields["weak_score"] = float(np.float32(weak_o))
+            if new_track_o is not None:
+                fields["new_track_score"] = float(np.float32(new_track_o))
+            if confirm_o is not None:
+                fields["confirm_hits"] = int(confirm_o)
+            if max_unseen_o is not None:
+                fields["max_unseen_s"] = float(max_unseen_o)
+            if edge_unseen_o is not None:
+                fields["edge_unseen_s"] = float(edge_unseen_o)
+            if fade_s_o is not None:
+                fields["fade_s"] = float(fade_s_o)
+            if fade_to_o is not None:
+                fields["fade_to"] = float(np.float32(fade_to_o))
+            if max_iou_o is not None:
+                fields["new_track_max_iou"] = float(np.float32(max_iou_o))
+            self.per_class[class_id] = fields
+        self.class_groups = [list(group) for group in class_groups]
+        self.class_group_of: dict[int, int] = {}
+        for index, group in enumerate(self.class_groups):
+            for class_id in group:
+                self.class_group_of[int(class_id)] = index
         # The memory exists if some stage matches by appearance or prefers an appearance floor
         # or bonus.
         uses = any(kind == APPEARANCE for stage in stages for kind, _buffer in stage[2]) or any(
@@ -391,6 +450,9 @@ class ReferenceEngine:
         self.confirm_hits = confirm_hits
         self.max_unseen_s = max_unseen_s
         self.new_track_max_iou = float(np.float32(new_track_max_iou))
+        self.track_aware = self.new_track_max_iou < 1.0 or any(
+            fields.get("new_track_max_iou", 1.0) < 1.0 for fields in self.per_class.values()
+        )
         self.max_tracks = max_tracks
         self.same_class = same_class
         self.include = include
@@ -410,6 +472,74 @@ class ReferenceEngine:
         self.tracks_evicted = 0
         self.tracks_refused = 0
         self.limits = self.adapted_limits(0)  # those of the latest tracked frame
+
+    def override(self, class_id: int) -> dict[str, Any]:
+        """The override fields of ``class_id``, or an empty dict."""
+        return self.per_class.get(class_id, {})
+
+    def weak_for(self, class_id: int) -> float:
+        """The weak level of ``class_id``."""
+        return float(self.override(class_id).get("weak_score", self.weak))
+
+    def strong_for(self, class_id: int) -> float:
+        """The strong level of ``class_id`` for the current frame."""
+        fields = self.override(class_id)
+        weak = self.weak_for(class_id)
+        base = fields.get("strong_score", self.strong)
+        return per_tenfold(base, self.strong_per_tenfold, self.limits.tenfolds, weak, 1.0)
+
+    def new_track_for(self, class_id: int) -> float:
+        """The new-track level of ``class_id`` for the current frame."""
+        fields = self.override(class_id)
+        strong = self.strong_for(class_id)
+        base = fields.get("new_track_score", self.new_track)
+        return per_tenfold(base, self.new_track_per_tenfold, self.limits.tenfolds, strong, 1.0)
+
+    def confirm_hits_for(self, class_id: int) -> int:
+        """Matches before a track of ``class_id`` is confirmed."""
+        return int(self.override(class_id).get("confirm_hits", self.confirm_hits))
+
+    def max_unseen_for(self, class_id: int) -> float:
+        """How long a lost track of ``class_id`` may stay unseen."""
+        return float(self.override(class_id).get("max_unseen_s", self.max_unseen_s))
+
+    def edge_unseen_for(self, class_id: int) -> float:
+        """How long a lost track of ``class_id`` near the edge may stay unseen."""
+        return float(self.override(class_id).get("edge_unseen_s", self.edge_unseen_s))
+
+    def new_track_max_iou_for(self, class_id: int) -> float:
+        """The new-track suppression overlap of ``class_id``."""
+        return float(self.override(class_id).get("new_track_max_iou", self.new_track_max_iou))
+
+    def classes_match(self, first: int, second: int) -> bool:
+        """Whether two class IDs match under ``same_class`` and the class groups."""
+        if first == second:
+            return True
+        if first in self.class_group_of and second in self.class_group_of:
+            return self.class_group_of[first] == self.class_group_of[second]
+        return False
+
+    def global_fade(self) -> tuple[float, float]:
+        """The global fade settings, including any change a test made to ``fade``."""
+        if self.fade is not None:
+            return self.fade
+        return self.fade_s_raw, self.fade_to_raw
+
+    def fade_for(self, class_id: int) -> tuple[float, float] | None:
+        """The fade settings of ``class_id``, or None when it does not fade."""
+        base_s, base_to = self.global_fade()
+        fields = self.override(class_id)
+        fade_s = float(fields.get("fade_s", base_s))
+        fade_to = float(fields.get("fade_to", base_to))
+        if fade_s <= 0.0:
+            return None
+        return fade_s, fade_to
+
+    def any_fade(self) -> bool:
+        """Whether any class fades at all."""
+        if self.global_fade()[0] > 0.0:
+            return True
+        return any(self.fade_for(class_id) is not None for class_id in self.per_class)
 
     def update(
         self,
@@ -469,7 +599,7 @@ class ReferenceEngine:
             vector = self.vectors[i]
             if vector is None:
                 continue
-            if rows[i, 4] > self.limits.strong:
+            if rows[i, 4] > self.strong_for(int(rows[i, 5])):
                 self.remember(self.tracks[t], vector, float(rows[i, 4]))
             else:
                 self.fired["weak match, memory kept"] += 1
@@ -478,9 +608,11 @@ class ReferenceEngine:
         candidates = [
             i
             for i in sorted(level)
-            if i not in used and level[i] == STRONG and rows[i, 4] > self.limits.new_track
+            if i not in used
+            and level[i] == STRONG
+            and rows[i, 4] > self.new_track_for(int(rows[i, 5]))
         ]
-        if self.new_track_max_iou < 1.0:
+        if self.track_aware:
             candidates.sort(key=lambda i: (-rows[i, 4], i))
         for i in candidates:
             self.start(rows[i], i, time)
@@ -567,7 +699,7 @@ class ReferenceEngine:
         share = keep  # the weight of e
         if by_score:
             self.fired["memory: weight from the score"] += 1
-            strong = self.limits.strong
+            strong = self.strong_for(track.class_id)
             share = keep + (1 - keep) * (1 - (score - strong) / (1 - strong))
         mixed = share * track.vector + (1 - share) * vector
         length = float(np.linalg.norm(mixed))
@@ -640,7 +772,7 @@ class ReferenceEngine:
         for i, row in enumerate(rows):
             if not valid[i]:
                 continue
-            if row[4] > self.weak:
+            if row[4] > self.weak_for(int(row[5])):
                 kept.append(i)
             else:
                 self.ignored_boxes += 1
@@ -655,11 +787,13 @@ class ReferenceEngine:
         for _dets, _tracks, terms, minimum, step, _prefer in self.stages:
             low = 1 / 3 if any(kind == BBSI for kind, _buffer in terms) else 0.0
             min_similarity.append(per_tenfold(minimum, step, tenfolds, low, HIGHEST_MIN_SIMILARITY))
-        return Limits(strong, new_track, min_similarity)
+        return Limits(strong, new_track, min_similarity, tenfolds)
 
     def split(self, rows: FloatArray, above_weak: list[int]) -> dict[int, int]:
         """``{input row: STRONG or WEAK}``."""
-        return {i: STRONG if rows[i, 4] > self.limits.strong else WEAK for i in above_weak}
+        return {
+            i: STRONG if rows[i, 4] > self.strong_for(int(rows[i, 5])) else WEAK for i in above_weak
+        }
 
     def move(self, dt: float) -> None:
         """Predict every track and remove those that stopped being usable."""
@@ -706,7 +840,9 @@ class ReferenceEngine:
             if self.same_class:
                 for a, t in enumerate(tracks):
                     for b, i in enumerate(dets):
-                        allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
+                        allowed[a, b] &= self.classes_match(
+                            self.tracks[t].class_id, int(rows[i, 5])
+                        )
             # The largest sum of adjusted values over allowed pairs.
             self.current_terms = terms
             values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
@@ -729,7 +865,7 @@ class ReferenceEngine:
         """
         before = self.product(tracks, rows, dets, terms).astype(np.float32).astype(np.float64)
         # An appearance stage never fades: a look does not depend on where a track was last seen.
-        if self.fade is None or any(kind == APPEARANCE for kind, _buffer in terms):
+        if not self.any_fade() or any(kind == APPEARANCE for kind, _buffer in terms):
             return before, before
         faded = before * self.fade_factors(tracks)[:, None]
         return before, faded.astype(np.float32).astype(np.float64)
@@ -741,13 +877,16 @@ class ReferenceEngine:
         time of this frame minus the time of its last match. The factor is rounded to float32.
         """
         factors = np.ones(len(tracks))
-        if self.fade is None:
+        if not self.any_fade():
             return factors
         assert self.time is not None
-        fade_s, fade_to = self.fade
         for a, t in enumerate(tracks):
             track = self.tracks[t]
             if track.state == LOST:
+                fade = self.fade_for(track.class_id)
+                if fade is None:
+                    continue
+                fade_s, fade_to = fade
                 unseen_s = self.time - track.last_seen
                 factors[a] = float(np.float32(max(math.exp(-unseen_s / fade_s), fade_to)))
                 self.fired["fade: lost track in a stage"] += 1
@@ -985,7 +1124,7 @@ class ReferenceEngine:
         track.det_index = index
         track.hits += 1
         track.last_seen = time
-        if track.state == LOST or track.hits >= self.confirm_hits:
+        if track.state == LOST or track.hits >= self.confirm_hits_for(int(row[5])):
             track.state = CONFIRMED
 
     def kalman_correct(self, track: Track, z: FloatArray) -> None:
@@ -1040,8 +1179,8 @@ class ReferenceEngine:
     def unseen_limit(self, track: Track) -> float:
         """How long this lost track may stay unseen, in seconds."""
         if self.edge_margin > 0 and self.near_edge(track):
-            return self.edge_unseen_s
-        return self.max_unseen_s
+            return self.edge_unseen_for(track.class_id)
+        return self.max_unseen_for(track.class_id)
 
     def near_edge(self, track: Track) -> bool:
         """Whether the centre of ``o[0]`` is in the outer margin of the image."""
@@ -1055,18 +1194,20 @@ class ReferenceEngine:
         """Whether ``row`` overlaps a non-lost track more than ``new_track_max_iou``."""
         det_box = row[:4].astype(np.float32).astype(np.float64)
         det_class = int(row[5])
+        max_iou = self.new_track_max_iou_for(det_class)
         for track in self.tracks:
             if track.state == LOST:
                 continue
-            if self.same_class and track.class_id != det_class:
+            if self.same_class and not self.classes_match(track.class_id, det_class):
                 continue
-            if box_iou32(track_box32(track), det_box) > self.new_track_max_iou:
+            if box_iou32(track_box32(track), det_box) > max_iou:
                 return True
         return False
 
     def start(self, row: FloatArray, index: int, time: float) -> None:
         """Start a track from an unmatched detection, if it passes TAI and there is room."""
-        if self.new_track_max_iou < 1.0 and self.overlaps_track(row):
+        det_class = int(row[5])
+        if self.new_track_max_iou_for(det_class) < 1.0 and self.overlaps_track(row):
             self.fired["new track suppressed"] += 1
             return
         if len(self.tracks) == self.max_tracks:
@@ -1089,9 +1230,9 @@ class ReferenceEngine:
                 id=self.next_id,
                 x=x,
                 p=p,
-                state=CONFIRMED if self.confirm_hits == 1 else TENTATIVE,
+                state=CONFIRMED if self.confirm_hits_for(det_class) == 1 else TENTATIVE,
                 score=float(row[4]),
-                class_id=int(row[5]),
+                class_id=det_class,
                 det_index=index,
                 hits=1,
                 start_time=time,

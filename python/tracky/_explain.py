@@ -1,8 +1,9 @@
 """The text behind `Tracker.explain`."""
 
 from collections.abc import Mapping
+from typing import cast
 
-from tracky.config import AppearanceMemory, Config, Match, uses_appearance
+from tracky.config import AppearanceMemory, ClassOverride, Config, Match, uses_appearance
 from tracky.presets import PRESETS
 
 # Settings that add something only when they are not this value.
@@ -15,6 +16,7 @@ _OFF: dict[str, object] = {
     "edge_margin": 0.0,
     "fade_s": 0.0,
     "new_track_max_iou": 1.0,
+    "class_groups": (),
 }
 
 
@@ -42,7 +44,10 @@ def _sections(config: Config) -> dict[str, dict[str, object]]:
         for name, part in (("scores", scores), ("motion", motion), ("lifecycle", lifecycle))
     }
     sections["motion"] = {"type": type(motion).__name__, **sections["motion"]}
-    sections["classes"] = {"same_class": config.same_class}
+    sections["classes"] = {
+        "same_class": config.same_class,
+        "class_groups": config.class_groups,
+    }
     for i, stage in enumerate(config.stages):
         sections[f"stages[{i}]"] = _stage(stage)
     # Only a config whose stages read the memory has an appearance section.
@@ -51,7 +56,24 @@ def _sections(config: Config) -> dict[str, dict[str, object]]:
             field: getattr(config.appearance, field)
             for field in AppearanceMemory.__dataclass_fields__
         }
+    overrides = cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
+    for class_id, override in overrides:
+        sections[f"per_class[{class_id}]"] = {
+            field: getattr(override, field)
+            for field in ClassOverride.__dataclass_fields__
+            if getattr(override, field) is not None
+        }
     return sections
+
+
+def _override_global(config: Config, field: str) -> object:
+    if field == "strong_score":
+        return config.scores.strong
+    if field == "weak_score":
+        return config.scores.weak
+    if field == "new_track_score":
+        return config.scores.new_track
+    return getattr(config.lifecycle, field)
 
 
 def explain(config: Config, preset: str | None, options: Mapping[str, str]) -> str:
@@ -66,10 +88,13 @@ def explain(config: Config, preset: str | None, options: Mapping[str, str]) -> s
         lines += ["", section]
         theirs = None if base is None else base.get(section)
         for name, value in values.items():
-            if _is_off(name, values) and (theirs is None or _is_off(name, theirs)):
+            override = section.startswith("per_class[")
+            if not override and _is_off(name, values) and (theirs is None or _is_off(name, theirs)):
                 continue
             mark = ""
-            if base is not None:
+            if override:
+                mark = f"(class override; global {_text(_override_global(config, name))})"
+            elif base is not None:
                 if theirs is None:
                     mark = f"(you; {preset} has no {section})"
                 # Another motion type has other fields; its "type" line carries the mark.

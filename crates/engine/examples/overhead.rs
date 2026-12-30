@@ -89,6 +89,8 @@ fn engine() -> Engine {
         same_class: true,
         image_size: None,
         memory: None,
+        per_class: Vec::new(),
+        class_groups: Vec::new(),
     };
     Engine::new(Plan::new(&spec).expect("valid"), Options::default()).expect("valid")
 }

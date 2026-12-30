@@ -139,6 +139,53 @@ pub enum Error {
     InvalidScore { row: usize, score: f32 },
     /// A class that is not a whole number, or beyond 2^24.
     InvalidClass { row: usize, class: f32 },
+    /// A per-class override has a class ID outside the allowed range.
+    ClassId { value: i32 },
+    /// A per-class override for this class appears more than once.
+    ClassOverrideDuplicate { class_id: i32 },
+    /// A per-class override sets no field at all.
+    ClassOverrideEmpty { class_id: i32 },
+    /// A score level of a per-class override is outside 0 to 1.
+    ClassOverrideScoreLevel {
+        class_id: i32,
+        name: &'static str,
+        value: f32,
+    },
+    /// `confirm_hits` of a per-class override is outside its range.
+    ClassOverrideConfirmHits { class_id: i32, value: u32 },
+    /// `max_unseen_s` of a per-class override is negative or not a number.
+    ClassOverrideMaxUnseen { class_id: i32, value: f64 },
+    /// `edge_unseen_s` of a per-class override is negative or not a number.
+    ClassOverrideEdgeUnseen { class_id: i32, value: f64 },
+    /// `fade_s` of a per-class override is negative, infinite or not a number.
+    ClassOverrideFadeSeconds { class_id: i32, value: f64 },
+    /// `fade_to` of a per-class override is outside 0 to 1.
+    ClassOverrideFadeTo { class_id: i32, value: f32 },
+    /// `new_track_max_iou` of a per-class override is not above 0 or at most 1.
+    ClassOverrideNewTrackMaxIou { class_id: i32, value: f32 },
+    /// The effective weak level of a class is above its effective strong level.
+    ClassScoreOrder {
+        class_id: i32,
+        weak: f32,
+        strong: f32,
+    },
+    /// The effective new-track level of a class is below its strong level, and
+    /// neither strict score has a step.
+    ClassNewTrackOrder {
+        class_id: i32,
+        new_track: f32,
+        strong: f32,
+    },
+    /// A class ID in a class group is outside the allowed range.
+    ClassGroupId { group: usize, value: i32 },
+    /// Class groups without `same_class`.
+    ClassGroupsSameClass,
+    /// A class group with fewer than two class IDs.
+    ClassGroupSize { group: usize, len: usize },
+    /// A class ID repeated in one class group.
+    ClassGroupDuplicate { group: usize, class_id: i32 },
+    /// A class ID that appears in more than one class group.
+    ClassGroupOverlap { class_id: i32 },
 }
 
 impl fmt::Display for Error {
@@ -395,6 +442,88 @@ impl fmt::Display for Error {
             }
             Self::InvalidClass { row, class } => {
                 write!(f, "dets[{row}] has an invalid class_id: {class:?}. {DROP}")
+            }
+            Self::ClassId { value } => write!(
+                f,
+                "per_class class IDs must be between -16777216 and 16777216, got {value}"
+            ),
+            Self::ClassOverrideDuplicate { class_id } => {
+                write!(f, "per_class holds class {class_id} more than once")
+            }
+            Self::ClassOverrideEmpty { class_id } => write!(
+                f,
+                "per_class[{class_id}] must not be empty: set at least one override field"
+            ),
+            Self::ClassOverrideScoreLevel {
+                class_id,
+                name,
+                value,
+            } => write!(
+                f,
+                "per_class[{class_id}].{name} must be between 0 and 1, got {value:?}"
+            ),
+            Self::ClassOverrideConfirmHits { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].confirm_hits must be between 1 and 1000000, got {value}"
+            ),
+            Self::ClassOverrideMaxUnseen { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].max_unseen_s must be 0 or more, got {value:?}"
+            ),
+            Self::ClassOverrideEdgeUnseen { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].edge_unseen_s must be 0 or more, got {value:?}"
+            ),
+            Self::ClassOverrideFadeSeconds { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].fade_s must be a finite number of seconds, 0 or more, \
+                 got {value:?}"
+            ),
+            Self::ClassOverrideFadeTo { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].fade_to must be between 0 and 1, got {value:?}"
+            ),
+            Self::ClassOverrideNewTrackMaxIou { class_id, value } => write!(
+                f,
+                "per_class[{class_id}].new_track_max_iou must be above 0 and at most 1, got \
+                 {value:?}"
+            ),
+            Self::ClassScoreOrder {
+                class_id,
+                weak,
+                strong,
+            } => write!(
+                f,
+                "per_class[{class_id}].weak_score must not be above its strong score, got \
+                 {weak:?} and {strong:?}"
+            ),
+            Self::ClassNewTrackOrder {
+                class_id,
+                new_track,
+                strong,
+            } => write!(
+                f,
+                "per_class[{class_id}].new_track_score must not be below its strong score \
+                 unless a per_tenfold step is set, got {new_track:?} and {strong:?}"
+            ),
+            Self::ClassGroupId { group, value } => write!(
+                f,
+                "class_groups[{group}] has a class ID outside -16777216 to 16777216, got {value}"
+            ),
+            Self::ClassGroupsSameClass => f.write_str(
+                "Config.class_groups requires same_class=True; with same_class=False every \
+                 class already matches",
+            ),
+            Self::ClassGroupSize { group, len } => write!(
+                f,
+                "class_groups[{group}] must hold at least 2 class IDs, got {len}"
+            ),
+            Self::ClassGroupDuplicate { group, class_id } => write!(
+                f,
+                "class_groups[{group}] holds class {class_id} more than once"
+            ),
+            Self::ClassGroupOverlap { class_id } => {
+                write!(f, "class {class_id} appears in more than one class group")
             }
         }
     }

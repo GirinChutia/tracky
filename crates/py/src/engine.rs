@@ -8,9 +8,9 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
-    AppearanceBonus, AppearanceFloor, CameraInput, Confidence, ConstantVelocity, Direction,
-    EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options, Output, Plan,
-    ScoreLevels, Shape, Spec, Stage, Term,
+    AppearanceBonus, AppearanceFloor, CameraInput, ClassOverride, Confidence, ConstantVelocity,
+    Direction, EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options,
+    Output, Plan, ScoreLevels, Shape, Spec, Stage, Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -54,6 +54,51 @@ type StagePreferences = (
     Option<AppearanceFloor>,
     Option<AppearanceBonus>,
 );
+
+/// `(class_id, strong, weak, new_track, confirm_hits, max_unseen_s, edge_unseen_s,
+/// fade_s, fade_to, new_track_max_iou)`, with None where a field is not overridden.
+type ClassTuple = (
+    i32,
+    Option<f32>,
+    Option<f32>,
+    Option<f32>,
+    Option<i64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f32>,
+    Option<f32>,
+);
+
+fn class_override(
+    (
+        class_id,
+        strong,
+        weak,
+        new_track,
+        confirm_hits,
+        max_unseen_s,
+        edge_unseen_s,
+        fade_s,
+        fade_to,
+        new_track_max_iou,
+    ): ClassTuple,
+) -> PyResult<ClassOverride> {
+    Ok(ClassOverride {
+        class_id,
+        strong,
+        weak,
+        new_track,
+        confirm_hits: confirm_hits
+            .map(|value| integer(value, "confirm_hits"))
+            .transpose()?,
+        max_unseen_s,
+        edge_unseen_s,
+        fade_s,
+        fade_to,
+        new_track_max_iou,
+    })
+}
 
 type OutputTuple<'py> = (
     Bound<'py, PyArray1<i64>>,
@@ -252,7 +297,8 @@ impl PyEngine {
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
         motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
         edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
-        skip_bad_time, image_size=None, fps=None, appearance=None))]
+        skip_bad_time, image_size=None, fps=None, appearance=None, per_class=Vec::new(),
+        class_groups=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -278,6 +324,8 @@ impl PyEngine {
         image_size: Option<(f64, f64)>,
         fps: Option<f64>,
         appearance: Option<(f32, bool)>,
+        per_class: Vec<ClassTuple>,
+        class_groups: Vec<Vec<i32>>,
     ) -> PyResult<Self> {
         // Kind 2 of a preference is the appearance bonus, and term 4 is Appearance.
         let all_pairs = stages.iter().any(|stage| {
@@ -311,6 +359,11 @@ impl PyEngine {
             same_class,
             image_size,
             memory: appearance.map(|(keep, by_score)| Memory { keep, by_score }),
+            per_class: per_class
+                .into_iter()
+                .map(class_override)
+                .collect::<PyResult<_>>()?,
+            class_groups,
         };
         let options = Options {
             include: integer(include, "include")?,

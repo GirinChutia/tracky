@@ -20,6 +20,7 @@ from tracky import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    ClassOverride,
     Confidence,
     Config,
     ConfigError,
@@ -76,6 +77,19 @@ def test_every_new_block_is_off_by_default() -> None:
     assert Shape() == Shape(weight=0.25)
     assert Mahalanobis() == Mahalanobis(weight=0.25)
     assert AverageVelocity() == AverageVelocity(steps=5)
+    assert ClassOverride() == ClassOverride(
+        strong_score=None,
+        weak_score=None,
+        new_track_score=None,
+        confirm_hits=None,
+        max_unseen_s=None,
+        edge_unseen_s=None,
+        fade_s=None,
+        fade_to=None,
+        new_track_max_iou=None,
+    )
+    assert valid_config().per_class == ()
+    assert valid_config().class_groups == ()
 
 
 @pytest.mark.parametrize("motion", [ConstantVelocity(), AverageVelocity(), Stationary()])
@@ -159,6 +173,7 @@ def test_new_track_follows_strong() -> None:
         Appearance,
         HeightOverlap,
         Score,
+        ClassOverride,
         Confidence,
         Shape,
         Mahalanobis,
@@ -183,6 +198,7 @@ def test_frozen_and_slotted(cls: type) -> None:
         AverageVelocity,
         Stationary,
         Direction,
+        ClassOverride,
         Confidence,
         Shape,
         Mahalanobis,
@@ -489,5 +505,189 @@ def test_later_names_raise(name: str) -> None:
         getattr(tracky, name)
 
 
+def test_per_class_is_stored_as_a_sorted_hashable_tuple() -> None:
+    override = ClassOverride(max_unseen_s=3)
+    config = valid_config(
+        per_class={
+            2: {"max_unseen_s": 3.0},
+            1: ClassOverride(confirm_hits=2),
+        }
+    )
+    assert config.per_class == ((1, ClassOverride(confirm_hits=2)), (2, override))
+    assert hash(config) == hash(
+        valid_config(
+            per_class=(
+                (2, override),
+                (1, ClassOverride(confirm_hits=2)),
+            )
+        )
+    )
+    assert type(config.per_class) is tuple
+    assert type(config.per_class[0]) is tuple
+    assert type(config.per_class[0][0]) is int
+    assert type(config.per_class[0][1]) is ClassOverride
+    assert config.per_class[1][1].max_unseen_s == 3.0
+    assert dataclasses.replace(config, per_class=()).per_class == ()
+    # An override equal to the global value is kept as explicit pinning.
+    pinned = valid_config(per_class={3: ClassOverride(weak_score=0.5, fade_s=0.0)})
+    assert pinned.per_class == ((3, ClassOverride(weak_score=0.5, fade_s=0.0)),)
+
+
+def test_class_groups_are_sorted_and_canonical() -> None:
+    config = valid_config(class_groups=[[5, 2], [9, 1, 4]])
+    assert config.class_groups == ((1, 4, 9), (2, 5))
+    assert hash(config) == hash(valid_config(class_groups=((2, 5), (4, 1, 9))))
+    assert valid_config(class_groups=()).class_groups == ()
+
+
+def test_per_class_and_class_groups_reject_bad_input() -> None:
+    cases: list[tuple[Callable[[], object], str]] = [
+        (lambda: valid_config(per_class={2: {}}), "must not be empty"),
+        (lambda: valid_config(per_class={2: ClassOverride()}), "must not be empty"),
+        (
+            lambda: valid_config(per_class={2: {"unknown": 1}}),
+            r"Config\.per_class\[2\]\.unknown is not a known field",
+        ),
+        (
+            lambda: valid_config(per_class={2: {"max_unseen_s": None}}),
+            r"Config\.per_class\[2\]\.max_unseen_s must not be null",
+        ),
+        (lambda: valid_config(per_class={"2": {"max_unseen_s": 1}}), "whole number"),
+        (lambda: valid_config(per_class={True: {"max_unseen_s": 1}}), "whole number"),
+        (
+            lambda: valid_config(per_class={16_777_217: {"max_unseen_s": 1}}),
+            "between -16777216 and 16777216",
+        ),
+        (
+            lambda: valid_config(
+                per_class=[(1, ClassOverride(max_unseen_s=1)), (1, ClassOverride(confirm_hits=2))]
+            ),
+            "holds class 1 more than once",
+        ),
+        (lambda: valid_config(per_class=[1]), "pair"),
+        (lambda: valid_config(per_class=[(1, 2)]), "ClassOverride or a mapping"),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(strong_score=1.5)}),
+            "strong_score must be between 0 and 1",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(weak_score=-0.1)}),
+            "weak_score must be between 0 and 1",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(new_track_score=1.5)}),
+            "new_track_score must be between 0 and 1",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(confirm_hits=0)}),
+            "confirm_hits must be between 1 and",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(confirm_hits=1.5)}),
+            "confirm_hits must be a whole number",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(max_unseen_s=-1)}),
+            "max_unseen_s must be at least 0",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(edge_unseen_s=float("inf"))}),
+            "edge_unseen_s must be finite",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(fade_s=float("nan"))}),
+            "fade_s must be finite",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(fade_to=1.1)}),
+            "fade_to must be between 0 and 1",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(new_track_max_iou=0)}),
+            "new_track_max_iou must be above 0 and at most 1",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(new_track_max_iou=float("nan"))}),
+            "new_track_max_iou must be finite",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(strong_score=0.6, weak_score=0.7)}),
+            r"Config\.per_class\[1\]\.weak_score must not be above",
+        ),
+        (
+            lambda: valid_config(per_class={1: ClassOverride(strong_score=0.8)}),
+            r"Config\.per_class\[1\]\.new_track_score must not be below",
+        ),
+        (lambda: valid_config(class_groups=[1]), r"class_groups\[0\] must be a list or tuple"),
+        (lambda: valid_config(class_groups=[[1]]), "at least 2 class IDs"),
+        (lambda: valid_config(class_groups=[("1", 2)]), "whole number"),
+        (lambda: valid_config(class_groups=[[1, 1]]), "holds class 1 more than once"),
+        (lambda: valid_config(class_groups=[[1, 2], [2, 3]]), "class 2 appears in more than one"),
+        (
+            lambda: valid_config(same_class=False, class_groups=[[1, 2]]),
+            "Config.class_groups requires same_class=True; with same_class=False every class "
+            "already matches",
+        ),
+    ]
+    for build, message in cases:
+        with pytest.raises(ConfigError, match=message):
+            build()
+
+
+def test_per_class_scores_need_a_weak_stage_when_they_can_give_weak() -> None:
+    levels = ScoreLevels(strong=0.5, weak=0.5, new_track=0.5)
+    high = ClassOverride(strong_score=0.8, weak_score=0.5, new_track_score=0.8)
+    with pytest.raises(ConfigError, match="can give weak detections"):
+        valid_config(stages=[Match()], scores=levels, per_class={1: high})
+    valid_config(stages=[Match(), Match(dets="weak")], scores=levels, per_class={1: high})
+    no_weak = ClassOverride(strong_score=0.8, weak_score=0.8, new_track_score=0.8)
+    valid_config(stages=[Match()], scores=levels, per_class={1: no_weak})
+
+
+def test_per_class_confirm_hits_and_lost_limits_make_states_possible() -> None:
+    lifecycle = Lifecycle(confirm_hits=1, max_unseen_s=0)
+    with pytest.raises(ConfigError, match="matches only tentative"):
+        valid_config(
+            stages=[Match(tracks=("tentative",))],
+            lifecycle=lifecycle,
+            per_class={1: ClassOverride(confirm_hits=1)},
+        )
+    valid_config(
+        stages=[Match(tracks=("tentative",))],
+        lifecycle=lifecycle,
+        per_class={1: ClassOverride(confirm_hits=2)},
+    )
+    with pytest.raises(ConfigError, match="matches only lost"):
+        valid_config(
+            stages=[Match(tracks=("lost",))],
+            lifecycle=lifecycle,
+            per_class={1: ClassOverride(max_unseen_s=0)},
+        )
+    valid_config(
+        stages=[Match(tracks=("lost",))],
+        lifecycle=lifecycle,
+        per_class={1: ClassOverride(max_unseen_s=2)},
+    )
+    edged = Lifecycle(confirm_hits=1, max_unseen_s=0, edge_margin=0.1, edge_unseen_s=0)
+    with pytest.raises(ConfigError, match="matches only lost"):
+        valid_config(
+            stages=[Match(tracks=("lost",))],
+            lifecycle=edged,
+            per_class={1: ClassOverride(edge_unseen_s=0)},
+        )
+    valid_config(
+        stages=[Match(tracks=("lost",))],
+        lifecycle=edged,
+        per_class={1: ClassOverride(edge_unseen_s=0.5)},
+    )
+
+
+def test_fade_to_override_is_allowed_without_fade_seconds() -> None:
+    config = valid_config(per_class={1: ClassOverride(fade_s=0.0, fade_to=0.2)})
+    assert config.per_class == ((1, ClassOverride(fade_s=0.0, fade_to=0.2)),)
+
+
 def test_exports() -> None:
     assert all(hasattr(tracky, name) for name in tracky.__all__)
+    assert "ClassOverride" in config.__all__
+    assert "ClassOverride" in tracky.__all__

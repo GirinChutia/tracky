@@ -104,6 +104,10 @@ pub struct Engine {
     track_bits: Vec<u8>,
     /// Kind bit of each detection that is still unused, else 0.
     det_bits: Vec<u8>,
+    /// Class-group keys of the tracks, empty unless `class_groups` is set.
+    track_keys: Vec<u64>,
+    /// Class-group keys of the detections, empty unless `class_groups` is set.
+    det_keys: Vec<u64>,
     rows: Vec<u32>,
     cols: Vec<u32>,
     r_scale: Vec<f32>,
@@ -167,6 +171,8 @@ impl Engine {
             tenfolds: 0.0,
             track_bits: Vec::new(),
             det_bits: Vec::new(),
+            track_keys: Vec::new(),
+            det_keys: Vec::new(),
             rows: Vec::new(),
             cols: Vec::new(),
             r_scale: Vec::new(),
@@ -381,22 +387,51 @@ impl Engine {
     }
 
     fn split_detections(&mut self) {
-        let weak = self.plan.scores.weak;
+        if self.plan.per_class.is_none() {
+            let weak = self.plan.scores.weak;
+            if self.plan.scaled {
+                let objects = self.dets.score.iter().filter(|&&s| s > weak).count();
+                self.tenfolds = (objects.max(1) as f64).log10();
+            }
+            let strong = self.strong();
+            self.det_bits.clear();
+            self.det_bits.extend(self.dets.score.iter().map(|&s| {
+                if s > strong {
+                    dets::STRONG
+                } else if s > weak {
+                    dets::WEAK
+                } else {
+                    0
+                }
+            }));
+            let ignored: usize = self.det_bits.iter().map(|&b| usize::from(b == 0)).sum();
+            self.stats.ignored_boxes += ignored as u64;
+            return;
+        }
         if self.plan.scaled {
-            let objects = self.dets.score.iter().filter(|&&s| s > weak).count();
+            let mut objects = 0_usize;
+            for i in 0..self.dets.score.len() {
+                let weak = self.weak_for(self.dets.class_id[i]);
+                if self.dets.score[i] > weak {
+                    objects += 1;
+                }
+            }
             self.tenfolds = (objects.max(1) as f64).log10();
         }
-        let strong = self.strong();
         self.det_bits.clear();
-        self.det_bits.extend(self.dets.score.iter().map(|&s| {
-            if s > strong {
+        for i in 0..self.dets.score.len() {
+            let class = self.dets.class_id[i];
+            let score = self.dets.score[i];
+            let strong = self.strong_for(class);
+            let weak = self.weak_for(class);
+            self.det_bits.push(if score > strong {
                 dets::STRONG
-            } else if s > weak {
+            } else if score > weak {
                 dets::WEAK
             } else {
                 0
-            }
-        }));
+            });
+        }
         let ignored: usize = self.det_bits.iter().map(|&b| usize::from(b == 0)).sum();
         self.stats.ignored_boxes += ignored as u64;
     }
@@ -407,10 +442,63 @@ impl Engine {
         self.level(s.strong, s.strong_per_tenfold, s.weak, 1.0)
     }
 
+    /// The weak level of `class_id` for this frame.
+    fn weak_for(&self, class_id: i32) -> f32 {
+        self.plan
+            .class_override(class_id)
+            .and_then(|entry| entry.weak)
+            .unwrap_or(self.plan.scores.weak)
+    }
+
+    /// The strong level of `class_id` for this frame.
+    fn strong_for(&self, class_id: i32) -> f32 {
+        let s = self.plan.scores;
+        let Some(entry) = self.plan.class_override(class_id) else {
+            return self.strong();
+        };
+        let weak = entry.weak.unwrap_or(s.weak);
+        let strong = entry.strong.unwrap_or(s.strong);
+        self.level(strong, s.strong_per_tenfold, weak, 1.0)
+    }
+
     /// The level above which this frame starts tracks.
     fn new_track(&self) -> f32 {
         let s = self.plan.scores;
         self.level(s.new_track, s.new_track_per_tenfold, self.strong(), 1.0)
+    }
+
+    /// The new-track level of `class_id` for this frame.
+    fn new_track_for(&self, class_id: i32) -> f32 {
+        let s = self.plan.scores;
+        let Some(entry) = self.plan.class_override(class_id) else {
+            return self.new_track();
+        };
+        let strong = self.strong_for(class_id);
+        let base = entry.new_track.unwrap_or(s.new_track);
+        self.level(base, s.new_track_per_tenfold, strong, 1.0)
+    }
+
+    /// Recompute the class-group keys of the detections and the tracks.
+    fn fill_class_keys(&mut self) {
+        let Some(groups) = self.plan.class_groups.as_ref() else {
+            return;
+        };
+        self.track_keys.clear();
+        self.track_keys
+            .extend(self.tracks.class_id().iter().map(|&id| groups.key(id)));
+        self.det_keys.clear();
+        self.det_keys
+            .extend(self.dets.class_id.iter().map(|&id| groups.key(id)));
+    }
+
+    /// Recompute only the class-group keys of the tracks.
+    fn fill_track_keys(&mut self) {
+        let Some(groups) = self.plan.class_groups.as_ref() else {
+            return;
+        };
+        self.track_keys.clear();
+        self.track_keys
+            .extend(self.tracks.class_id().iter().map(|&id| groups.key(id)));
     }
 
     /// The minimum similarity of `stage` for this frame.
@@ -441,18 +529,31 @@ impl Engine {
             && self.dets.class_id.first().is_some_and(|&first| {
                 !(all_equal(&self.dets.class_id, first) && all_equal(self.tracks.class_id(), first))
             });
+        if self.plan.class_groups.is_some() {
+            self.fill_class_keys();
+        }
         let sides = Sides {
             tracks: &self.tracks,
             track_boxes: self.boxes.as_ref(),
             last_boxes: self.last_boxes.as_ref(),
             track_class: self.tracks.class_id(),
+            track_class_keys: if self.plan.class_groups.is_some() {
+                Some(self.track_keys.as_slice())
+            } else {
+                None
+            },
             det_boxes: self.dets.boxes.as_ref(),
             det_score: &self.dets.score,
             det_class: &self.dets.class_id,
+            det_class_keys: if self.plan.class_groups.is_some() {
+                Some(self.det_keys.as_slice())
+            } else {
+                None
+            },
             check_class,
             track_vectors: self.tracks.appearance(),
             det_vectors: &self.det_vectors,
-            fade: self.plan.fade,
+            fade: &self.plan.fade,
             now: time,
             noise: self.plan.noise,
         };
@@ -503,9 +604,15 @@ impl Engine {
                 time,
             );
         }
-        let confirm_hits = self.plan.lifecycle.confirm_hits;
+        let per_class = self.plan.per_class.is_some();
+        let global_confirm_hits = self.plan.lifecycle.confirm_hits;
         for row in 0..self.tracks.len() {
             let matched = self.tracks.det_index()[row] >= 0;
+            let confirm_hits = if per_class {
+                self.plan.confirm_hits_for(self.tracks.class_id()[row])
+            } else {
+                global_confirm_hits
+            };
             let state = match self.tracks.state()[row] {
                 TrackState::Tentative if matched && self.tracks.hits()[row] < confirm_hits => {
                     TrackState::Tentative
@@ -523,9 +630,15 @@ impl Engine {
     /// tracks. Weak detections never change a memory.
     fn remember(&mut self, memory: Memory) {
         let strong = self.strong();
+        let per_class = self.plan.per_class.is_some();
         for (&row, &col) in self.rows.iter().zip(&self.cols) {
             let col = col as usize;
             let score = self.dets.score[col];
+            let strong = if per_class {
+                self.strong_for(self.dets.class_id[col])
+            } else {
+                strong
+            };
             if score <= strong || !self.det_vectors.present[col] {
                 continue;
             }
@@ -544,14 +657,31 @@ impl Engine {
 
     /// Remove unmatched tentative tracks and tracks unseen for too long.
     fn remove_unseen(&mut self, time: f64) {
-        let max_unseen = self.plan.lifecycle.max_unseen_s;
-        let edge = self.plan.edge;
+        if self.plan.per_class.is_none() {
+            let max_unseen = self.plan.lifecycle.max_unseen_s;
+            let edge = self.plan.edge;
+            self.tracks.retain(|t, row| {
+                t.det_index()[row] >= 0
+                    || (t.state()[row] == TrackState::Lost && {
+                        let max = match edge {
+                            Some(edge) if edge.near(t.observation(row, 0).bbox) => edge.unseen_s,
+                            _ => max_unseen,
+                        };
+                        max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
+                    })
+            });
+            return;
+        }
+        let plan = &self.plan;
         self.tracks.retain(|t, row| {
             t.det_index()[row] >= 0
                 || (t.state()[row] == TrackState::Lost && {
-                    let max = match edge {
-                        Some(edge) if edge.near(t.observation(row, 0).bbox) => edge.unseen_s,
-                        _ => max_unseen,
+                    let class = t.class_id()[row];
+                    let max = match plan.edge {
+                        Some(edge) if edge.near(t.observation(row, 0).bbox) => {
+                            plan.edge_unseen_for(class)
+                        }
+                        _ => plan.max_unseen_for(class),
                     };
                     max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
                 })
@@ -559,61 +689,55 @@ impl Engine {
     }
 
     fn start_tracks(&mut self, time: f64) {
-        let above = self.new_track();
-        if self.plan.lifecycle.new_track_max_iou >= 1.0 {
-            let mut none_lost = false;
-            for (i, &bits) in self.det_bits.iter().enumerate() {
-                let score = self.dets.score[i];
-                if bits != dets::STRONG || score <= above {
-                    continue;
-                }
-                if self.tracks.len() == self.tracks.capacity() {
-                    // New tracks are never lost, so once none is left none appears.
-                    let oldest = (!none_lost)
-                        .then(|| self.tracks.longest_unseen_lost())
-                        .flatten();
-                    let Some(oldest) = oldest else {
-                        none_lost = true;
-                        self.stats.tracks_refused += 1;
-                        continue;
-                    };
-                    self.tracks.remove(oldest);
-                    self.stats.tracks_evicted += 1;
-                }
-                let b = &self.dets.boxes;
-                let row = self
-                    .tracks
-                    .add(
-                        [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
-                        score,
-                        self.dets.class_id[i],
-                        self.dets.source(i),
-                        time,
-                        self.plan.noise,
-                    )
-                    .expect("there is a free row");
-                // A new track takes the embedding of its detection.
-                if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
-                    self.tracks.set_vector(row, self.det_vectors.row(i));
-                }
-                if self.plan.lifecycle.confirm_hits == 1 {
-                    self.tracks.state_mut()[row] = TrackState::Confirmed;
-                }
-                self.stats.tracks_started += 1;
-            }
+        if self.plan.class_groups.is_some() {
+            self.fill_track_keys();
+        }
+        if self.plan.track_aware {
+            self.start_tracks_track_aware(time);
             return;
         }
-        self.start_tracks_track_aware(time, above);
+        let per_class = self.plan.per_class.is_some();
+        let above = self.new_track();
+        let confirmed = self.plan.lifecycle.confirm_hits == 1;
+        let mut none_lost = false;
+        for i in 0..self.det_bits.len() {
+            let bits = self.det_bits[i];
+            let score = self.dets.score[i];
+            let (threshold, confirmed) = if per_class {
+                let class_id = self.dets.class_id[i];
+                (
+                    self.new_track_for(class_id),
+                    self.plan.confirm_hits_for(class_id) == 1,
+                )
+            } else {
+                (above, confirmed)
+            };
+            if bits != dets::STRONG || score <= threshold {
+                continue;
+            }
+            self.start_one(i, time, confirmed, &mut none_lost);
+        }
     }
 
     /// Track-Aware Initialization: candidates are considered from the highest score down,
     /// breaking ties by detection index, and one that overlaps a non-lost track is
     /// suppressed.
-    fn start_tracks_track_aware(&mut self, time: f64, above: f32) {
+    fn start_tracks_track_aware(&mut self, time: f64) {
+        let per_class = self.plan.per_class.is_some();
+        let above = self.new_track();
         let max_iou = self.plan.lifecycle.new_track_max_iou;
+        let confirmed = self.plan.lifecycle.confirm_hits == 1;
         self.start_candidates.clear();
-        for (i, &bits) in self.det_bits.iter().enumerate() {
-            if bits == dets::STRONG && self.dets.score[i] > above {
+        for i in 0..self.det_bits.len() {
+            if self.det_bits[i] != dets::STRONG {
+                continue;
+            }
+            let threshold = if per_class {
+                self.new_track_for(self.dets.class_id[i])
+            } else {
+                above
+            };
+            if self.dets.score[i] > threshold {
                 self.start_candidates.push(i as u32);
             }
         }
@@ -628,41 +752,63 @@ impl Engine {
         while k < self.start_candidates.len() {
             let i = self.start_candidates[k] as usize;
             k += 1;
+            let (max_iou, confirmed) = if per_class {
+                let class_id = self.dets.class_id[i];
+                (
+                    self.plan.new_track_max_iou_for(class_id),
+                    self.plan.confirm_hits_for(class_id) == 1,
+                )
+            } else {
+                (max_iou, confirmed)
+            };
             if self.overlaps_track(i, max_iou) {
                 continue;
             }
-            if self.tracks.len() == self.tracks.capacity() {
-                let oldest = (!none_lost)
-                    .then(|| self.tracks.longest_unseen_lost())
-                    .flatten();
-                let Some(oldest) = oldest else {
-                    none_lost = true;
-                    self.stats.tracks_refused += 1;
-                    continue;
-                };
-                self.tracks.remove(oldest);
-                self.stats.tracks_evicted += 1;
-            }
-            let b = &self.dets.boxes;
-            let row = self
-                .tracks
-                .add(
-                    [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
-                    self.dets.score[i],
-                    self.dets.class_id[i],
-                    self.dets.source(i),
-                    time,
-                    self.plan.noise,
-                )
-                .expect("there is a free row");
-            if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
-                self.tracks.set_vector(row, self.det_vectors.row(i));
-            }
-            if self.plan.lifecycle.confirm_hits == 1 {
-                self.tracks.state_mut()[row] = TrackState::Confirmed;
-            }
-            self.stats.tracks_started += 1;
+            self.start_one(i, time, confirmed, &mut none_lost);
         }
+    }
+
+    /// Start a track from detection `i`, evicting the longest unseen lost track if full.
+    fn start_one(&mut self, i: usize, time: f64, confirmed: bool, none_lost: &mut bool) {
+        if self.tracks.len() == self.tracks.capacity() {
+            // New tracks are never lost, so once none is left none appears.
+            let oldest = (!*none_lost)
+                .then(|| self.tracks.longest_unseen_lost())
+                .flatten();
+            let Some(oldest) = oldest else {
+                *none_lost = true;
+                self.stats.tracks_refused += 1;
+                return;
+            };
+            self.tracks.remove(oldest);
+            self.stats.tracks_evicted += 1;
+            if self.plan.class_groups.is_some() {
+                self.fill_track_keys();
+            }
+        }
+        let b = &self.dets.boxes;
+        let row = self
+            .tracks
+            .add(
+                [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
+                self.dets.score[i],
+                self.dets.class_id[i],
+                self.dets.source(i),
+                time,
+                self.plan.noise,
+            )
+            .expect("there is a free row");
+        // A new track takes the embedding of its detection.
+        if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
+            self.tracks.set_vector(row, self.det_vectors.row(i));
+        }
+        if confirmed {
+            self.tracks.state_mut()[row] = TrackState::Confirmed;
+        }
+        if let Some(groups) = self.plan.class_groups.as_ref() {
+            self.track_keys.push(groups.key(self.dets.class_id[i]));
+        }
+        self.stats.tracks_started += 1;
     }
 
     /// Whether detection `i` overlaps any non-lost track more than `max_iou`, using
@@ -671,13 +817,22 @@ impl Engine {
         let b = &self.dets.boxes;
         let det_box = [b.x1[i], b.y1[i], b.x2[i], b.y2[i]];
         let det_class = self.dets.class_id[i];
+        let grouped = self.plan.class_groups.is_some();
+        let det_key = if grouped { self.det_keys[i] } else { 0 };
         let t = &self.tracks;
         for row in 0..t.len() {
             if t.state()[row] == TrackState::Lost {
                 continue;
             }
-            if self.plan.same_class && t.class_id()[row] != det_class {
-                continue;
+            if self.plan.same_class {
+                let same = if grouped {
+                    self.track_keys[row] == det_key
+                } else {
+                    t.class_id()[row] == det_class
+                };
+                if !same {
+                    continue;
+                }
             }
             let cx = t.cx().pos[row];
             let cy = t.cy().pos[row];
