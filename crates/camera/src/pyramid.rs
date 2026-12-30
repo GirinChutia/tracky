@@ -119,21 +119,252 @@ pub struct Image<'a> {
 /// bottom are cut.
 ///
 /// A colour image counts as `(c0 + 2 c1 + c2) / 4`, a weighted mean of the three
-/// channels, so RGB and BGR order give the same grey image. `column` is scratch.
-pub fn shrink(image: Image<'_>, factor: usize, out: &mut Plane, column: &mut Vec<f32>) {
+/// channels, so RGB and BGR order give the same grey image. `column` is scratch, reused
+/// between calls. The block sums are accumulated exactly in `u32`: the largest block
+/// sum is `factor * factor * 1020`, far inside `u32` for ordinary shrink factors, and
+/// only the one final multiplication rounds. Huge factors fall back to `f32`.
+pub fn shrink(image: Image<'_>, factor: usize, out: &mut Plane, column: &mut Vec<u32>) {
     let (width, height) = (image.width / factor, image.height / factor);
     out.resize(width, height);
-    // Sums of whole numbers stay exact in f32 far beyond these block sizes, so the
-    // division is the only rounding.
+    let weight = if image.channels == 3 { 4.0 } else { 1.0 };
+    let scale = 1.0 / (weight * (factor * factor) as f32);
+    let per_pixel = if image.channels == 3 { 1020 } else { 255 };
+    let max_sum = factor
+        .checked_mul(factor)
+        .and_then(|blocks| blocks.checked_mul(per_pixel));
+    if max_sum.is_none_or(|sum| u32::try_from(sum).is_err()) {
+        shrink_float(image, factor, out);
+        return;
+    }
+    if image.channels == 3 {
+        match factor {
+            1 => shrink_colour_by_one(image, width, height, scale, out),
+            2 => shrink_colour_by_two(image, width, height, scale, out, column),
+            3 => shrink_colour_by_three(image, width, height, scale, out, column),
+            _ => shrink_colour_generic(image, factor, width, height, scale, out, column),
+        }
+    } else {
+        match factor {
+            1 => shrink_grey_by_one(image, width, height, out),
+            2 => shrink_grey_by_two(image, width, height, scale, out),
+            3 => shrink_grey_by_three(image, width, height, scale, out),
+            _ => shrink_grey_generic(image, factor, width, height, scale, out, column),
+        }
+    }
+}
+
+/// Colour shrink without shrinking: keep each pixel's weighted grey level.
+fn shrink_colour_by_one(
+    image: Image<'_>,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+) {
+    let stride = image.width * 3;
+    for oy in 0..height {
+        let bytes = &image.data[oy * stride..][..width * 3];
+        let out_row = &mut out.value[oy * width..][..width];
+        for (o, px) in out_row.iter_mut().zip(bytes.chunks_exact(3)) {
+            let sum = u32::from(px[0]) + 2 * u32::from(px[1]) + u32::from(px[2]);
+            *o = sum as f32 * scale;
+        }
+    }
+}
+
+/// Colour shrink by the common 720p factor of two: fuse the 2 by 2 block in one pass
+/// through a per-column scratch, then write each output pixel once.
+fn shrink_colour_by_two(
+    image: Image<'_>,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+    column: &mut Vec<u32>,
+) {
+    let stride = image.width * 3;
+    column.resize(width * 2, 0);
+    for oy in 0..height {
+        let row0 = &image.data[(2 * oy) * stride..][..width * 6];
+        let row1 = &image.data[(2 * oy + 1) * stride..][..width * 6];
+        for ((sum, a), b) in column
+            .iter_mut()
+            .zip(row0.chunks_exact(3))
+            .zip(row1.chunks_exact(3))
+        {
+            *sum = (u32::from(a[0]) + 2 * u32::from(a[1]) + u32::from(a[2]))
+                + (u32::from(b[0]) + 2 * u32::from(b[1]) + u32::from(b[2]));
+        }
+        let out_row = &mut out.value[oy * width..][..width];
+        for (o, chunk) in out_row.iter_mut().zip(column.chunks_exact(2)) {
+            *o = (chunk[0] + chunk[1]) as f32 * scale;
+        }
+    }
+}
+
+/// Colour shrink by the common 1080p factor of three: fuse the 3 by 3 block in one
+/// pass through a per-column scratch, then write each output pixel once.
+fn shrink_colour_by_three(
+    image: Image<'_>,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+    column: &mut Vec<u32>,
+) {
+    let stride = image.width * 3;
+    column.resize(width * 3, 0);
+    for oy in 0..height {
+        let row0 = &image.data[(3 * oy) * stride..][..width * 9];
+        let row1 = &image.data[(3 * oy + 1) * stride..][..width * 9];
+        let row2 = &image.data[(3 * oy + 2) * stride..][..width * 9];
+        for (((sum, a), b), c) in column
+            .iter_mut()
+            .zip(row0.chunks_exact(3))
+            .zip(row1.chunks_exact(3))
+            .zip(row2.chunks_exact(3))
+        {
+            *sum = (u32::from(a[0]) + 2 * u32::from(a[1]) + u32::from(a[2]))
+                + (u32::from(b[0]) + 2 * u32::from(b[1]) + u32::from(b[2]))
+                + (u32::from(c[0]) + 2 * u32::from(c[1]) + u32::from(c[2]));
+        }
+        let out_row = &mut out.value[oy * width..][..width];
+        for (o, chunk) in out_row.iter_mut().zip(column.chunks_exact(3)) {
+            *o = (chunk[0] + chunk[1] + chunk[2]) as f32 * scale;
+        }
+    }
+}
+
+/// Colour shrink by any other factor: sum `(c0 + 2 c1 + c2)` per input column over
+/// the block's rows, then add the columns of each output block.
+fn shrink_colour_generic(
+    image: Image<'_>,
+    factor: usize,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+    column: &mut Vec<u32>,
+) {
+    let stride = image.width * 3;
+    column.resize(width * factor, 0);
+    for oy in 0..height {
+        column.fill(0);
+        for row in oy * factor..(oy + 1) * factor {
+            let bytes = &image.data[row * stride..(row + 1) * stride];
+            for (sum, px) in column.iter_mut().zip(bytes.chunks_exact(3)) {
+                *sum += u32::from(px[0]) + 2 * u32::from(px[1]) + u32::from(px[2]);
+            }
+        }
+        let out_row = &mut out.value[oy * width..(oy + 1) * width];
+        for (o, chunk) in out_row.iter_mut().zip(column.chunks_exact(factor)) {
+            *o = chunk.iter().sum::<u32>() as f32 * scale;
+        }
+    }
+}
+
+/// Grey shrink without shrinking.
+fn shrink_grey_by_one(image: Image<'_>, width: usize, height: usize, out: &mut Plane) {
+    for oy in 0..height {
+        let bytes = &image.data[oy * width..][..width];
+        let out_row = &mut out.value[oy * width..][..width];
+        for (o, &v) in out_row.iter_mut().zip(bytes) {
+            *o = f32::from(v);
+        }
+    }
+}
+
+/// Grey shrink by the common 720p factor of two: fuse the 2 by 2 block in one pass.
+fn shrink_grey_by_two(image: Image<'_>, width: usize, height: usize, scale: f32, out: &mut Plane) {
+    let stride = image.width;
+    for oy in 0..height {
+        let row0 = &image.data[(2 * oy) * stride..][..2 * width];
+        let row1 = &image.data[(2 * oy + 1) * stride..][..2 * width];
+        let out_row = &mut out.value[oy * width..][..width];
+        for ((o, a), b) in out_row
+            .iter_mut()
+            .zip(row0.chunks_exact(2))
+            .zip(row1.chunks_exact(2))
+        {
+            let sum = (u32::from(a[0]) + u32::from(a[1])) + (u32::from(b[0]) + u32::from(b[1]));
+            *o = sum as f32 * scale;
+        }
+    }
+}
+
+/// Grey shrink by the common 1080p factor of three: fuse the 3 by 3 block in one pass
+/// and write each output pixel once.
+fn shrink_grey_by_three(
+    image: Image<'_>,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+) {
+    let stride = image.width;
+    for oy in 0..height {
+        let row0 = &image.data[3 * oy * stride..][..3 * width];
+        let row1 = &image.data[(3 * oy + 1) * stride..][..3 * width];
+        let row2 = &image.data[(3 * oy + 2) * stride..][..3 * width];
+        let out_row = &mut out.value[oy * width..][..width];
+        for (((o, c0), c1), c2) in out_row
+            .iter_mut()
+            .zip(row0.chunks_exact(3))
+            .zip(row1.chunks_exact(3))
+            .zip(row2.chunks_exact(3))
+        {
+            let sum = (u32::from(c0[0]) + u32::from(c0[1]) + u32::from(c0[2]))
+                + (u32::from(c1[0]) + u32::from(c1[1]) + u32::from(c1[2]))
+                + (u32::from(c2[0]) + u32::from(c2[1]) + u32::from(c2[2]));
+            *o = sum as f32 * scale;
+        }
+    }
+}
+
+/// Grey shrink by any other factor: sum each row's blocks into an output-width
+/// accumulator, then convert once.
+fn shrink_grey_generic(
+    image: Image<'_>,
+    factor: usize,
+    width: usize,
+    height: usize,
+    scale: f32,
+    out: &mut Plane,
+    column: &mut Vec<u32>,
+) {
+    let stride = image.width;
+    column.resize(width, 0);
+    for oy in 0..height {
+        column.fill(0);
+        for row in oy * factor..(oy + 1) * factor {
+            let bytes = &image.data[row * stride..(row + 1) * stride];
+            for (sum, chunk) in column.iter_mut().zip(bytes.chunks_exact(factor)) {
+                let mut s = 0_u32;
+                for &v in chunk {
+                    s += u32::from(v);
+                }
+                *sum += s;
+            }
+        }
+        let out_row = &mut out.value[oy * width..(oy + 1) * width];
+        for (o, &s) in out_row.iter_mut().zip(column.iter()) {
+            *o = s as f32 * scale;
+        }
+    }
+}
+
+/// The old `f32` accumulation, for shrink factors so large that an exact integer block
+/// sum would overflow `u32`.
+fn shrink_float(image: Image<'_>, factor: usize, out: &mut Plane) {
+    let (width, height) = (image.width / factor, image.height / factor);
     let weight = if image.channels == 3 { 4.0 } else { 1.0 };
     let scale = 1.0 / (weight * (factor * factor) as f32);
     let stride = image.width * image.channels;
-    column.resize(width * factor, 0.0);
+    let mut column = vec![0.0_f32; width * factor];
     for oy in 0..height {
         column.fill(0.0);
         for row in oy * factor..(oy + 1) * factor {
             let bytes = &image.data[row * stride..(row + 1) * stride];
-            // Summing a block's rows first, then its columns, reads each row once.
             if image.channels == 3 {
                 for (sum, px) in column.iter_mut().zip(bytes.chunks_exact(3)) {
                     *sum += f32::from(px[0]) + 2.0 * f32::from(px[1]) + f32::from(px[2]);
@@ -234,7 +465,7 @@ pub struct Pyramid {
     /// Level 0 is the shrunk image.
     pub(crate) levels: Vec<Plane>,
     row: Vec<f32>,
-    column: Vec<f32>,
+    column: Vec<u32>,
 }
 
 impl Pyramid {
@@ -252,12 +483,11 @@ impl Pyramid {
     pub fn finish(&mut self) {
         let count = depth(self.levels[0].width, self.levels[0].height);
         self.levels.resize_with(count, Plane::default);
+        gradients(&mut self.levels[0]);
         for k in 1..count {
             let (below, above) = self.levels.split_at_mut(k);
             downsample(&below[k - 1], &mut above[0], &mut self.row);
-        }
-        for level in &mut self.levels {
-            gradients(level);
+            gradients(&mut above[0]);
         }
     }
 

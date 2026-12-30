@@ -96,7 +96,9 @@ class CameraMotion:
 
 **Method.** All coordinates are pixel centres; results are converted to full-size pixels.
 
-1. Shrink by the whole factor `f` with the mean of each `f x f` block (rows and columns left over are cut).
+1. Shrink by the whole factor `f` with the mean of each `f x f` block (rows and columns left over
+   are cut). Block sums are exact integers in `u32`, fused into one pass with special cases for
+   factors 1, 2 and 3, so each output pixel is written once.
 2. Pyramid: level 0 is the shrunk image. Each level below is half the one above, after a `[1 4 6 4 1] / 16`
    blur along the rows and then the columns (the same as `[1 2 1] / 4` twice). A level is made while its
    shorter side stays at least 32, up to 4 levels. From the fifth level on, a level is made only while the
@@ -104,15 +106,19 @@ class CameraMotion:
    size 1920 gives 6 levels for 1080p, the coarsest at 1/32 of the frame. A small image keeps its four levels
    while the shorter side allows, so a shift of a tenth of the frame is followed on it too.
 3. Corners, taken in the current image for use in the next call: the smaller eigenvalue of the
-   gradient matrix over a 7 x 7 window. The image is divided into a 24 x 16 grid (24 along the longer side),
-   and the best corner of each cell counts if it is at least 1% of the best corner in the image, at least
+   gradient matrix over a 7 x 7 window. The score map rolls that 7 x 7 sum over rows with a ring of
+   seven horizontal sums. The image is divided into a 16 x 10 grid (16 along the longer side, 160
+   cells), and the best corner of each cell counts if it is at least 1% of the best corner in the
+   image, at least
    10 pixels from the border, and outside every box grown by 4 shrunk pixels on each side. A corner's window
    and its gradient reach 4 pixels, so a corner closer to a box sees the box's outline. The boxes are masked
    before the best corner is chosen, so their outlines and texture do not set the 1% limit. A grid spreads the
    corners over the background.
 4. Flow of each corner from the previous image to this one: 15 x 15 window, coarse to fine, at most
    10 steps a level. A step ends a coarse level when it is below 0.1 pixels; the finest level goes on to
-   0.03 pixels, which sets the accuracy. On coarse levels a window may reach past the edge of the image: samples
+   0.03 pixels, which sets the accuracy. In the interior, one 17 x 17 bilinear grid gives the 15 x 15
+   template, with its gradients as central differences of the grid one pixel away. On coarse levels
+   a window may reach past the edge of the image: samples
    past the edge are masked, and at least half of the window must be real. A corner is dropped if its window
    does not lie inside the image at the end, if its gradient matrix is too flat to follow (smaller eigenvalue
    below 1, in squared grey levels summed over the window), or if the mean absolute difference of the two
@@ -124,13 +130,19 @@ class CameraMotion:
 6. Give up (`ok` False, identity) unless there are at least 12 followed corners, at least 10 agreeing, and at
    least 30% of the followed corners agree.
 
+**Speed.** The exact integer fused shrink, rolling 7 x 7 corner score map and interior 17 x 17 template
+gradient derivation take `CameraMotion` to 0.91 to 0.92 ms median at 1920 x 1080 RGB, 0.75 ms grey and
+0.78 ms at 1280 x 720 RGB, on an Apple M5 with one thread. The 16 x 10 grid keeps accuracy at 20 of 20
+benchmark warps and 24 of 24 random seeds within 0.5 pixels, with a worst error of 0.186 pixels. These
+are on battery; repeat plugged in and on Linux.
+
 BoT-SORT fits an affine matrix, with 6 numbers. Four are steadier when few corners agree, and
 cover pan, tilt, roll and zoom.
 
 **Targets.** On synthetic warps of a textured image (shift up to 5% of the width, zoom within 5%, turn within 3
 degrees, 20% of the picture covered by objects moving on their own, noise of 3 grey
-levels): corners of the image land within 0.5 pixels of the truth at 1920 x 1080, 95% of the time. At most 2.5 ms for
-1920 x 1080 with three channels on an Apple M5, one thread.
+levels): corners of the image land within 0.5 pixels of the truth at 1920 x 1080, 95% of the time. At most 1.0 ms for
+1920 x 1080 with three channels on an Apple M5, one thread; now met, at 0.91 to 0.92 ms.
 
 ## `botsort`
 

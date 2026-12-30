@@ -68,16 +68,18 @@ The joint review found no crash, no wrong matching that matters, and no slowdown
 
 ### Speed
 
-Median time of one update on an Apple M5, one thread, at default settings, on battery (repeat plugged in before publishing).
+Median time of one update on an Apple M5, one thread, at default settings, on battery; plugged-in and Linux measurements are still to be repeated.
 
 | | tracky | Fastest other package |
 |---|---:|---:|
 | 30 boxes | 0.003 to 0.004 ms | 0.19 ms |
 | 100 boxes | 0.007 to 0.010 ms | 0.43 ms |
 | 500 boxes | 0.048 to 0.067 ms | 2.7 ms |
-| BoT-SORT with camera motion, full HD | 1.6 ms | **1.0 ms** |
+| BoT-SORT with camera motion, full HD | **0.91 to 0.92 ms** | 1.0 ms |
 
-- With camera motion we are slower than BoxMOT. Measuring the camera takes nearly all of our time.
+- The full-HD row is almost all `CameraMotion`: 0.91 to 0.92 ms median at 1920 x 1080 RGB,
+  0.75 ms grey and 0.78 ms at 1280 x 720 RGB. Measuring the camera takes nearly all of our
+  time, but we now beat the 1.0 ms goal and BoxMOT's 1.0 ms.
 - BoxMOT has an optional C++ version that we could not build, so it is not included.
 - `botsort` with appearance (512 numbers per person): 0.04 ms for 100 people, 0.19 ms for 500, without the model. `deepocsort`: 0.4 and 8.3 ms.
 - 50 crops from a full HD frame: about 3 to 5 ms. The target was 1.5 ms.
@@ -135,7 +137,7 @@ with other packages are not in the repository yet.
 
 1. [x] Finish the fixes from the joint review
 2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
-3. [ ] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
+3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
 4. [ ] Test appearance on MOT17 with a real model whose licence allows it
 5. [ ] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison plugged in, and on Linux

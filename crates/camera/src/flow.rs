@@ -18,6 +18,11 @@ const WINDOW: usize = SIDE * SIDE;
 /// A window is read from a block one pixel larger, which holds the four
 /// neighbours of every bilinear sample.
 const BLOCK: usize = SIDE + 1;
+/// Bilinear values needed around a window to take central differences at every
+/// sample inside it: the window plus one pixel on each side.
+const GRID: usize = SIDE + 2;
+/// Source pixels needed for `GRID` bilinear columns or rows.
+const SOURCE: usize = GRID + 1;
 /// Real samples a window needs, at least. Half of them: a corner next to the edge
 /// on a coarse level still has enough texture to follow.
 const MIN_SAMPLES: usize = WINDOW / 2;
@@ -62,14 +67,34 @@ impl Template {
             valid: [0.0; WINDOW],
             inverse: [0.0; 4],
         };
-        let count = window(&level.value, level, p, &mut t.value, &mut t.valid);
-        if count < MIN_SAMPLES {
-            return None;
+        let a = anchor(p, level);
+        // Bilinear interpolation commutes with central differences. Every interior
+        // window thus needs one bilinear value grid around it, and its gradients are
+        // differences of neighbouring grid values, instead of three separate windows.
+        let source_x = a.x0 - 1;
+        let source_y = a.y0 - 1;
+        if source_x >= 0
+            && source_y >= 0
+            && source_x as usize + SOURCE <= level.width
+            && source_y as usize + SOURCE <= level.height
+        {
+            interior_template(
+                level,
+                source_x as usize,
+                source_y as usize,
+                a.fx,
+                a.fy,
+                &mut t,
+            );
+        } else {
+            let count = window(&level.value, level, p, &mut t.value, &mut t.valid);
+            if count < MIN_SAMPLES {
+                return None;
+            }
+            // Samples past the edge are zero in every array, so they add nothing below.
+            window_values(&level.dx, level, p, &mut t.dx);
+            window_values(&level.dy, level, p, &mut t.dy);
         }
-        // Samples past the edge are zero in every array, so they add nothing below.
-        let mut valid = [0.0_f32; WINDOW];
-        window(&level.dx, level, p, &mut t.dx, &mut valid);
-        window(&level.dy, level, p, &mut t.dy, &mut valid);
         let gxx = dot(&t.dx, &t.dx);
         let gyy = dot(&t.dy, &t.dy);
         let gxy = dot(&t.dx, &t.dy);
@@ -84,6 +109,49 @@ impl Template {
         let det = smaller * larger;
         t.inverse = [gyy / det, -gxy / det, -gxy / det, gxx / det];
         Some(t)
+    }
+}
+
+/// Fills `t` for a window whose `SOURCE` by `SOURCE` source pixels start at
+/// `(source_x, source_y)` and are all inside `level`.
+fn interior_template(
+    level: &Plane,
+    source_x: usize,
+    source_y: usize,
+    fx: f32,
+    fy: f32,
+    t: &mut Template,
+) {
+    let (w, fx1, fy1) = (level.width, 1.0 - fx, 1.0 - fy);
+    // Mix the source block along x, then along y, into a GRID by GRID value grid.
+    let mut mixed = [0.0_f32; SOURCE * GRID];
+    for r in 0..SOURCE {
+        let row = &level.value[(source_y + r) * w + source_x..][..SOURCE];
+        let out = &mut mixed[r * GRID..][..GRID];
+        for (o, (&left, &right)) in out.iter_mut().zip(row.iter().zip(&row[1..])) {
+            *o = fx1 * left + fx * right;
+        }
+    }
+    let mut grid = [0.0_f32; GRID * GRID];
+    for r in 0..GRID {
+        let top = &mixed[r * GRID..][..GRID];
+        let bottom = &mixed[(r + 1) * GRID..][..GRID];
+        let out = &mut grid[r * GRID..][..GRID];
+        for ((o, &a), &b) in out.iter_mut().zip(top).zip(bottom) {
+            *o = fy1 * a + fy * b;
+        }
+    }
+    // The 15 by 15 inner grid is the template value, and central differences of the
+    // grid one pixel away give its gradients.
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let k = j * SIDE + i;
+            let center = (j + 1) * GRID + i + 1;
+            t.value[k] = grid[center];
+            t.dx[k] = 0.5 * (grid[center + 1] - grid[center - 1]);
+            t.dy[k] = 0.5 * (grid[center + GRID] - grid[center - GRID]);
+            t.valid[k] = 1.0;
+        }
     }
 }
 
@@ -249,6 +317,60 @@ fn window(
     rows * cols
 }
 
+/// Like `window`, but without recording the validity mask, which the gradient
+/// windows on the boundary fallback path do not need. Samples past the edge are
+/// still zero.
+fn window_values(values: &[f32], plane: &Plane, q: [f32; 2], out: &mut [f32; WINDOW]) {
+    let a = anchor(q, plane);
+    let mut mixed = [0.0_f32; BLOCK * SIDE];
+    let mut buf = [0.0_f32; BLOCK];
+    for (r, m) in mixed.chunks_exact_mut(SIDE).enumerate() {
+        let row = block_row(values, plane, a.x0, a.y0 + r as isize, &mut buf);
+        for ((o, &left), &right) in m.iter_mut().zip(row).zip(&row[1..]) {
+            *o = (1.0 - a.fx) * left + a.fx * right;
+        }
+    }
+    let mut col = [0.0_f32; SIDE];
+    for (k, c) in col.iter_mut().enumerate() {
+        *c = flag(real(a.x0 + k as isize, plane.width));
+    }
+    for (k, o) in out.chunks_exact_mut(SIDE).enumerate() {
+        if !real(a.y0 + k as isize, plane.height) {
+            o.fill(0.0);
+            continue;
+        }
+        let top = &mixed[k * SIDE..][..SIDE];
+        let bottom = &mixed[(k + 1) * SIDE..][..SIDE];
+        for ((ov, (&t, &b)), &c) in o.iter_mut().zip(top.iter().zip(bottom)).zip(&col) {
+            *ov = ((1.0 - a.fy) * t + a.fy * b) * c;
+        }
+    }
+}
+
+/// `window` when the whole block is inside `plane`: every sample is real, so no
+/// validity mask is built or written and the caller can use the all-ones mask.
+fn window_interior(values: &[f32], plane: &Plane, a: &Anchor, out: &mut [f32; WINDOW]) {
+    let x0 = a.x0 as usize;
+    let y0 = a.y0 as usize;
+    let w = plane.width;
+    let fx1 = 1.0 - a.fx;
+    let fy1 = 1.0 - a.fy;
+    let mut mixed = [0.0_f32; BLOCK * SIDE];
+    for (r, m) in mixed.chunks_exact_mut(SIDE).enumerate() {
+        let row = &values[(y0 + r) * w + x0..][..BLOCK];
+        for ((o, &left), &right) in m.iter_mut().zip(row).zip(&row[1..]) {
+            *o = fx1 * left + a.fx * right;
+        }
+    }
+    for (k, o) in out.chunks_exact_mut(SIDE).enumerate() {
+        let top = &mixed[k * SIDE..][..SIDE];
+        let bottom = &mixed[(k + 1) * SIDE..][..SIDE];
+        for (ov, (&t, &b)) in o.iter_mut().zip(top.iter().zip(bottom)) {
+            *ov = fy1 * t + a.fy * b;
+        }
+    }
+}
+
 /// 1.0 for `true` and 0.0 for `false`, as a mask.
 fn flag(on: bool) -> f32 {
     if on { 1.0 } else { 0.0 }
@@ -260,6 +382,8 @@ fn follow(prev: &Pyramid, cur: &Pyramid, start: [f32; 2]) -> Option<[f32; 2]> {
     let top = prev.levels.len().checked_sub(1)?;
     let mut shift = [0.0_f32; 2];
     let mut base = None;
+    let mut sample = [0.0_f32; WINDOW];
+    let mut valid = [0.0_f32; WINDOW];
     for level in (0..=top).rev() {
         let scale = 0.5_f32.powi(level as i32);
         let p = [start[0] * scale, start[1] * scale];
@@ -269,13 +393,21 @@ fn follow(prev: &Pyramid, cur: &Pyramid, start: [f32; 2]) -> Option<[f32; 2]> {
         let template = Template::new(&prev.levels[level], p)?;
         let next = &cur.levels[level];
         for _ in 0..STEPS {
-            let mut sample = [0.0_f32; WINDOW];
-            let mut valid = [0.0_f32; WINDOW];
             let q = [p[0] + shift[0], p[1] + shift[1]];
-            if window(&next.value, next, q, &mut sample, &mut valid) < MIN_SAMPLES {
-                return None;
-            }
-            let (bx, by) = residual_sums(&template, &sample, &valid);
+            let a = anchor(q, next);
+            let inside = a.x0 >= 0
+                && a.y0 >= 0
+                && a.x0 as usize + BLOCK <= next.width
+                && a.y0 as usize + BLOCK <= next.height;
+            let (bx, by) = if inside {
+                window_interior(&next.value, next, &a, &mut sample);
+                residual_sums(&template, &sample, &ONES)
+            } else {
+                if window(&next.value, next, q, &mut sample, &mut valid) < MIN_SAMPLES {
+                    return None;
+                }
+                residual_sums(&template, &sample, &valid)
+            };
             let inv = template.inverse;
             let step = [inv[0] * bx + inv[1] * by, inv[2] * bx + inv[3] * by];
             // Written so that NaN also stops the corner.
@@ -303,20 +435,31 @@ fn follow(prev: &Pyramid, cur: &Pyramid, start: [f32; 2]) -> Option<[f32; 2]> {
         return None;
     }
     let template = base?;
-    let mut sample = [0.0_f32; WINDOW];
-    let mut valid = [0.0_f32; WINDOW];
-    window(&image.value, image, end, &mut sample, &mut valid);
     let mut difference = [0.0_f32; WINDOW];
     let mut both = [0.0_f32; WINDOW];
-    for (k, ((&t, &s), (&m, &v))) in template
-        .value
-        .iter()
-        .zip(&sample)
-        .zip(template.valid.iter().zip(&valid))
-        .enumerate()
-    {
-        both[k] = m * v;
-        difference[k] = (t - s).abs();
+    let a = anchor(end, image);
+    let inside = a.x0 >= 0
+        && a.y0 >= 0
+        && a.x0 as usize + BLOCK <= image.width
+        && a.y0 as usize + BLOCK <= image.height;
+    if inside {
+        window_interior(&image.value, image, &a, &mut sample);
+        for k in 0..WINDOW {
+            both[k] = template.valid[k];
+            difference[k] = (template.value[k] - sample[k]).abs();
+        }
+    } else {
+        window(&image.value, image, end, &mut sample, &mut valid);
+        for (k, ((&t, &s), (&m, &v))) in template
+            .value
+            .iter()
+            .zip(&sample)
+            .zip(template.valid.iter().zip(&valid))
+            .enumerate()
+        {
+            both[k] = m * v;
+            difference[k] = (t - s).abs();
+        }
     }
     let (total, count) = (dot(&difference, &both), dot(&both, &ONES));
     let similar = total <= MAX_MEAN_DIFFERENCE * count;
