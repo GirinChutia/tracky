@@ -68,10 +68,12 @@ We have not measured other machines yet. To measure yours, see the
 ## Status
 
 Early development: settings and names may still change between versions. The
-[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has eight
-trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `botsort`, `deepocsort` and `tracky`, for upright boxes. It has
+[changelog](https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md) lists what did. This version has eleven
+trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `botsort`, `deepocsort`, `tracky`,
+`hybridsort`, `boosttrack` and `tracktrack`, for upright boxes. It has
 camera motion compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has appearance:
-`update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)` and
+`update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)`,
+`hybridsort(appearance=True)`, `boosttrack(appearance=True)`, `tracktrack(appearance=True)` and
 `deepocsort`, which choose among overlapping boxes. `Appearance()` matches by looks alone with no box overlap,
 and `tracky(reid=True)` uses it to find a lost person again elsewhere. `tracky.reid` supplies crops and
 `OnnxEmbedder` for an ONNX model (extra `tracky[onnx]`); no model weights are included. See

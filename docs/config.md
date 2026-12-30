@@ -94,10 +94,15 @@ tracker = tracky.Tracker(config, fps=30)
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
 | `tracky` | Ours, not published: `botsort` with fading of lost tracks, see [decision 0006](decisions/0006-tracky-preset.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
+| `hybridsort` | Yang et al., "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking", AAAI 2024 (arXiv 2308.00783), with appearance as an option |
+| `boosttrack` | Stanojevic and Todorovic, "BoostTrack++", MVA 2024 (arXiv 2408.13003), with appearance as an option |
+| `tracktrack` | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 (arXiv 2411.15838), with appearance as an option |
 
 By default they need only boxes, scores and classes; appearance (`botsort(appearance=True)`,
-`deepocsort` and `tracky(reid=True)`) also needs `embeddings=`. `botsort` and `tracky` also take
-the camera's motion as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
+`deepocsort`, `hybridsort(appearance=True)`, `boosttrack(appearance=True)`,
+`tracktrack(appearance=True)` and `tracky(reid=True)`) also needs `embeddings=`. `botsort` and
+`tracky` also take the camera's motion as `camera=` in `update`; see
+[Moving cameras](quickstart.md#moving-cameras).
 
 ### Which preset
 
@@ -114,6 +119,9 @@ more accurate on your video, so compare them there.
 | The camera pans, zooms or turns | `botsort` with `camera=` | Tracks move with the camera before they are predicted | Without `camera=`, it is `bytetrack` with a higher bar for new tracks |
 | Objects move irregularly, so predicted and detected boxes barely overlap | `cbiou` | Boxes are enlarged before comparing, a little first and then more | Larger boxes also overlap more wrong detections |
 | The number of objects varies a lot, or you do not want a motion model | `sfsort` | Its score levels and first limit change with the number of objects | A track stays where it was last seen, so a hidden object that moves on may not be matched again |
+| You want a published method with weak detections and vertical overlap | `hybridsort` | Strong and weak detections are matched on IoU times height overlap, with confidence and direction preferences | Optional appearance is Deep OC-SORT's bonus, not Hybrid-SORT's own appearance model |
+| Detected box shapes vary, or predicted boxes are uncertain | `boosttrack` | `Shape` and `Mahalanobis` rank overlapping pairs in one stage over strong and weak detections | Optional appearance is Deep OC-SORT's bonus |
+| New tracks should not start on top of objects already tracked | `tracktrack` | Confirmed tracks match first, and `new_track_max_iou` suppresses new tracks that overlap non-lost tracks | A low threshold can suppress a genuine new object beside an existing one |
 
 ### `sort` and `bytetrack`
 
@@ -325,6 +333,89 @@ the size of your frames in pixels. Without it, you get a `ConfigError`. Pass
 ```python
 crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 ```
+
+### `hybridsort`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.6 | `weak_score` to 1 | ours |
+| `weak_score` | 0.1 | 0 to `strong_score` | ours |
+| `new_track_score` | 0.7 | `strong_score` to 1 | ours |
+| `min_iou` | 0.3 | 0 to below 1 | from `ocsort` |
+| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | from `ocsort`: no probation |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | from `ocsort` |
+| `direction_weight` | 0.2 | 0 to 10, 0 turns it off | from `ocsort` |
+| `direction_steps` | 3 | 1 to 30 | from `ocsort` |
+| `confidence_weight` | 0.2 | 0 to 1, 0 turns it off | ours, from Hybrid-SORT's confidence cue |
+| `same_class` | `True` | `True`, `False` | ours |
+| `appearance` | `False` | `True`, `False` | ours: the first stage prefers similar embeddings by Deep OC-SORT's bonus (3.4); needs `embeddings=` |
+| `appearance_weight` | 0.75 | 0 to 10 | Deep OC-SORT, section 3.4 |
+| `appearance_boost` | 0.5 | 0 to 2 | Deep OC-SORT, section 3.4 |
+| `appearance_keep` | 0.95 | 0 to 1 | Deep OC-SORT, section 3.3: weight of the old embedding, before the score adapts it |
+
+Strong detections are matched first on `IoU() * HeightOverlap()`, preferring direction
+and [`Confidence`](#confidence), then weak detections on the same product with
+[`Confidence`](#confidence), then leftover strong detections with
+`IoU(track_box="last_seen") * HeightOverlap()`. Motion is
+[`ConstantVelocity`](#constantvelocity) with `replay_gaps=True`. The direction uses the
+default `min_shift` of 1 box size. Equal `weak_score` and `strong_score` means there is no
+weak stage. The `appearance_` options have no effect without `appearance=True`, and
+passing one with another value is an error; `appearance=True` uses Deep OC-SORT's bonus
+and score-weighted memory, not a separate model, and `update` then needs `embeddings=`.
+
+### `boosttrack`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.6 | `weak_score` to 1 | ours |
+| `weak_score` | 0.1 | 0 to `strong_score` | ours |
+| `new_track_score` | 0.7 | `strong_score` to 1 | ours |
+| `min_iou` | 0.25 | 0 to below 1 | ours |
+| `buffer` | 0.15 | 0 to 100 | ours |
+| `confirm_hits` | 3 | 1 to 1,000,000 | ours |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `shape_weight` | 0.25 | 0 to 10, 0 turns it off | ours, from BoostTrack++'s shape similarity cue |
+| `mahalanobis_weight` | 0.25 | 0 to 10, 0 turns it off | ours, from BoostTrack++'s motion-uncertainty cue |
+| `same_class` | `True` | `True`, `False` | ours |
+| `appearance` | `False` | `True`, `False` | ours: the stage prefers similar embeddings by Deep OC-SORT's bonus (3.4); needs `embeddings=` |
+| `appearance_weight` | 0.75 | 0 to 10 | Deep OC-SORT, section 3.4 |
+| `appearance_boost` | 0.5 | 0 to 2 | Deep OC-SORT, section 3.4 |
+| `appearance_keep` | 0.95 | 0 to 1 | Deep OC-SORT, section 3.3: weight of the old embedding, before the score adapts it |
+
+One stage takes strong and weak detections (`dets="any"`) on `IoU(buffer=buffer)` with
+minimum `min_iou`, preferring [`Shape`](#shape) and [`Mahalanobis`](#mahalanobis). Setting
+either weight to 0 turns that cue off. Motion is [`ConstantVelocity`](#constantvelocity)
+without gap replay. With `appearance=True`, the stage also prefers pairs by
+`AppearanceBonus`, and each track's memory is updated by the score of the detection
+(`keep` 0.95); `update` then needs `embeddings=`, and the other `appearance_` options must
+be left at their defaults unless `appearance=True` is set.
+
+### `tracktrack`
+
+| Option | Default | Range | Source |
+|---|---|---|---|
+| `strong_score` | 0.6 | `weak_score` to 1 | ours |
+| `weak_score` | 0.1 | 0 to `strong_score` | ours |
+| `new_track_score` | 0.7 | `strong_score` to 1 | ours |
+| `min_iou` | 0.2 | 0 to below 1 | ours |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours |
+| `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | Track-Aware Initialization from the paper; the 0.5 value is ours |
+| `same_class` | `True` | `True`, `False` | ours |
+| `appearance` | `False` | `True`, `False` | ours: the confirmed and leftover stages prefer similar embeddings by BoT-SORT's floor (3.3); needs `embeddings=` |
+| `appearance_distance` | 0.25 | 0 to 2 | BoT-SORT, Eq. 12 |
+| `appearance_min_iou` | 0.5 | 0 to below 1 | BoT-SORT, Eq. 13 |
+| `appearance_keep` | 0.9 | 0 to 1 | BoT-SORT: weight of a track's old embedding against a new one; only strong detections change it |
+
+Confirmed tracks match strong detections first, then weak detections, then leftover strong
+detections are offered to tentative and lost tracks (whichever exist: `confirm_hits` above 1
+creates tentative tracks, and `max_unseen_s` above 0 keeps lost tracks). Every stage uses
+`IoU() * HeightOverlap()` and [`ConstantVelocity`](#constantvelocity) motion. New tracks
+are suppressed by [`Lifecycle.new_track_max_iou`](#lifecycle), as in TrackTrack's
+Track-Aware Initialization. With `appearance=True`, the confirmed and leftover stages
+prefer pairs by `AppearanceFloor`, and only strong detections change the memory (`keep` 0.9);
+`update` then needs `embeddings=`, and the other `appearance_` options must be left at
+their defaults unless `appearance=True` is set.
 
 ## Appearance
 
@@ -555,18 +646,28 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
 | `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"` | all three | which tracks, by their state when the frame began |
-| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
+| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `HeightOverlap` and/or `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
 | `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
-| `prefer` | up to one each of `Direction`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction or their appearance; the last two not with `Appearance()` |
+| `prefer` | up to one each of `Direction`, `Confidence`, `Shape`, `Mahalanobis`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction, confidence, shape, motion or appearance; the last two not with `Appearance()` |
 
 | Term | Field | Unit and range | Default | Effect |
 |---|---|---|---|---|
 | `IoU` | `buffer` | fraction of box width or height, 0 to 100 | 0.0 | grows each side of both boxes before comparing, so near misses still overlap |
 | | `track_box` | `"predicted"`, `"last_seen"` | `"predicted"` | compare with where the motion model puts the track, or with its latest matched detection |
 | `BBSI` | none | | | IoU that also compares widths, heights and centres |
+| `HeightOverlap` | none | | | multiplies by the vertical overlap along `y`: intersection over union, 0 to 1 |
 | `Appearance` | none | | | cosine of the track's memory and the detection's embedding, clamped to 0 to 1; no spatial gate |
 | `Score` | none | | | multiplies by the detection's score |
+
+`HeightOverlap` is HIoU: the length of the boxes' intersection along `y` divided by the
+length of their union along `y`, 0 when they do not overlap vertically. `IoU() *
+HeightOverlap()` multiplies IoU by it; `Score()` can be multiplied in too, in any order
+(the product keeps the measure first, then `HeightOverlap`, then `Score`). It only lowers
+a similarity, so `min_similarity` applies to the final product. It uses the same track box
+as the spatial measure, so `IoU(track_box="last_seen") * HeightOverlap()` compares the
+last-seen box. It cannot be combined with `Appearance`, which has no boxes, and a product
+can hold only one `HeightOverlap`; either raises `ConfigError`.
 
 `track_box="last_seen"` helps when an object stopped or turned while it was
 hidden and the prediction went elsewhere. It does not follow an object that kept
@@ -584,7 +685,8 @@ never matches. `same_class` still applies. It does not fade, and cannot be used 
 cosine by the detection's score. See [Appearance](#appearance).
 
 Each similarity needs exactly one `IoU`, `BBSI` or `Appearance`. `min_similarity` applies to
-the final product, so with `Score()` a low score also makes a pair harder to match.
+the final product, so with `Score()` a low score, or with `HeightOverlap()` a low vertical
+overlap, also makes a pair harder to match.
 
 ### `Direction`
 
@@ -605,6 +707,57 @@ switches against 3,125 with the default, and no more in any cell. `direction_wei
 | `per_radian` | similarity per radian, 0 to 10 | 0.2 | direction counts for more against overlap |
 | `steps` | matches, 1 to 30 | 3 | directions span more matches, so they are less noisy and follow turns later |
 | `min_shift` | sizes of the track's latest box, 0 to 100 | 1 | a shorter movement of the track or of the pair has no direction; 0 counts every movement, as the paper does |
+
+### `Confidence`
+
+Given as `Match(prefer=[tracky.Confidence()])`. It never allows a pair that
+`min_similarity` refuses. Each allowed pair's value gains
+`weight * (1 - abs(track_score - det_score))`, where `track_score` is the score of the
+track's latest matched detection and `det_score` is the detection's score. A perfect score
+match gains `weight`; a difference of 1 gains 0. From Hybrid-SORT's confidence cue (TCM,
+Yang et al., AAAI 2024).
+
+| Field | Unit and range | Default | A higher value means |
+|---|---|---|---|
+| `weight` | similarity, 0 to 1 | 0.2 | a closer score match counts for more; 0 turns it off |
+
+### `Shape`
+
+Given as `Match(prefer=[tracky.Shape()])`. It never changes which pairs are allowed. Each
+allowed pair's value gains `weight * exp(-(dw + dh))`, where
+`dw = abs(track_width - det_width) / max(track_width, det_width)` and `dh` is the same for
+heights; either is 0 when the larger size is not above 0. The value lies between `exp(-2)`
+and 1 and is 1 for boxes of the same width and height. It uses the stage's track box:
+the predicted box, or the last-seen box with `IoU(track_box="last_seen")`. From
+BoostTrack++'s shape similarity cue.
+
+| Field | Unit and range | Default | A higher value means |
+|---|---|---|---|
+| `weight` | similarity, 0 to 10 | 0.25 | identical boxes add more; 0 turns it off |
+
+### `Mahalanobis`
+
+Given as `Match(prefer=[tracky.Mahalanobis()])`. It never changes which pairs are allowed.
+It needs [`ConstantVelocity`](#constantvelocity) motion, which keeps each coordinate's
+position variance; with `AverageVelocity` or `Stationary`, creating the config raises
+`ConfigError`. Each allowed pair's value gains `weight * exp(-d2 / 9.4877)`, where `d2` is
+the squared diagonal Mahalanobis distance in `(cx, cy, w, h)`:
+
+```text
+d2 = sum over k in (cx, cy, w, h) of (track_k - det_k)^2 / (p_k + r * size_k^2)
+```
+
+`p_k` is the predicted position variance of coordinate `k`, `r` is the filter's
+measurement noise variance per squared box size, and `size_k` is the track's width for
+`cx` and `w`, or its height for `cy` and `h`. The constant 9.4877 is the 95% gate of a
+chi-squared distribution with 4 degrees of freedom. From BoostTrack++'s
+motion-uncertainty cue. The diagonal variance is ours, matching our per-coordinate
+filter, and 9.4877 scales the falloff instead of rejecting pairs, so the stage's minimum
+still decides which pairs may match.
+
+| Field | Unit and range | Default | A higher value means |
+|---|---|---|---|
+| `weight` | similarity, 0 to 10 | 0.25 | a detection near the predicted box adds more; 0 turns it off |
 
 ### `AppearanceMemory`
 
@@ -651,6 +804,7 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 |---|---|---|---|
 | `confirm_hits` | matches in a row, 1 to 1,000,000 | 1 | how often a new track must be matched, counting its first detection, to be confirmed |
 | `max_unseen_s` | seconds, 0 or more | 1.0 | a lost track is removed once unseen for longer; 0 removes it at its first miss |
+| `new_track_max_iou` | IoU, above 0 to 1 | 1.0 (off) | an unmatched strong detection that would start a track is suppressed when its box overlaps a non-lost track more than this; 1 turns suppression off |
 | `max_tracks` | tracks, 1 to 1,000,000 | 1000 | the most tracks held at once; when full, the longest unseen lost track makes room, or the new track is refused |
 | `edge_margin` | fraction of the image, 0 to below 0.5 | 0.0 (off) | width of the border in which `edge_unseen_s` applies |
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
@@ -663,6 +817,14 @@ if the centre of its last detection is within `edge_margin` of the width from th
 left or right side, or of the height from the top or bottom. An object hidden near
 the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 `image_size`.
+
+`new_track_max_iou` is Track-Aware Initialization from TrackTrack. When it is below 1,
+unmatched strong detections that would start a track (those above the new-track level)
+are taken from highest score down, breaking ties by input order. A candidate is suppressed
+when its box overlaps any post-update non-lost (`tentative` or `confirmed`) track by more
+than `new_track_max_iou`; with `same_class` on, only tracks of the candidate's class count.
+A new track made from a candidate is itself non-lost, so it also suppresses later
+lower-score candidates in the same frame. `lost` tracks never suppress a new track.
 
 ### Motion models
 

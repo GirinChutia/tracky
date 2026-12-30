@@ -315,7 +315,7 @@ Each milestone starts only after the previous one passes its gate.
 - [x] Supplied embeddings: `update(..., embeddings=)`, the memory, and the matching rules
 - [x] Embedder interface, with one ONNX Runtime embedder as an extra
 - [x] Presets: `botsort` with appearance, `deepocsort`
-- [ ] Presets: `hybridsort`, `boosttrack`, `tracktrack`
+- [x] Presets: `hybridsort`, `boosttrack`, `tracktrack`
 - [ ] Selective ReID: run the model only for ambiguous matches, with a refresh rule so stored appearances don't go stale
 - [x] Our own occlusion preset
 

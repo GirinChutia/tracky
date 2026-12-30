@@ -7,8 +7,9 @@ changes are listed here.
 
 First release.
 
-- `Tracker` with the `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort` and `botsort` presets,
-  for `x1, y1, x2, y2` boxes.
+- `Tracker` with the eleven presets `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`,
+  `botsort`, `deepocsort`, `tracky`, `hybridsort`, `boosttrack` and `tracktrack`, for
+  `x1, y1, x2, y2` boxes.
 - `CameraMotion` measures how the camera moved between two images, from corners, pyramidal
   optical flow and a robust fit. Its `[2, 3]` matrix goes to `Tracker.update(..., camera=matrix)`,
   which works with every preset and moves the tracks before they are predicted. Without
@@ -30,6 +31,13 @@ First release.
 - `tracky.reid`: `crops` cuts boxes out of a frame, and `OnnxEmbedder` runs your own ONNX model
   on them (extra `tracky[onnx]`). No model weights are included.
 - The `deepocsort` preset: `ocsort` with the appearance bonus and the score-weighted memory.
+- The `hybridsort` preset: Hybrid-SORT's weak-cue association with `HeightOverlap` (HIoU)
+  and the `Confidence` preference.
+- The `boosttrack` preset: BoostTrack++ with `Shape` and `Mahalanobis` preferences in one
+  stage over strong and weak detections.
+- The `tracktrack` preset: TrackTrack's staged association, with
+  `Lifecycle.new_track_max_iou` (Track-Aware Initialization) suppressing new tracks that
+  overlap non-lost tracks.
 - Trackers are configurations of one engine: change single settings, or put your own
   match stages together. Configurations can be saved as TOML or JSON.
 - `explain()` shows every setting in use and where it came from.

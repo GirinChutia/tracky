@@ -5,7 +5,7 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
-**In one paragraph:** tracky has eight trackers, camera motion, appearance matching and looks-only
+**In one paragraph:** tracky has eleven trackers, camera motion, appearance matching and looks-only
 re-identification, all on one Rust engine. Without camera motion and appearance it is at least 37 times
 faster than the other packages we could time. Its accuracy is close to the best of them but not ahead, and it
 switches ids more often than the best one. Nothing is published yet.
@@ -26,6 +26,9 @@ All are configs of the same engine, so their parts can be mixed.
 | `botsort` | BoT-SORT, 2022 | appearance is optional |
 | `deepocsort` | Deep OC-SORT, 2023 | needs embeddings |
 | `tracky` | our own | `botsort` with fading trust in lost tracks; `reid=True` finds lost people by looks alone |
+| `hybridsort` | Hybrid-SORT, 2024 | weak detections and height overlap; appearance is optional |
+| `boosttrack` | BoostTrack++, 2024 | shape and Kalman motion cues; appearance is optional |
+| `tracktrack` | TrackTrack, 2025 | confirmed-first stages; suppresses new tracks overlapping live ones |
 
 ### Package
 
@@ -139,7 +142,7 @@ with other packages are not in the repository yet.
 2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
 4. [ ] Test appearance on MOT17 with a real model whose licence allows it
-5. [ ] Presets `hybridsort`, `boosttrack`, `tracktrack`
+5. [x] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison plugged in, and on Linux
 7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
