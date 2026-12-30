@@ -21,6 +21,7 @@ use crate::filter::{Coord, Noise};
 
 mod camera;
 mod history;
+mod state;
 
 pub use camera::Affine;
 pub use history::Observation;

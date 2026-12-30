@@ -283,6 +283,21 @@ impl Slots {
     pub fn held(&self) -> usize {
         self.values.len()
     }
+
+    /// Every number held, in slot order, for saving state.
+    pub(crate) fn state_values(&self) -> &[f32] {
+        &self.values
+    }
+
+    /// The free slots, most recently freed last, for saving state.
+    pub(crate) fn state_free(&self) -> &[u32] {
+        &self.free
+    }
+
+    /// Rebuild storage from checked state parts.
+    pub(crate) fn from_state(dim: usize, values: Vec<f32>, free: Vec<u32>) -> Self {
+        Self { dim, values, free }
+    }
 }
 
 /// The vectors of the tracks of a stage's side. Row `i` is the vector in the slot `slot[i]`,

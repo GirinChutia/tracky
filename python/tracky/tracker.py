@@ -1,7 +1,8 @@
 """The tracker: checks and converts input, and runs the native engine."""
 
+import os
 from collections.abc import Sequence
-from typing import Any, Literal, cast, overload
+from typing import Any, Literal, Self, cast, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -339,9 +340,12 @@ class Tracker:
         **options: Any,
     ) -> None:
         """Compile the config into a native engine."""
-        preset = None
+        preset: str | None = None
+        preset_options: dict[str, Any] | None = None
         if isinstance(config, str):
-            preset, config = config, _from_preset(config, options)
+            preset = config
+            preset_options = dict(options)
+            config = _from_preset(config, options)
         elif not isinstance(cast(object, config), Config):
             raise ConfigError(f"config must be a Config or a preset name, got {config!r}")
         elif options:
@@ -375,12 +379,25 @@ class Tracker:
         self._uses_appearance = uses_appearance(config)
         self._image_size = image_size
         self._preset = preset
+        self._preset_options = preset_options
         self._fps = fps
         self._invalid = invalid
         self._on_bad_time = on_bad_time
         self._include = tuple(s for s in _STATE_BITS if s in states)
+        from tracky import _state  # noqa: PLC0415 (not needed until a tracker is made)
+
+        meta = _state.encode_metadata(
+            config,
+            fps=fps,
+            invalid=invalid,
+            on_bad_time=on_bad_time,
+            include=self._include,
+            image_size=image_size,
+            preset=preset,
+            preset_options=preset_options,
+        )
         self._engine = _compile(
-            config, self._include, invalid, on_bad_time, fps, image_size=image_size
+            config, self._include, invalid, on_bad_time, fps, image_size=image_size, meta=meta
         )
 
     @property
@@ -489,6 +506,59 @@ class Tracker:
         """Forget all tracks and the time, for a new video. Ids and stats continue."""
         self._engine.reset()
 
+    def to_state(self) -> bytes:
+        """Capture the tracker's config, options and live state as bytes.
+
+        `Tracker.from_state` restores a tracker whose later `update` calls give
+        bit-identical results.
+        """
+        from tracky import _state  # noqa: PLC0415
+
+        meta, state = self._engine._save_state()
+        return _state.encode(meta, state)
+
+    @classmethod
+    def from_state(cls, data: bytes | bytearray | memoryview) -> Self:
+        """Restore a tracker saved by `to_state` or `save_state`."""
+        from tracky import _state  # noqa: PLC0415
+
+        meta, state = _state.decode(data)
+        info = _state.decode_metadata(meta)
+        tracker = cls.__new__(cls)
+        tracker._config = info.config
+        tracker._uses_appearance = uses_appearance(info.config)
+        tracker._image_size = info.image_size
+        tracker._preset = info.preset
+        tracker._preset_options = info.preset_options
+        tracker._fps = info.fps
+        tracker._invalid = info.invalid
+        tracker._on_bad_time = info.on_bad_time
+        tracker._include = info.include
+        tracker._engine = _compile(
+            info.config,
+            info.include,
+            info.invalid,
+            info.on_bad_time,
+            info.fps,
+            image_size=info.image_size,
+            meta=meta,
+        )
+        tracker._engine._restore_state(state)
+        return tracker
+
+    def save_state(self, path: str | os.PathLike[str]) -> None:
+        """Write `to_state` to ``path``."""
+        from pathlib import Path  # noqa: PLC0415 (not needed to track)
+
+        Path(path).write_bytes(self.to_state())
+
+    @classmethod
+    def load_state(cls, path: str | os.PathLike[str]) -> Self:
+        """Read a tracker saved by `save_state`."""
+        from pathlib import Path  # noqa: PLC0415
+
+        return cls.from_state(Path(path).read_bytes())
+
     def explain(self) -> str:
         """The whole pipeline as text, marking what differs from the preset."""
         from tracky._explain import explain  # noqa: PLC0415 (not needed to track)
@@ -589,6 +659,7 @@ def _compile(
     fps: float | None,
     *,
     image_size: tuple[float, float] | None,
+    meta: bytes,
 ) -> "_core._Engine":
     stages = []
     for stage in config.stages:
@@ -645,6 +716,7 @@ def _compile(
             for class_id, override in cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
         ],
         class_groups=[list(group) for group in config.class_groups],
+        meta=meta,
     )
 
 

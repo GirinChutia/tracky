@@ -7,10 +7,11 @@ use numpy::{
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, CameraInput, ClassOverride, Confidence, ConstantVelocity,
     Direction, EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options,
-    Output, Plan, ScoreLevels, Shape, Spec, Stage, Term,
+    Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -112,6 +113,10 @@ type OutputTuple<'py> = (
 );
 
 fn value_error(error: Error) -> PyErr {
+    PyValueError::new_err(error.to_string())
+}
+
+fn state_error(error: StateError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
@@ -273,6 +278,8 @@ struct Stream {
     engine: Engine,
     /// Frames taken since the start or the last reset. Only used with `fps`.
     frame: u64,
+    /// The encoded JSON metadata saved with the state, fixed for this engine.
+    meta: Vec<u8>,
 }
 
 impl PyEngine {
@@ -298,7 +305,7 @@ impl PyEngine {
         motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
         edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
         skip_bad_time, image_size=None, fps=None, appearance=None, per_class=Vec::new(),
-        class_groups=Vec::new()))]
+        class_groups=Vec::new(), meta=None))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -326,6 +333,7 @@ impl PyEngine {
         appearance: Option<(f32, bool)>,
         per_class: Vec<ClassTuple>,
         class_groups: Vec<Vec<i32>>,
+        meta: Option<Vec<u8>>,
     ) -> PyResult<Self> {
         // Kind 2 of a preference is the appearance bonus, and term 4 is Appearance.
         let all_pairs = stages.iter().any(|stage| {
@@ -373,7 +381,11 @@ impl PyEngine {
         let plan = Plan::new(&spec).map_err(value_error)?;
         let engine = Engine::new(plan, options).map_err(value_error)?;
         Ok(Self {
-            stream: Mutex::new(Stream { engine, frame: 0 }),
+            stream: Mutex::new(Stream {
+                engine,
+                frame: 0,
+                meta: meta.unwrap_or_default(),
+            }),
             fps,
             all_pairs,
         })
@@ -412,6 +424,7 @@ impl PyEngine {
         let Stream {
             engine,
             frame: count,
+            meta: _,
         } = &mut *stream;
         // Counted under the lock, so that every frame gets its own time.
         let time = match (time, self.fps) {
@@ -538,6 +551,36 @@ impl PyEngine {
             s.tracks_evicted,
             s.tracks_refused,
         ))
+    }
+
+    /// The encoded metadata and native state bytes, read under one lock.
+    ///
+    /// Returns `(meta, state)`, where `state` also holds the stream's frame count.
+    fn _save_state<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+        let stream = self.lock()?;
+        let mut writer = Writer::new();
+        stream.engine.encode_state(&mut writer);
+        writer.u64(stream.frame);
+        let state = writer.into_bytes();
+        let meta = stream.meta.clone();
+        Ok((PyBytes::new(py, &meta), PyBytes::new(py, &state)))
+    }
+
+    /// Restore the native state bytes into this engine.
+    fn _restore_state(&self, state: Vec<u8>) -> PyResult<()> {
+        let mut stream = self.lock()?;
+        let mut reader = Reader::new(&state);
+        stream
+            .engine
+            .restore_state(&mut reader)
+            .map_err(state_error)?;
+        let frame = reader.u64().map_err(state_error)?;
+        reader.finish().map_err(state_error)?;
+        stream.frame = frame;
+        Ok(())
     }
 }
 

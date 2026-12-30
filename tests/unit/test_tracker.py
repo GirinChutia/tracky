@@ -350,6 +350,7 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         same_class=False,
     )
     Tracker(config, include=("lost",), invalid="drop")
+    assert isinstance(seen.pop("meta"), bytes)
     assert seen == {
         "strong": 0.7,
         "weak": 0.2,

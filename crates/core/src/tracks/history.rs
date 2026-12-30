@@ -6,6 +6,7 @@ use super::camera::{Affine, move_box};
 use super::{Column, MIN_SIZE, Tracks, at_least_min, clamp_size, predict_box};
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
+use crate::state::{Reader, StateError, Writer};
 
 /// A replay steps through at most this many missed frames.
 const MOST_REPLAYED: u32 = 1000;
@@ -52,6 +53,81 @@ impl History {
         for observation in &mut self.slots {
             observation.bbox = move_box(observation.bbox, m);
         }
+    }
+
+    /// Write the depth, counts and observation slots.
+    pub(super) fn encode_state(&self, writer: &mut Writer) {
+        writer.u32(self.depth as u32);
+        if self.depth == 0 {
+            return;
+        }
+        for &count in &self.count {
+            writer.u32(count);
+        }
+        for observation in &self.slots {
+            for &value in &observation.bbox {
+                writer.f32(value);
+            }
+            writer.f64(observation.time);
+        }
+    }
+
+    /// Read and check a history for `rows` tracks.
+    pub(super) fn decode_state(
+        reader: &mut Reader<'_>,
+        rows: usize,
+        capacity: usize,
+        expected_depth: usize,
+    ) -> Result<Self, StateError> {
+        let depth = reader.u32()? as usize;
+        if depth != expected_depth {
+            return Err(StateError::new(format!(
+                "invalid state: history depth {depth} does not match {expected_depth}"
+            )));
+        }
+        if depth == 0 {
+            return Ok(Self::default());
+        }
+        let count_bytes = rows
+            .checked_mul(4)
+            .ok_or_else(|| StateError::new("invalid state: history count is too large"))?;
+        reader.expect(count_bytes, "history counts")?;
+        let mut count = Vec::with_capacity(capacity);
+        for _ in 0..rows {
+            let value = reader.u32()?;
+            if value == 0 {
+                return Err(StateError::new(
+                    "invalid state: a track history has no observations",
+                ));
+            }
+            count.push(value);
+        }
+        let slots_count = rows
+            .checked_mul(depth)
+            .ok_or_else(|| StateError::new("invalid state: history is too large"))?;
+        let slots_bytes = slots_count
+            .checked_mul(20)
+            .ok_or_else(|| StateError::new("invalid state: history is too large"))?;
+        reader.expect(slots_bytes, "history slots")?;
+        let capacity_slots = capacity
+            .checked_mul(depth)
+            .ok_or_else(|| StateError::new("invalid state: history is too large"))?;
+        let mut slots = Vec::with_capacity(capacity_slots);
+        for _ in 0..slots_count {
+            let bbox = [
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+            ];
+            let time = reader.finite_f64()?;
+            slots.push(Observation { bbox, time });
+        }
+        Ok(Self {
+            depth,
+            slots,
+            count,
+        })
     }
 }
 
@@ -108,6 +184,52 @@ impl Replay {
             filter: [one(), one(), one(), one()],
             size: [Vec::with_capacity(1), Vec::with_capacity(1)],
         }
+    }
+
+    /// Write the snapshot of every track and its missed-frame counts.
+    pub(super) fn encode_state(&self, writer: &mut Writer) {
+        for state in &self.snapshot {
+            for coord in state {
+                for &value in coord {
+                    writer.f32(value);
+                }
+            }
+        }
+        for &missed in &self.missed {
+            writer.u32(missed);
+        }
+    }
+
+    /// Read and check a replay for `rows` tracks.
+    pub(super) fn decode_state(
+        reader: &mut Reader<'_>,
+        rows: usize,
+        capacity: usize,
+    ) -> Result<Self, StateError> {
+        let snapshot_bytes = rows
+            .checked_mul(20 * 4)
+            .ok_or_else(|| StateError::new("invalid state: replay snapshot is too large"))?;
+        reader.expect(snapshot_bytes, "replay snapshots")?;
+        let mut replay = Self::new(capacity);
+        replay.snapshot.clear();
+        for _ in 0..rows {
+            let mut state = [[0.0_f32; 5]; 4];
+            for coord in &mut state {
+                for value in coord {
+                    *value = reader.finite_f32()?;
+                }
+            }
+            replay.snapshot.push(state);
+        }
+        let missed_bytes = rows
+            .checked_mul(4)
+            .ok_or_else(|| StateError::new("invalid state: replay hits are too large"))?;
+        reader.expect(missed_bytes, "replay missed counts")?;
+        replay.missed.clear();
+        for _ in 0..rows {
+            replay.missed.push(reader.u32()?);
+        }
+        Ok(replay)
     }
 
     /// Run the filter from `state` through `steps` predictions of `dt`, each but

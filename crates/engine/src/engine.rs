@@ -2,6 +2,7 @@
 
 use tracky_core::appearance::{Rows, Vectors, normalize};
 use tracky_core::boxes::Boxes;
+use tracky_core::state::{Reader, StateError, Writer};
 use tracky_core::tracks::{Affine, TrackState, Tracks};
 
 use crate::camera::{self, CameraInput};
@@ -200,6 +201,115 @@ impl Engine {
         self.tracks.clear();
         self.time = None;
         self.kept = None;
+    }
+
+    /// Append the live engine and tracks to `writer`. Scratch buffers are not saved.
+    pub fn encode_state(&self, writer: &mut Writer) {
+        if let Some(time) = self.time {
+            writer.u8(1);
+            writer.f64(time);
+        } else {
+            writer.u8(0);
+        }
+        if let Some(m) = self.kept {
+            writer.u8(1);
+            for value in [m.a, m.b, m.tx, m.c, m.d, m.ty] {
+                writer.f64(value);
+            }
+        } else {
+            writer.u8(0);
+        }
+        let s = self.stats;
+        for value in [
+            s.frames,
+            s.skipped_frames,
+            s.invalid_boxes,
+            s.ignored_boxes,
+            s.tracks_started,
+            s.tracks_evicted,
+            s.tracks_refused,
+        ] {
+            writer.u64(value);
+        }
+        self.tracks.encode_state(writer);
+    }
+
+    /// Replace the live engine and tracks with those read from `reader`, checking them
+    /// against this engine's plan. Scratch buffers are cleared.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError`] on truncated, extra, inconsistent or invalid state.
+    pub fn restore_state(&mut self, reader: &mut Reader<'_>) -> Result<(), StateError> {
+        let time = match reader.u8()? {
+            0 => None,
+            1 => Some(reader.finite_f64()?),
+            other => {
+                return Err(StateError::new(format!(
+                    "invalid state: unknown time marker {other}"
+                )));
+            }
+        };
+        let kept = match reader.u8()? {
+            0 => None,
+            1 => {
+                let a = reader.finite_f64()?;
+                let b = reader.finite_f64()?;
+                let tx = reader.finite_f64()?;
+                let c = reader.finite_f64()?;
+                let d = reader.finite_f64()?;
+                let ty = reader.finite_f64()?;
+                Some(Affine { a, b, tx, c, d, ty })
+            }
+            other => {
+                return Err(StateError::new(format!(
+                    "invalid state: unknown camera marker {other}"
+                )));
+            }
+        };
+        let stats = Stats {
+            frames: reader.u64()?,
+            skipped_frames: reader.u64()?,
+            invalid_boxes: reader.u64()?,
+            ignored_boxes: reader.u64()?,
+            tracks_started: reader.u64()?,
+            tracks_evicted: reader.u64()?,
+            tracks_refused: reader.u64()?,
+        };
+        let tracks = Tracks::decode_state(
+            reader,
+            self.plan.lifecycle.max_tracks,
+            self.plan.history,
+            self.plan.replay,
+            self.plan.memory.is_some(),
+        )?;
+
+        self.time = time;
+        self.kept = kept;
+        self.stats = stats;
+        self.tracks = tracks;
+        self.clear_scratch();
+        Ok(())
+    }
+
+    /// Forget everything that only the last frame used.
+    fn clear_scratch(&mut self) {
+        self.dets = Detections::default();
+        self.matcher = Matcher::default();
+        self.det_vectors = Vectors::default();
+        self.boxes = Boxes::default();
+        self.last_boxes = Boxes::default();
+        self.tenfolds = 0.0;
+        self.track_bits.clear();
+        self.det_bits.clear();
+        self.track_keys.clear();
+        self.det_keys.clear();
+        self.rows.clear();
+        self.cols.clear();
+        self.r_scale.clear();
+        self.start_candidates.clear();
+        self.shown.clear();
+        self.out.clear();
     }
 
     /// Check a frame and copy it in. `rows` holds

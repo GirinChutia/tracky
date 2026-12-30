@@ -12,4 +12,5 @@ pub mod candidates;
 pub mod filter;
 pub mod overlap;
 pub mod pairs;
+pub mod state;
 pub mod tracks;
