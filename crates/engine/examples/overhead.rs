@@ -79,6 +79,7 @@ fn engine() -> Engine {
         lifecycle: Lifecycle {
             confirm_hits: 1,
             max_unseen_s: MAX_UNSEEN,
+            new_track_max_iou: 1.0,
             max_tracks: MAX_TRACKS,
             edge_margin: 0.0,
             edge_unseen_s: MAX_UNSEEN,

@@ -184,6 +184,10 @@ fn frames_do_not_allocate_after_warm_up() {
         by_score: false,
     });
 
+    // Track-Aware Initialization: candidates sorted in a reusable buffer.
+    let mut track_aware = base();
+    track_aware.lifecycle.new_track_max_iou = 0.5;
+
     for s in [
         base(),
         observed,
@@ -194,6 +198,7 @@ fn frames_do_not_allocate_after_warm_up() {
         hybrid,
         boosted,
         reid,
+        track_aware,
     ] {
         check(&s);
     }

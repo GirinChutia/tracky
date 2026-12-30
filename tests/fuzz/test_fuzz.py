@@ -371,8 +371,11 @@ def test_crowds(name: str) -> None:
             tracks = tracker.update(frame.astype(np.float32), embeddings=rows)
             check(tracks, len(frame), ("tentative", "lost"))
             assert len(tracks) <= 1000
-    # In a crowd sfsort raises new_track_score to nearly 1.
-    assert tracker.stats.tracks_started > (0 if name == "sfsort" else 1000)
+    # In a crowd sfsort raises new_track_score to nearly 1, and tracktrack suppresses
+    # overlapping new boxes, so fewer tracks start.
+    assert tracker.stats.tracks_started > 0
+    if name not in ("sfsort", "tracktrack"):
+        assert tracker.stats.tracks_started > 1000
 
 
 def test_the_largest_capacity() -> None:

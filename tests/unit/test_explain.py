@@ -29,6 +29,7 @@ def test_every_value_is_shown() -> None:
         "edge_unseen_s",
         "fade_s",
         "fade_to",
+        "new_track_max_iou",
         "min_similarity_per_tenfold",
         "prefer",
     }
@@ -101,6 +102,16 @@ def test_missing_stage_is_marked() -> None:
             ],
         ),
         (
+            "tracktrack",
+            [
+                "type                  ConstantVelocity",
+                "similarity            IoU(buffer=0.0) * HeightOverlap()",
+                "confirm_hits          2",
+                "new_track_max_iou     0.5",
+                "tracks                confirmed",
+            ],
+        ),
+        (
             "cbiou",
             ["type                  AverageVelocity", "similarity            IoU(buffer=0.5)"],
         ),
@@ -139,6 +150,10 @@ def test_turning_a_setting_off_is_marked() -> None:
     text = Tracker("hybridsort", appearance=True).explain()
     assert "appearance" in text
     assert "AppearanceBonus(weight=0.75, boost=0.5)" in text
+    text = Tracker("tracktrack", new_track_max_iou=1.0).explain()
+    assert "new_track_max_iou     1.0    (you; tracktrack uses 0.5)" in text
+    text = Tracker("tracktrack", appearance=True).explain()
+    assert "AppearanceFloor(max_distance=0.25, min_iou=0.5)" in text
     text = Tracker("boosttrack", shape_weight=0, mahalanobis_weight=0).explain()
     assert (
         "prefer                none   (you; boosttrack uses Shape(weight=0.25), "

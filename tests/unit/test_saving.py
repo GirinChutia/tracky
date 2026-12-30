@@ -50,6 +50,7 @@ def configs(draw: st.DrawFn) -> Config:
     lifecycle = Lifecycle(
         confirm_hits=draw(st.integers(1, 10**6)),
         max_unseen_s=draw(st.one_of(st.just(0.0), floats(0, 1e300))),
+        new_track_max_iou=draw(st.floats(0, 1, exclude_min=True, allow_nan=False)),
         max_tracks=draw(st.integers(1, 10**6)),
         edge_margin=draw(st.floats(0, 0.5, exclude_max=True)),
         edge_unseen_s=draw(floats(0, 1e300)),
@@ -193,7 +194,8 @@ def test_file_holds_every_value() -> None:
     }
     assert data["motion"]["type"] == "constant_velocity"
     assert len(data["motion"]) == 7
-    assert len(data["lifecycle"]) == 7
+    assert len(data["lifecycle"]) == 8
+    assert data["lifecycle"]["new_track_max_iou"] == 1.0
     assert (data["lifecycle"]["fade_s"], data["lifecycle"]["fade_to"]) == (0.0, 0.5)
     assert data["stages"][1] == {
         "dets": "weak",
@@ -291,6 +293,16 @@ def test_shape_and_mahalanobis_round_trip(tmp_path: Path) -> None:
         assert Config.load(path) == boost
 
 
+def test_track_aware_initialization_round_trips(tmp_path: Path) -> None:
+    config = presets.tracktrack()
+    data = config.to_dict()
+    assert data["lifecycle"]["new_track_max_iou"] == 0.5
+    for name in ("tracktrack.toml", "tracktrack.json"):
+        path = tmp_path / name
+        config.save(path)
+        assert Config.load(path) == config
+
+
 def test_toml_strings_are_escaped() -> None:
     nasty = 'a"b\\c\n\t\x00\x1f\x7f é \U0001f600'
     text = f"x = {_saving._toml_value(nasty)}"
@@ -365,6 +377,14 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         (changed(["motion", "detection_noise"], "x"), "^motion.detection_noise must be a number"),
         (changed(["motion", "noise"], 1), "^motion.noise is not a known field"),
         (changed(["lifecycle", "max_tracks"], 1.5), "^lifecycle.max_tracks must be a whole"),
+        (
+            changed(["lifecycle", "new_track_max_iou"]),
+            "^lifecycle.new_track_max_iou is missing",
+        ),
+        (
+            changed(["lifecycle", "new_track_max_iou"], 0),
+            "^lifecycle.new_track_max_iou must be above 0 and at most 1",
+        ),
         (changed(["stages"], {}), "^stages must be a list"),
         (changed(["stages"], []), "^stages must hold at least one Match"),
         (changed(["stages", 1], 3), r"^stages\[1\] must be a table"),

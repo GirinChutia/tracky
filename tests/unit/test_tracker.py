@@ -365,6 +365,7 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         ],
         "confirm_hits": 3,
         "max_unseen_s": 4.0,
+        "new_track_max_iou": 1.0,
         "max_tracks": 5,
         "same_class": False,
         "include": 4,
@@ -404,7 +405,7 @@ def test_new_blocks_reach_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
             ),
             tracky.Match(dets="weak", similarity=tracky.IoU(0.1, track_box="last_seen")),
         ],
-        lifecycle=tracky.Lifecycle(edge_margin=0.1, edge_unseen_s=0.5),
+        lifecycle=tracky.Lifecycle(edge_margin=0.1, edge_unseen_s=0.5, new_track_max_iou=0.5),
     )
     Tracker(config, image_size=(640, np.int32(480)))
     assert (seen["strong_per_tenfold"], seen["new_track_per_tenfold"]) == (-0.1, 0.2)
@@ -414,6 +415,7 @@ def test_new_blocks_reach_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         (2, 7, [(2, 0.1)], 0.2, 0.0, []),
     ]
     assert (seen["edge_margin"], seen["edge_unseen_s"]) == (0.1, 0.5)
+    assert seen["new_track_max_iou"] == 0.5
     assert seen["image_size"] == (640.0, 480.0)
     Tracker("cbiou", motion_steps=3)
     assert (seen["motion"], seen["replay_gaps"]) == ((1, [3.0]), False)

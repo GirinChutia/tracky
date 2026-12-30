@@ -250,9 +250,9 @@ impl PyEngine {
 impl PyEngine {
     #[new]
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
-        motion, replay_gaps, stages, confirm_hits, max_unseen_s, max_tracks, edge_margin,
-        edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid, skip_bad_time,
-        image_size=None, fps=None, appearance=None))]
+        motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
+        edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
+        skip_bad_time, image_size=None, fps=None, appearance=None))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -265,6 +265,7 @@ impl PyEngine {
         stages: Vec<StageTuple>,
         confirm_hits: i64,
         max_unseen_s: f64,
+        new_track_max_iou: f32,
         max_tracks: i64,
         edge_margin: f64,
         edge_unseen_s: f64,
@@ -300,6 +301,7 @@ impl PyEngine {
             lifecycle: Lifecycle {
                 confirm_hits: integer(confirm_hits, "confirm_hits")?,
                 max_unseen_s,
+                new_track_max_iou,
                 max_tracks: integer(max_tracks, "max_tracks")?,
                 edge_margin,
                 edge_unseen_s,

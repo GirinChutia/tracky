@@ -53,6 +53,7 @@ pub fn spec() -> Spec {
         lifecycle: Lifecycle {
             confirm_hits: 1,
             max_unseen_s: 1.0,
+            new_track_max_iou: 1.0,
             max_tracks: 1000,
             edge_margin: 0.0,
             edge_unseen_s: 1.0,

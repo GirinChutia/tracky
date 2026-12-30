@@ -250,6 +250,9 @@ pub struct Lifecycle {
     /// A lost track is removed once unseen for more than this, in seconds. 0
     /// removes it at its first miss.
     pub max_unseen_s: f64,
+    /// A new track is suppressed when its box overlaps a non-lost track more
+    /// than this, in `(0, 1]`; 1 turns suppression off.
+    pub new_track_max_iou: f32,
     /// Fixed capacity, 1 to 1,000,000.
     pub max_tracks: usize,
     /// A lost track whose last box has its centre within this fraction of the
@@ -452,6 +455,11 @@ impl Plan {
         if life.max_unseen_s.is_nan() || life.max_unseen_s < 0.0 {
             return Err(Error::MaxUnseen {
                 value: life.max_unseen_s,
+            });
+        }
+        if !(life.new_track_max_iou > 0.0 && life.new_track_max_iou <= 1.0) {
+            return Err(Error::NewTrackMaxIou {
+                value: life.new_track_max_iou,
             });
         }
         if !(1..=MOST_TRACKS).contains(&life.max_tracks) {

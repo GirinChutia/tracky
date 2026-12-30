@@ -14,6 +14,7 @@ _OFF: dict[str, object] = {
     "replay_gaps": False,
     "edge_margin": 0.0,
     "fade_s": 0.0,
+    "new_track_max_iou": 1.0,
 }
 
 

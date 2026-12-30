@@ -40,6 +40,7 @@ class _Engine:
         ],
         confirm_hits: int,
         max_unseen_s: float,
+        new_track_max_iou: float,
         max_tracks: int,
         edge_margin: float,
         edge_unseen_s: float,

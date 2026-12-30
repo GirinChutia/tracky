@@ -44,6 +44,9 @@ About a third of the scenes fade lost tracks, with `fade_s` and `fade_to` drawn 
 generator. The report counts the scenes where fading changes the output: a twin reference
 without fading runs beside the faded one, and the first frame where the two differ is counted.
 
+About half the scenes use Track-Aware Initialization, with `new_track_max_iou` drawn from its
+own generator. The others keep the value at 1.0, where suppression is off.
+
 Environment variables:
 
 - ``TRACKY_PROPERTY_SECONDS``: how long to run, default 10.
@@ -267,6 +270,18 @@ def fading(seed: int) -> dict[str, float]:
     return {"fade_s": seconds, "fade_to": floor}
 
 
+def track_aware(seed: int) -> dict[str, float]:
+    """``new_track_max_iou`` of a scene. Its own generator, so other scenes do not change.
+
+    Half the scenes turn suppression off with 1.0; the others use one of a few thresholds
+    small enough that overlapping detections and tracks exercise suppression often.
+    """
+    rng = np.random.default_rng([seed, 6])
+    if rng.random() < 0.5:
+        return {"new_track_max_iou": 1.0}
+    return {"new_track_max_iou": float(rng.choice([0.05, 0.2, 0.5, 0.8]))}
+
+
 def random_config(rng: np.random.Generator, width: float, appearance: bool) -> dict[str, Any]:
     """Keyword arguments of an engine that accepts them, for a ``width`` square image.
 
@@ -339,6 +354,8 @@ def random_config(rng: np.random.Generator, width: float, appearance: bool) -> d
         "edge_unseen_s": edge_unseen_s,
         "image_size": (width, width) if edge_margin > 0 or rng.random() < 0.1 else None,
         "appearance": memory,
+        # Filled in by `track_aware`, which has its own generator.
+        "new_track_max_iou": 1.0,
     }
 
 
@@ -785,7 +802,7 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
     rng = np.random.default_rng(seed)
     appearance = np.random.default_rng([seed, 3]).random() < APPEARANCE_SHARE
     video = Video(rng, int(rng.integers(1, 17)) if appearance else 0)
-    config = random_config(rng, video.width, appearance) | fading(seed)
+    config = random_config(rng, video.width, appearance) | fading(seed) | track_aware(seed)
     everything = config | {"include": ALL_HIDDEN_STATES}
     engine = _core._Engine(**config)
     # A second engine that returns every track. ``include`` must only affect output.
@@ -803,6 +820,7 @@ def run_scene(seed: int) -> tuple[int, bool, Counter[str]]:  # noqa: PLR0912, PL
         scenes_with_camera=int(moving),
         scenes_with_appearance=int(appearance),
         scenes_with_fading=int(config["fade_s"] > 0),
+        scenes_with_track_aware=int(config["new_track_max_iou"] < 1.0),
     )
     embedding_rng = np.random.default_rng([seed, 4])
 
@@ -1512,6 +1530,15 @@ def fade_on_appearance(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
+def new_track_suppression_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 (the reference's keywords)
+            super().__init__(**kwargs)
+            self.new_track_max_iou = 1.0
+
+    return Mistake
+
+
 def missing_vectors_match(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
         def product(
@@ -1653,6 +1680,7 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "shape cue uses squared error": shape_uses_squared_error,
     "mahalanobis cue ignored": mahalanobis_ignored,
     "mahalanobis ignores filter variance": mahalanobis_without_filter_variance,
+    "new track suppression ignored": new_track_suppression_ignored,
 }
 
 

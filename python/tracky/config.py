@@ -65,8 +65,12 @@ def _number(
     high: float = math.inf,
     *,
     below_high: bool = False,
+    above_low: bool = False,
 ) -> float:
-    """Return ``value`` as a float in ``low..high``, without ``high`` if ``below_high``."""
+    """Return ``value`` as a float in ``low..high``.
+
+    The range excludes ``high`` if ``below_high`` and ``low`` if ``above_low``.
+    """
     # bool is a subclass of int, but True is not a threshold.
     if isinstance(value, bool) or not isinstance(value, Real):
         raise ConfigError(f"{name} must be a number, got {value!r}")
@@ -76,11 +80,18 @@ def _number(
         number = math.inf
     if not math.isfinite(number):
         raise ConfigError(f"{name} must be finite, got {number}")
-    if number < low or number > high or (below_high and number == high):
+    if (
+        number < low
+        or (above_low and number == low)
+        or number > high
+        or (below_high and number == high)
+    ):
         if high == math.inf:
-            allowed = f"at least {low:g}"
+            allowed = f"above {low:g}" if above_low else f"at least {low:g}"
         elif below_high:
             allowed = f"at least {low:g} and below {high:g}"
+        elif above_low:
+            allowed = f"above {low:g} and at most {high:.10g}"
         else:
             allowed = f"between {low:g} and {high:.10g}"
         raise ConfigError(f"{name} must be {allowed}, got {number}")
@@ -568,6 +579,10 @@ class Lifecycle:
     max_unseen_s: float = 1.0
     """A lost track is removed once it is unseen for longer than this. Seconds, at
     least 0; 0 removes it at its first miss."""
+    new_track_max_iou: float = 1.0
+    """A detection that would start a track is suppressed when its box overlaps a
+    non-lost track more than this. No unit, above 0 and at most 1; 1 turns suppression
+    off, so the default costs nothing."""
     max_tracks: int = 1000
     """Fixed memory limit: the most tracks held at once. A count, 1 to 1,000,000."""
     edge_margin: float = 0.0
@@ -589,9 +604,13 @@ class Lifecycle:
         """Check the values."""
         hits = _count("Lifecycle.confirm_hits", self.confirm_hits)
         unseen = _number("Lifecycle.max_unseen_s", self.max_unseen_s, 0.0)
+        max_iou = _number(
+            "Lifecycle.new_track_max_iou", self.new_track_max_iou, 0.0, 1.0, above_low=True
+        )
         tracks = _count("Lifecycle.max_tracks", self.max_tracks)
         object.__setattr__(self, "confirm_hits", hits)
         object.__setattr__(self, "max_unseen_s", unseen)
+        object.__setattr__(self, "new_track_max_iou", max_iou)
         object.__setattr__(self, "max_tracks", tracks)
         margin = _number("Lifecycle.edge_margin", self.edge_margin, 0.0, 0.5, below_high=True)
         edge_unseen = _number("Lifecycle.edge_unseen_s", self.edge_unseen_s, 0.0)

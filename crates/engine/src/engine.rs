@@ -107,6 +107,8 @@ pub struct Engine {
     rows: Vec<u32>,
     cols: Vec<u32>,
     r_scale: Vec<f32>,
+    /// Unmatched strong detections considered for new tracks, by score.
+    start_candidates: Vec<u32>,
     /// Rows to write out.
     shown: Vec<u32>,
     out: Output,
@@ -168,6 +170,7 @@ impl Engine {
             rows: Vec::new(),
             cols: Vec::new(),
             r_scale: Vec::new(),
+            start_candidates: Vec::new(),
             shown: Vec::new(),
             out: Output::default(),
         })
@@ -557,14 +560,78 @@ impl Engine {
 
     fn start_tracks(&mut self, time: f64) {
         let above = self.new_track();
-        let mut none_lost = false;
+        if self.plan.lifecycle.new_track_max_iou >= 1.0 {
+            let mut none_lost = false;
+            for (i, &bits) in self.det_bits.iter().enumerate() {
+                let score = self.dets.score[i];
+                if bits != dets::STRONG || score <= above {
+                    continue;
+                }
+                if self.tracks.len() == self.tracks.capacity() {
+                    // New tracks are never lost, so once none is left none appears.
+                    let oldest = (!none_lost)
+                        .then(|| self.tracks.longest_unseen_lost())
+                        .flatten();
+                    let Some(oldest) = oldest else {
+                        none_lost = true;
+                        self.stats.tracks_refused += 1;
+                        continue;
+                    };
+                    self.tracks.remove(oldest);
+                    self.stats.tracks_evicted += 1;
+                }
+                let b = &self.dets.boxes;
+                let row = self
+                    .tracks
+                    .add(
+                        [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
+                        score,
+                        self.dets.class_id[i],
+                        self.dets.source(i),
+                        time,
+                        self.plan.noise,
+                    )
+                    .expect("there is a free row");
+                // A new track takes the embedding of its detection.
+                if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
+                    self.tracks.set_vector(row, self.det_vectors.row(i));
+                }
+                if self.plan.lifecycle.confirm_hits == 1 {
+                    self.tracks.state_mut()[row] = TrackState::Confirmed;
+                }
+                self.stats.tracks_started += 1;
+            }
+            return;
+        }
+        self.start_tracks_track_aware(time, above);
+    }
+
+    /// Track-Aware Initialization: candidates are considered from the highest score down,
+    /// breaking ties by detection index, and one that overlaps a non-lost track is
+    /// suppressed.
+    fn start_tracks_track_aware(&mut self, time: f64, above: f32) {
+        let max_iou = self.plan.lifecycle.new_track_max_iou;
+        self.start_candidates.clear();
         for (i, &bits) in self.det_bits.iter().enumerate() {
-            let score = self.dets.score[i];
-            if bits != dets::STRONG || score <= above {
+            if bits == dets::STRONG && self.dets.score[i] > above {
+                self.start_candidates.push(i as u32);
+            }
+        }
+        let scores = &self.dets.score;
+        self.start_candidates.sort_unstable_by(|&a, &b| {
+            scores[b as usize]
+                .total_cmp(&scores[a as usize])
+                .then_with(|| a.cmp(&b))
+        });
+        let mut none_lost = false;
+        let mut k = 0;
+        while k < self.start_candidates.len() {
+            let i = self.start_candidates[k] as usize;
+            k += 1;
+            if self.overlaps_track(i, max_iou) {
                 continue;
             }
             if self.tracks.len() == self.tracks.capacity() {
-                // New tracks are never lost, so once none is left none appears.
                 let oldest = (!none_lost)
                     .then(|| self.tracks.longest_unseen_lost())
                     .flatten();
@@ -581,14 +648,13 @@ impl Engine {
                 .tracks
                 .add(
                     [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
-                    score,
+                    self.dets.score[i],
                     self.dets.class_id[i],
                     self.dets.source(i),
                     time,
                     self.plan.noise,
                 )
                 .expect("there is a free row");
-            // A new track takes the embedding of its detection.
             if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
                 self.tracks.set_vector(row, self.det_vectors.row(i));
             }
@@ -597,6 +663,32 @@ impl Engine {
             }
             self.stats.tracks_started += 1;
         }
+    }
+
+    /// Whether detection `i` overlaps any non-lost track more than `max_iou`, using
+    /// the track box after this frame's corrections.
+    fn overlaps_track(&self, i: usize, max_iou: f32) -> bool {
+        let b = &self.dets.boxes;
+        let det_box = [b.x1[i], b.y1[i], b.x2[i], b.y2[i]];
+        let det_class = self.dets.class_id[i];
+        let t = &self.tracks;
+        for row in 0..t.len() {
+            if t.state()[row] == TrackState::Lost {
+                continue;
+            }
+            if self.plan.same_class && t.class_id()[row] != det_class {
+                continue;
+            }
+            let cx = t.cx().pos[row];
+            let cy = t.cy().pos[row];
+            let w = t.w().pos[row];
+            let h = t.h().pos[row];
+            let track_box = [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h];
+            if iou(track_box, det_box) > max_iou {
+                return true;
+            }
+        }
+        false
     }
 
     fn write_output(&mut self, time: f64) {
@@ -628,6 +720,19 @@ impl Engine {
         out.unseen_s
             .extend(shown.map(|i| (time - t.last_seen()[i]) as f32));
     }
+}
+
+/// Intersection over union of two boxes, 0 when they do not overlap.
+fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let width = a[2].min(b[2]) - a[0].max(b[0]);
+    let height = a[3].min(b[3]) - a[1].max(b[1]);
+    if width <= 0.0 || height <= 0.0 {
+        return 0.0;
+    }
+    let intersection = width * height;
+    let area_a = (a[2] - a[0]) * (a[3] - a[1]);
+    let area_b = (b[2] - b[0]) * (b[3] - b[1]);
+    intersection / (area_a + area_b - intersection)
 }
 
 /// Both edges of one side of a box, the second always above the first. Far from

@@ -68,6 +68,8 @@ pub enum Error {
     ConfirmHits,
     /// `max_unseen_s` is negative or not a number.
     MaxUnseen { value: f64 },
+    /// `new_track_max_iou` is not above 0 or at most 1.
+    NewTrackMaxIou { value: f32 },
     /// `max_tracks` outside its range.
     MaxTracks { value: usize },
     /// `edge_margin` outside `[0, 0.5)`.
@@ -250,6 +252,10 @@ impl fmt::Display for Error {
             Self::MaxUnseen { value } => {
                 write!(f, "Lifecycle.max_unseen_s must be 0 or more, got {value:?}")
             }
+            Self::NewTrackMaxIou { value } => write!(
+                f,
+                "Lifecycle.new_track_max_iou must be above 0 and at most 1, got {value:?}"
+            ),
             Self::MaxTracks { value } => write!(
                 f,
                 "Lifecycle.max_tracks must be between 1 and 1000000, got {value}"

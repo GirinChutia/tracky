@@ -27,6 +27,7 @@ from tracky.config import (
     ScoreLevels,
     Shape,
     Stationary,
+    TrackState,
     _count,
     _instance,
     _number,
@@ -43,6 +44,7 @@ __all__ = [
     "ocsort",
     "sfsort",
     "sort",
+    "tracktrack",
     "tracky",
 ]
 
@@ -776,6 +778,129 @@ def hybridsort(
     )
 
 
+def tracktrack(
+    *,
+    strong_score: float = 0.6,
+    weak_score: float = 0.1,
+    new_track_score: float = 0.7,
+    min_iou: float = 0.2,
+    confirm_hits: int = 2,
+    max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
+    same_class: bool = True,
+    appearance: bool = False,
+    appearance_distance: float = 0.25,
+    appearance_min_iou: float = 0.5,
+    appearance_keep: float = 0.9,
+) -> Config:
+    """TrackTrack: Shim et al., CVPR 2025 (arXiv 2411.15838).
+
+    The paper is "Focusing on Tracks for Online Multi-Object Tracking".
+
+    Association is staged by track state: confirmed tracks match strong detections
+    first, then weak ones, and the strong detections still left over are offered to
+    lost and tentative tracks. Every stage uses the product of `IoU` and
+    `HeightOverlap` (HMIoU) with a constant-velocity Kalman filter. When a track is
+    started from an unmatched strong detection, Track-Aware Initialization suppresses
+    the detection if its box overlaps any non-lost track more than
+    ``new_track_max_iou``; candidates are considered from highest score down, so a
+    new track also suppresses lower-score duplicates in the same frame.
+
+    With ``appearance=True``, the confirmed-track and leftover stages also prefer
+    pairs whose embeddings are similar (BoT-SORT's floor), and ``update`` then needs
+    ``embeddings=``. Only strong detections update a track's embedding.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. Ours.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. Ours. Equal to ``strong_score``, there is no weak stage.
+        new_track_score: an unmatched strong detection above this starts a track,
+            ``strong_score`` to 1. Ours.
+        min_iou: a pair must have a similarity above this in every stage, at least 0
+            and below 1. Ours.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours.
+        max_unseen_s: seconds a lost track is kept. Ours.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost
+            track more than this, above 0 and at most 1. 1 turns suppression off.
+        same_class: only match detections of the track's class. Ours.
+        appearance: prefer pairs with similar embeddings in the confirmed and leftover
+            stages, and take ``embeddings`` in ``update``. False, the default, uses
+            boxes only, as the other ``appearance_`` options then have no effect and
+            must be left alone.
+        appearance_distance: the cosine distance below which the floor applies, 0 to 2.
+            From BoT-SORT (Eq. 12).
+        appearance_min_iou: the similarity before fading above which the floor applies,
+            0 to 1. From BoT-SORT (Eq. 13).
+        appearance_keep: the weight of a track's old embedding against a new one, 0 to
+            1. From BoT-SORT, 0.9. Only strong detections change it.
+    """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(tracktrack, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(tracktrack, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
+    _instance("appearance", appearance, bool)
+    distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
+    floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    _check_appearance_options(
+        tracktrack,
+        appearance,
+        appearance_distance=distance,
+        appearance_min_iou=floor_iou,
+        appearance_keep=keep,
+    )
+    similarity = IoU() * HeightOverlap()
+    prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
+    stages = [
+        Match(
+            dets="strong",
+            tracks=("confirmed",),
+            similarity=similarity,
+            min_similarity=min_iou,
+            prefer=prefer,
+        )
+    ]
+    if weak < strong:
+        stages.append(
+            Match(
+                dets="weak",
+                tracks=("confirmed",),
+                similarity=similarity,
+                min_similarity=min_iou,
+            )
+        )
+    leftover: list[TrackState] = []
+    if confirm_hits > 1:
+        leftover.append("tentative")
+    if max_unseen_s > 0:
+        leftover.append("lost")
+    if leftover:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=tuple(leftover),
+                similarity=similarity,
+                min_similarity=min_iou,
+                prefer=prefer,
+            )
+        )
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=stages,
+        motion=ConstantVelocity(),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits,
+            max_unseen_s=max_unseen_s,
+            new_track_max_iou=max_iou,
+        ),
+        same_class=same_class,
+        appearance=AppearanceMemory(keep=keep) if appearance else AppearanceMemory(),
+    )
+
+
 def cbiou(
     *,
     min_score: float = 0.6,
@@ -932,5 +1057,6 @@ PRESETS: dict[str, Callable[..., Config]] = {
     "ocsort": ocsort,
     "sfsort": sfsort,
     "sort": sort,
+    "tracktrack": tracktrack,
     "tracky": tracky,
 }

@@ -11,6 +11,7 @@ from tracky import (
     BBSI,
     Appearance,
     AppearanceBonus,
+    AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
     Confidence,
@@ -231,6 +232,105 @@ def test_hybridsort_appearance_options_need_appearance() -> None:
             ConfigError, match=rf"{name} \({value}\) needs hybridsort\(appearance=True\)"
         ):
             presets.hybridsort(**{name: value})
+
+
+def test_tracktrack() -> None:
+    similarity = IoU() * HeightOverlap()
+    assert presets.tracktrack() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        stages=[
+            Match(
+                dets="strong",
+                tracks=("confirmed",),
+                similarity=similarity,
+                min_similarity=0.2,
+            ),
+            Match(
+                dets="weak",
+                tracks=("confirmed",),
+                similarity=similarity,
+                min_similarity=0.2,
+            ),
+            Match(
+                dets="strong",
+                tracks=("lost", "tentative"),
+                similarity=similarity,
+                min_similarity=0.2,
+            ),
+        ],
+        motion=ConstantVelocity(),
+        lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=1.0, new_track_max_iou=0.5),
+        same_class=True,
+    )
+    assert presets.tracktrack() == presets.tracktrack(appearance=False)
+    assert presets.tracktrack().appearance == AppearanceMemory()
+    with_appearance = presets.tracktrack(appearance=True)
+    floor = AppearanceFloor(max_distance=0.25, min_iou=0.5)
+    assert with_appearance.stages[0].prefer == (floor,)
+    assert with_appearance.stages[1].prefer == ()
+    assert with_appearance.stages[2].prefer == (floor,)
+    assert with_appearance.appearance == AppearanceMemory(keep=0.9)
+
+
+def test_tracktrack_options() -> None:
+    config = presets.tracktrack(
+        strong_score=0.7,
+        weak_score=0.2,
+        new_track_score=0.8,
+        min_iou=0.3,
+        confirm_hits=3,
+        max_unseen_s=2.0,
+        new_track_max_iou=0.4,
+        same_class=False,
+        appearance=True,
+        appearance_distance=0.1,
+        appearance_min_iou=0.4,
+        appearance_keep=0.5,
+    )
+    assert config.scores == ScoreLevels(strong=0.7, weak=0.2, new_track=0.8)
+    assert [stage.min_similarity for stage in config.stages] == [0.3, 0.3, 0.3]
+    assert [stage.tracks for stage in config.stages] == [
+        ("confirmed",),
+        ("confirmed",),
+        ("tentative", "lost"),
+    ]
+    floor = AppearanceFloor(max_distance=0.1, min_iou=0.4)
+    assert config.stages[0].prefer == (floor,)
+    assert config.stages[1].prefer == ()
+    assert config.stages[2].prefer == (floor,)
+    assert config.motion == ConstantVelocity()
+    assert config.lifecycle == Lifecycle(confirm_hits=3, max_unseen_s=2.0, new_track_max_iou=0.4)
+    assert config.same_class is False
+    assert config.appearance == AppearanceMemory(keep=0.5)
+    assert presets.tracktrack(new_track_max_iou=1).lifecycle.new_track_max_iou == 1.0
+
+
+def test_tracktrack_lifecycle_sets_the_stages_it_can_reach() -> None:
+    # With max_unseen_s 0 lost tracks never exist, so the leftover stage takes only
+    # tentative tracks. With confirm_hits 1 tentative tracks never exist either.
+    no_lost = presets.tracktrack(max_unseen_s=0)
+    assert len(no_lost.stages) == 3
+    assert no_lost.stages[2].tracks == ("tentative",)
+    no_leftover = presets.tracktrack(confirm_hits=1, max_unseen_s=0)
+    assert len(no_leftover.stages) == 2
+    assert all(stage.tracks == ("confirmed",) for stage in no_leftover.stages)
+    no_tentative = presets.tracktrack(confirm_hits=1)
+    assert no_tentative.stages[2].tracks == ("lost",)
+    # Without weak detections there is no weak stage.
+    no_weak = presets.tracktrack(weak_score=0.6)
+    assert [stage.dets for stage in no_weak.stages] == ["strong", "strong"]
+
+
+def test_tracktrack_appearance_options_need_appearance() -> None:
+    for name, value in [
+        ("appearance_distance", 0.1),
+        ("appearance_min_iou", 0.3),
+        ("appearance_keep", 0.5),
+    ]:
+        with pytest.raises(
+            ConfigError, match=rf"{name} \({value}\) needs tracktrack\(appearance=True\)"
+        ):
+            presets.tracktrack(**{name: value})
 
 
 def test_cbiou() -> None:
@@ -489,7 +589,7 @@ def test_unknown_option_message() -> None:
 def test_unknown_preset() -> None:
     allowed = (
         "boosttrack, botsort, bytetrack, cbiou, deepocsort, hybridsort, ocsort, sfsort, sort, "
-        "tracky"
+        "tracktrack, tracky"
     )
     with pytest.raises(ConfigError, match=rf"unknown preset 'deepsort'\. Allowed: {allowed}"):
         Tracker("deepsort")
@@ -601,6 +701,22 @@ def test_options_need_a_preset_name() -> None:
             "strong_score (0.6, the default) must not be below weak_score (0.9)",
         ),
         ("boosttrack", {"appearance": 1}, "appearance must be a bool, got 1"),
+        (
+            "tracktrack",
+            {"new_track_max_iou": 0},
+            "new_track_max_iou must be above 0 and at most 1, got 0.0",
+        ),
+        (
+            "tracktrack",
+            {"new_track_max_iou": 1.1},
+            "new_track_max_iou must be above 0 and at most 1, got 1.1",
+        ),
+        (
+            "tracktrack",
+            {"weak_score": 0.7},
+            "strong_score (0.6, the default) must not be below weak_score (0.7)",
+        ),
+        ("tracktrack", {"appearance": 1}, "appearance must be a bool, got 1"),
     ],
 )
 def test_option_errors_name_the_option(name: str, options: dict[str, object], message: str) -> None:

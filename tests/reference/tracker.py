@@ -134,6 +134,35 @@ def centre_size(box: FloatArray) -> FloatArray:
     return np.array([(x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1])
 
 
+def box_iou32(a: FloatArray, b: FloatArray) -> float:
+    """Intersection over union in float32, as the engine computes Track-Aware Initialization."""
+    ax1, ay1, ax2, ay2 = (np.float32(v) for v in a)
+    bx1, by1, bx2, by2 = (np.float32(v) for v in b)
+    width = np.float32((ax2 if ax2 < bx2 else bx2) - (ax1 if ax1 > bx1 else bx1))
+    height = np.float32((ay2 if ay2 < by2 else by2) - (ay1 if ay1 > by1 else by1))
+    if width <= 0.0 or height <= 0.0:
+        return 0.0
+    intersection = np.float32(width * height)
+    area_a = np.float32(np.float32(ax2 - ax1) * np.float32(ay2 - ay1))
+    area_b = np.float32(np.float32(bx2 - bx1) * np.float32(by2 - by1))
+    return float(np.float32(intersection / np.float32(np.float32(area_a + area_b) - intersection)))
+
+
+def track_box32(track: "Track") -> FloatArray:
+    """A track's current box ``[x1, y1, x2, y2]`` in float32, as the engine keeps it."""
+    cx, cy, w, h = (np.float32(v) for v in track.x[:4])
+    half_w = np.float32(np.float32(0.5) * w)
+    half_h = np.float32(np.float32(0.5) * h)
+    return np.array(
+        [
+            np.float32(cx - half_w),
+            np.float32(cy - half_h),
+            np.float32(cx + half_w),
+            np.float32(cy + half_h),
+        ]
+    )
+
+
 def size_squared(x: FloatArray) -> FloatArray:
     """``[w, h, w, h]`` squared: what the noise of ``cx, cy, w, h`` is relative to."""
     w, h = x[2], x[3]
@@ -319,10 +348,12 @@ class ReferenceEngine:
         appearance: tuple[float, bool] | None = None,
         fade_s: float = 0.0,
         fade_to: float = 0.5,
+        new_track_max_iou: float = 1.0,
     ) -> None:
         """Start with no tracks and no time. ``appearance`` is ``(keep, by_score)``.
 
         ``fade_s`` and ``fade_to`` are those of ``Lifecycle``; 0 seconds turns fading off.
+        ``new_track_max_iou`` is that of ``Lifecycle``; 1 turns suppression off.
         """
         self.strong = float(np.float32(strong))
         self.weak = float(np.float32(weak))
@@ -359,6 +390,7 @@ class ReferenceEngine:
         self.vectors: list[FloatArray | None] = []  # unit vector of each input row, this frame
         self.confirm_hits = confirm_hits
         self.max_unseen_s = max_unseen_s
+        self.new_track_max_iou = float(np.float32(new_track_max_iou))
         self.max_tracks = max_tracks
         self.same_class = same_class
         self.include = include
@@ -443,9 +475,15 @@ class ReferenceEngine:
                 self.fired["weak match, memory kept"] += 1
         self.drop_unmatched(set(matches), time)
         used = set(matches.values())
-        for i in sorted(level):
-            if i not in used and level[i] == STRONG and rows[i, 4] > self.limits.new_track:
-                self.start(rows[i], i, time)
+        candidates = [
+            i
+            for i in sorted(level)
+            if i not in used and level[i] == STRONG and rows[i, 4] > self.limits.new_track
+        ]
+        if self.new_track_max_iou < 1.0:
+            candidates.sort(key=lambda i: (-rows[i, 4], i))
+        for i in candidates:
+            self.start(rows[i], i, time)
 
         wanted = CONFIRMED | self.include
         return self.output([t for t in self.tracks if t.state & wanted], time)
@@ -1013,8 +1051,24 @@ class ReferenceEngine:
         side, top = self.edge_margin * width, self.edge_margin * height
         return bool(x < side or width - x < side or y < top or height - y < top)
 
+    def overlaps_track(self, row: FloatArray) -> bool:
+        """Whether ``row`` overlaps a non-lost track more than ``new_track_max_iou``."""
+        det_box = row[:4].astype(np.float32).astype(np.float64)
+        det_class = int(row[5])
+        for track in self.tracks:
+            if track.state == LOST:
+                continue
+            if self.same_class and track.class_id != det_class:
+                continue
+            if box_iou32(track_box32(track), det_box) > self.new_track_max_iou:
+                return True
+        return False
+
     def start(self, row: FloatArray, index: int, time: float) -> None:
-        """Start a track from an unmatched detection, if there is room."""
+        """Start a track from an unmatched detection, if it passes TAI and there is room."""
+        if self.new_track_max_iou < 1.0 and self.overlaps_track(row):
+            self.fired["new track suppressed"] += 1
+            return
         if len(self.tracks) == self.max_tracks:
             lost = [track for track in self.tracks if track.state == LOST]
             if not lost:

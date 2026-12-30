@@ -67,6 +67,7 @@ def test_every_new_block_is_off_by_default() -> None:
     assert (ScoreLevels().strong_per_tenfold, ScoreLevels().new_track_per_tenfold) == (0.0, 0.0)
     assert (Match().prefer, Match().min_similarity_per_tenfold) == ((), 0.0)
     assert (Lifecycle().edge_margin, Lifecycle().edge_unseen_s) == (0.0, 1.0)
+    assert Lifecycle().new_track_max_iou == 1.0
     assert ConstantVelocity().replay_gaps is False
     assert IoU().track_box == "predicted"
     assert Direction() == Direction(per_radian=0.2, steps=3, min_shift=1.0)
@@ -121,6 +122,20 @@ def test_lost_tracks_can_exist_only_near_the_edge() -> None:
             stages=stages,
             lifecycle=Lifecycle(max_unseen_s=0, edge_margin=0.1, edge_unseen_s=0),
         )
+
+
+def test_new_track_max_iou_is_in_the_open_closed_unit_interval() -> None:
+    for value in (0.0, -0.1, 1.1):
+        with pytest.raises(
+            ConfigError,
+            match=r"Lifecycle.new_track_max_iou must be above 0 and at most 1",
+        ):
+            Lifecycle(new_track_max_iou=value)
+    for value in (float("nan"), float("inf")):
+        with pytest.raises(ConfigError, match=r"Lifecycle.new_track_max_iou must be finite"):
+            Lifecycle(new_track_max_iou=value)
+    assert Lifecycle(new_track_max_iou=0.5).new_track_max_iou == 0.5
+    assert Lifecycle(new_track_max_iou=1).new_track_max_iou == 1.0
 
 
 def test_new_track_follows_strong() -> None:

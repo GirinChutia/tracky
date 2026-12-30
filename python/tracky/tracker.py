@@ -49,7 +49,7 @@ class Tracker:
     Args:
         config: a `Config`, or the name of a preset: ``"boosttrack"``, ``"botsort"``,
             ``"bytetrack"``, ``"cbiou"``, ``"deepocsort"``, ``"hybridsort"``, ``"ocsort"``,
-            ``"sfsort"``, ``"sort"`` or ``"tracky"``.
+            ``"sfsort"``, ``"sort"``, ``"tracktrack"`` or ``"tracky"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
@@ -244,6 +244,30 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["tracktrack"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float = 0.7,
+        min_iou: float = 0.2,
+        confirm_hits: int = 2,
+        max_unseen_s: float = 1.0,
+        new_track_max_iou: float = 0.5,
+        same_class: bool = True,
+        appearance: bool = False,
+        appearance_distance: float = 0.25,
+        appearance_min_iou: float = 0.5,
+        appearance_keep: float = 0.9,
     ) -> None: ...
 
     @overload
@@ -569,6 +593,7 @@ def _compile(
         stages=stages,
         confirm_hits=config.lifecycle.confirm_hits,
         max_unseen_s=config.lifecycle.max_unseen_s,
+        new_track_max_iou=config.lifecycle.new_track_max_iou,
         max_tracks=config.lifecycle.max_tracks,
         same_class=config.same_class,
         include=sum(_STATE_BITS[s] for s in include),
