@@ -182,10 +182,26 @@ scripts and settings of the comparison with other packages are not in the reposi
 1. [x] Finish the fixes from the joint review
 2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
-4. [ ] Test appearance on MOT17 with a real model whose licence allows it
+4. [ ] Test appearance on MOT17 with a real model whose licence allows it (`osnet_x0_25.onnx`, MIT)
 5. [x] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison plugged in, and on Linux
-7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
+7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
+8. [ ] Benchmark and push to #1 on **MOT20**, **DanceTrack `val`**, and **SportsMOT `val`** (motion-only, `CameraMotion`, and `osnet_x0_25` ReID)
+
+### Benchmark & publication protocol (agreed)
+
+Follow the same evaluation protocol as peer-reviewed MOT papers (ByteTrack, OC-SORT, BoT-SORT, Hybrid-SORT, BoostTrack++, TrackTrack), BoxMOT, and Roboflow `trackers`:
+
+- **Datasets and splits:** MOT17 (`half-val`), MOT20 (`train` / `half-val`), DanceTrack (`val`, 25 sequences), SportsMOT (`val`, 45 sequences).
+- **Columns:** `HOTA` (primary), `DetA`, `AssA`, `MOTA`, `IDF1`, `IDSW`, plus **both** paper-style `FPS` (Hz) and engineering-grade **median + p99 `ms/frame`** (stating hardware, thread count, and per-stage breakdown: detector / `CameraMotion` / ReID / tracker).
+- **Fairness & reproducibility:** Strictly online (any offline interpolation reported separately); bit-identical precomputed detections and embeddings shared across all packages via `tracky.cache`; separate **default** and **`tracky.tune`-tuned** tables; single CLI (`benchmarks/compare.py`) anyone can rerun.
+
+### Deferred: Google Colab / GPU run (do later when compute units are free)
+
+- Spin up a dedicated Colab GPU session (`T4` or `L4`, separate from any other running session) to:
+  1. Generate standard **YOLOX-X** private detections and `osnet_x0_25` ReID embeddings on MOT20, DanceTrack `val`, and SportsMOT `val`, saved as compact `tracky.cache` `.npz` files.
+  2. Measure end-to-end GPU pipeline FPS (`YOLOX-X` + `CameraMotion` + `OnnxEmbedder` / Selective ReID + `tracky`) against BoxMOT and Roboflow `trackers`.
+  3. Capture a **Linux `x86_64`** CPU baseline (3-run median, explicitly labelled as a shared Xeon VM so p99 jitter is documented honestly).
 
 ## Planned
 

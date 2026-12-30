@@ -5,6 +5,206 @@ Times one `update()` call per frame on synthetic scenes.
 To time the parts of one association step in the Rust core alone, run
 `cargo run --release -p tracky-core --example step`.
 
+## Multi-package accuracy & speed benchmarks (`benchmarks.compare`)
+
+`python -m benchmarks.compare` runs all 11 tracky presets against every detected
+competitor package on MOTChallenge data or `SequenceCache` files, scores every tracker
+with `tracky.eval.evaluate_sequences`, and writes a Markdown report, a JSON report and
+per-tracker MOT result files.
+
+It reports `HOTA`, `DetA`, `AssA`, `MOTA`, `IDF1`, `IDSW`, `FPS` (Hz),
+`median ms` per frame and `p99 ms` per frame, plus an Environment & Provenance header
+(CPU, OS, Python, NumPy, tracky version and git commit, competitor versions, dataset,
+split, `--half-val`, `--mode`, warm-up and timed frame count).
+
+Outputs in `--output-dir` (default `benchmarks/results`):
+
+- `report.md` — copy-pasteable Markdown tables and the provenance header
+- `results.json` — the same data, including per-sequence metrics and timings
+- `tracks/<tracker>/<sequence>.txt` — MOTChallenge result files for external TrackEval
+
+### MOT17
+
+```sh
+# Box-only, all detected trackers, evaluated on the second half of each train video
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/MOT17/train --detector SDP \
+  --half-val --mode boxes --output-dir benchmarks/results/mot17-sdp
+
+# With camera motion (images are needed; they may live inside --root or in --images-dir)
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/MOT17/train --detector SDP \
+  --half-val --mode camera --output-dir benchmarks/results/mot17-sdp-camera
+
+# Labels and images in separate trees (for example MOT17 labels + MOT17 images)
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/mot17-labels/train \
+  --images-dir /data/mot17-images/MOT17/train --detector SDP \
+  --half-val --mode camera --output-dir benchmarks/results/mot17-sdp-camera
+
+# External detections: files named <sequence>.txt (or <MOT17-02>.txt) in --dets-dir
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/MOT17/train \
+  --dets-dir /data/dets/mot17-yolox-x --detector SDP \
+  --half-val --output-dir benchmarks/results/mot17-yolox
+```
+
+### MOT20
+
+MOT20 sequence folders are named `MOT20-01` and so on, so no `--detector` filter is
+needed. The data may be laid out directly under `MOT20/train`.
+
+```sh
+python -m benchmarks.compare \
+  --dataset mot20 --root /data/MOT20/train \
+  --half-val --output-dir benchmarks/results/mot20
+
+# With private detections (one MOT-format file per sequence: MOT20-01.txt, ...)
+python -m benchmarks.compare \
+  --dataset mot20 --root /data/MOT20/train \
+  --dets-dir /data/dets/mot20-yolox \
+  --half-val --output-dir benchmarks/results/mot20-yolox
+```
+
+### DanceTrack
+
+Use the `val` split because it has ground truth. If `det/det.txt` is present it is used;
+otherwise pass external detections with `--dets-dir`.
+
+```sh
+python -m benchmarks.compare \
+  --dataset dancetrack --root /data/DanceTrack/val \
+  --half-val --output-dir benchmarks/results/dancetrack
+
+# With YOLOX-style detections: /data/dets/dancetrack/dancetrack0001.txt, ...
+python -m benchmarks.compare \
+  --dataset dancetrack --root /data/DanceTrack/val \
+  --dets-dir /data/dets/dancetrack \
+  --half-val --output-dir benchmarks/results/dancetrack-yolox
+```
+
+### SportsMOT
+
+SportsMOT `val` has `gt/gt.txt` and `img1/`; detections are supplied with
+`--dets-dir`. `seqinfo.ini` is optional: missing frame rate defaults to 30 and the
+sequence length is read from the detection/GT files. Images are only needed for
+`--mode camera`, `appearance` and `selective`.
+
+```sh
+python -m benchmarks.compare \
+  --dataset sportsmot --root /data/SportsMOT/val \
+  --dets-dir /data/dets/sportsmot-yolox \
+  --images-dir /data/SportsMOT/val \
+  --half-val --output-dir benchmarks/results/sportsmot
+```
+
+### SequenceCache files
+
+`--cache` accepts one or more `.npz` files made by `tracky.cache.CacheWriter` or
+`SequenceCache.save`, and they must contain ground truth. This is the easiest way to
+benchmark on pre-decoded frames, stored embeddings or a saved camera-motion sequence.
+
+```sh
+python -m benchmarks.compare \
+  --cache /data/cache/seq1.npz --cache /data/cache/seq2.npz \
+  --trackers tracky-tracktrack,tracky-tracky \
+  --warmup 30 --output-dir benchmarks/results/cache
+
+# Cache with stored embeddings: appearance/selective need no --reid-model
+python -m benchmarks.compare \
+  --cache /data/cache/embedded-seq.npz \
+  --mode appearance --trackers tracky-tracky \
+  --output-dir benchmarks/results/cache-appearance
+```
+
+A minimal cache writer looks like:
+
+```python
+from tracky.cache import CacheWriter
+
+writer = CacheWriter(fps=30.0, image_size=(1920, 1080))
+for frame_index in range(len(frames)):
+    writer.append(
+        dets,                     # [N, 6] x1, y1, x2, y2, score, class
+        timestamp=frame_index / 30.0,
+        gt_ids=gt_ids,           # [M]
+        gt_boxes=gt_boxes,       # [M, 4] x1, y1, x2, y2
+    )
+writer.save("seq.npz")
+```
+
+### Competitors and `--env`
+
+Installed competitor packages (`boxmot`, `trackers`, `supervision`, `norfair`,
+`similari`) are detected automatically. Each is imported lazily and only through its
+public Python API; no competitor source is inspected. If a package lives in another
+virtual environment (for example because it needs a different NumPy version), pass
+`--env PACKAGE=PYTHON`; the benchmark runs a small subprocess worker in that
+interpreter and reads back the tracks and per-frame times.
+
+```sh
+# Auto-detect packages installed in this environment
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/MOT17/train --detector SDP \
+  --half-val --output-dir benchmarks/results/mot17-all
+
+# Packages from separate environments, all in one command
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+python -m benchmarks.compare \
+  --dataset mot17 --root /data/MOT17/train --detector SDP \
+  --env boxmot=/data/venvs/boxmot/bin/python \
+  --env trackers=/data/venvs/trackers/bin/python \
+  --env norfair=/data/venvs/norfair/bin/python \
+  --half-val --output-dir benchmarks/results/mot17-all
+```
+
+If no competitor package is installed, the benchmark runs only the 11 tracky presets and
+prints a note showing how to install one or add it with `--env`. Use `--trackers` to
+run a subset, for example
+`--trackers tracky-tracktrack,tracky-tracky,boxmot-botsort`.
+
+### Modes and trackers
+
+- `--mode boxes` (default): detections only. All 11 tracky presets plus all competitor
+  trackers. `tracky-deepocsort` needs embeddings by construction, so it gets constant
+  128-D ones embeddings (its appearance bonus is zero).
+- `--mode camera`: `tracky.CameraMotion()` is run once per frame and shared by all
+  tracky presets; its time is added to each preset's frame time. Competitors with a
+  camera-motion switch get the frame images (`boxmot`: all except `sfsort`;
+  `trackers`: `botsort` and `ocsort`; `supervision`, `norfair`, `similari`: none).
+  Needs image files, or a cache with camera matrices for tracky.
+- `--mode appearance`: full ReID embeddings via `--reid-model model.onnx`, for tracky's
+  appearance presets (`botsort`, `deepocsort`, `hybridsort`, `boosttrack`,
+  `tracktrack`, `tracky` with `reid=True`). Embedding time is measured once per frame
+  and added to each preset that uses embeddings. Needs images unless the cache already
+  holds embeddings.
+- `--mode selective`: tracky's selective ReID via `--reid-model model.onnx`; embedding
+  calls happen inside each tracky tracker's `update`, so their cost is included in its
+  frame time. Needs images unless the cache already holds embeddings.
+
+The 11 tracky CLI names are
+`tracky-boosttrack`, `tracky-botsort`, `tracky-bytetrack`, `tracky-cbiou`,
+`tracky-deepocsort`, `tracky-hybridsort`, `tracky-ocsort`, `tracky-sfsort`,
+`tracky-sort`, `tracky-tracktrack` and `tracky-tracky`. Competitor names are
+`<package>-<tracker>`, such as `boxmot-botsort`, `trackers-sort`,
+`supervision-bytetrack`, `norfair-iou` and `similari-sort`.
+
+### Reproducibility guarantees
+
+- `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+  `VECLIB_MAXIMUM_THREADS`, `NUMEXPR_NUM_THREADS`, `BLIS_NUM_THREADS` and
+  `RAYON_NUM_THREADS` are pinned to `1` before NumPy is imported.
+- Each frame's image is decoded once per process and excluded from tracker timing.
+  Every tracker sees the same detections, frame rate and image size.
+- The first `--warmup` frames of each sequence are tracked and scored but excluded from
+  timing (default 30). `--half-val` keeps frames `floor(N/2)+1..N` of each sequence,
+  where `N` is the sequence length.
+- Every tracker is scored with the same `tracky.eval.evaluate_sequences`, using
+  TrackEval-compatible MOT pedestrian preprocessing (zero-marked and non-pedestrian GT
+  rows are ignored and predictions matched to distractor classes are removed).
+- `FPS` is `1e9 / median_ns`; `median ms` and `p99 ms` are over all timed frames across
+  all sequences. Per-sequence numbers are in `results.json`.
+
 ## Run
 
 From the repository root, with NumPy installed:
