@@ -3,6 +3,29 @@
 Until 1.0, a new minor version (0.x) may change names, settings and defaults. Such
 changes are listed here.
 
+## 0.5.0
+
+Tools.
+
+- `tracky.eval` (`crates/eval`): pure-Rust `f64` HOTA, CLEAR MOT and IDF1 for axis-aligned
+  and oriented boxes, with multi-sequence aggregation and MOTChallenge text files. HOTA uses
+  the 19 alpha thresholds `0.05, 0.10, ..., 0.95`; CLEAR MOT reports `MOTA`, `MOTP`,
+  `IDSW`, `FP`, `FN`, `TP`, `Frag` and `MT`/`PT`/`ML`; IDF1 also reports `IDP` and
+  `IDR`. Results match TrackEval to `< 1e-6` (maximum absolute difference `4.44e-16`).
+- `tracky.cache`: `CacheWriter` and `SequenceCache` store detections, timestamps, camera
+  matrices, embeddings and ground truth in one pickle-free NumPy `.npz` file
+  (`allow_pickle=False`), with `replay(tracker)` and `ground_truth()`.
+- `tracky.tune`: `Choice`, `FloatRange`, `IntRange`, `apply_overrides` and `tune` search any
+  `Config` field by dotted or indexed path, with deterministic grid or random search, a
+  Pareto frontier and an optional `max_ms_per_frame` budget. `TuneResult.save` writes the
+  best result as an ordinary `Config` TOML or JSON file.
+- `tracky.debug`: `trace` records matches, misses, recoveries, removals and CLEAR-matched
+  ID switches with a root-cause reason (`track_removed_before_reappear`,
+  `stolen_by_lost_track`, `stolen_by_active_track`, `missed_and_new_track`, `other`),
+  plus `summary()`, `switches_by_reason()`, `to_dict()` and `to_json()`. The normal
+  `Tracker.update()` path is unchanged.
+- Guide: `docs/tools.md` covers all four tools with runnable examples.
+
 ## 0.4.0
 
 Selective ReID.

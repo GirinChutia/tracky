@@ -64,6 +64,7 @@ We have not measured other machines yet. To measure yours, see the
   better ones for fixed cameras.
 - [Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md): crops and an ONNX embedder for your
   own model.
+- [Tools](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md): HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace.
 
 ## Status
 
@@ -86,6 +87,15 @@ option `appearance_refresh_s`) sets how long a stored look stays fresh, and
 [Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md).
 
 Settings can be changed per class with `ClassOverride` / `Config.per_class`, and `Config.class_groups` lets classes share a track. `reconfigure()` changes a live tracker between frames without losing its tracks. `to_state()` / `from_state()` and `save_state()` / `load_state()` save and restore a running tracker bit for bit. `calibrate(sample)` suggests score levels for your detector, `Custom(fn)` adds your own similarity factor (or Rust's `CustomFactor` trait), and `StreamPool` tracks many camera streams on shared worker threads with per-stream FIFO order.
+
+Tools for the work around tracking:
+
+- `tracky.eval` scores tracks with HOTA, CLEAR MOT and IDF1 for axis-aligned or oriented boxes, over one sequence, several sequences, or MOTChallenge files.
+- `tracky.cache` stores detections, timestamps, camera matrices, embeddings and ground truth in a pickle-free `.npz` cache, and replays it through any tracker.
+- `tracky.tune` searches any config field for accuracy against speed, reports the Pareto frontier and saves the best result as an ordinary `Config`.
+- `tracky.debug` traces every match, miss, recovery, removal and CLEAR ID switch, with the root cause of each switch.
+
+See [Tools](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md).
 
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 

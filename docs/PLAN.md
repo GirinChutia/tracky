@@ -330,12 +330,14 @@ Each milestone starts only after the previous one passes its gate.
 **Gate status (2026-12-30):** passed. `python -m benchmarks.selective_reid` with `refresh_s = 1.0` and `D = 128`: on the uncrowded scene, 96.7% fewer embedder calls (5 vs 150 calls; 30 vs 900 embedded boxes), HOTA delta `+0.0000` (`0.9609` vs `0.9609`) for both `tracky(reid=True)` and `botsort(appearance=True)`. On the crowded scene, reported separately: 0.0% frame-call reduction (150 vs 150 frames), 7.15% fewer embedded boxes (6,922 vs 7,455), HOTA delta `+0.0000` (`0.7871` vs `0.7871` for `tracky(reid=True)`, `0.7852` vs `0.7852` for `botsort(appearance=True)`).
 
 ### M6: Tools, release v0.5
-- [ ] Our own HOTA, CLEAR and IDF1 evaluator
-- [ ] Cache for detections and embeddings
-- [ ] Tuner that searches any config field for accuracy against speed
-- [ ] Debug trace: why each match, miss and ID switch happened
+- [x] Our own HOTA, CLEAR and IDF1 evaluator
+- [x] Cache for detections and embeddings
+- [x] Tuner that searches any config field for accuracy against speed
+- [x] Debug trace: why each match, miss and ID switch happened
 
 **Gate:** the evaluator matches TrackEval. The tuner's result is an ordinary config file.
+
+**Gate status (2026-12-30):** passed. The evaluator matches TrackEval to `< 1e-6`, with a maximum absolute difference of `4.44e-16`, and `tracky.tune` returns an ordinary `Config` that saves as TOML or JSON and loads back equal.
 
 ### v1.0
 Freeze the API and config schema once v0.5 has been used on real projects.

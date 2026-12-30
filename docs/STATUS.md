@@ -6,10 +6,11 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
 **In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
-appearance matching and looks-only re-identification, all on one Rust engine. Without camera motion
-and appearance it is at least 37 times faster than the other packages we could time. Its accuracy is
-close to the best of them but not ahead, and it switches ids more often than the best one. Nothing is
-published yet.
+appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
+HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. Without
+camera motion and appearance it is at least 37 times faster than the other packages we could time.
+Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
+best one. Nothing is published yet.
 
 ## Done
 
@@ -57,10 +58,26 @@ All are configs of the same engine, so their parts can be mixed.
       `Stats.embedder_calls` and `Stats.embedded_boxes`; see
       [decision 0009](decisions/0009-selective-reid.md)
 - [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
-- [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models
+- [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models, [tools](tools.md)
 - [x] Release workflow for PyPI, prepared but never run
 - [x] Joint review of appearance, the image tools and the `tracky` preset; all its fixes are done
 - [x] Written from papers only, MIT or Apache-2.0, with sources in [`PROVENANCE.md`](../PROVENANCE.md)
+
+### Tools
+
+All four are documented in [docs/tools.md](tools.md).
+
+- [x] `tracky.eval`: pure-Rust `f64` HOTA (19 alphas), CLEAR MOT and IDF1 for axis-aligned and
+      oriented boxes, multi-sequence aggregation and MOTChallenge CSV files; matches TrackEval to
+      `4.44e-16` maximum absolute difference (`< 1e-6` gate)
+- [x] `tracky.cache`: pickle-free `.npz` `SequenceCache` / `CacheWriter` for detections,
+      timestamps, camera matrices, embeddings and ground truth, with `replay(tracker)` and
+      `ground_truth()`
+- [x] `tracky.tune`: accuracy-vs-speed search over any `Config` field with `Choice`, `FloatRange`,
+      `IntRange`, `apply_overrides`, a Pareto frontier and an optional `max_ms_per_frame` budget;
+      saves the best result as an ordinary `Config`
+- [x] `tracky.debug`: `trace` with match, miss, recovery, removal and CLEAR-matched ID-switch
+      events, root-cause reasons, `summary()`, `switches_by_reason()`, `to_dict()` and `to_json()`
 
 ### How it is tested
 
@@ -163,8 +180,6 @@ with other packages are not in the repository yet.
 7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
 ## Planned
-
-**Tools:** own HOTA, CLEAR and IDF1 scores, a cache for detections and embeddings, a tuner, and a trace that says why an id switched.
 
 **Research, when the package work allows it:**
 - Learn how often the detector misses objects, and fade trust in lost tracks accordingly
