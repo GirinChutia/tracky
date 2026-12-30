@@ -1086,6 +1086,20 @@ def _iou_matrix(boxes_a: NDArray[np.float64], boxes_b: NDArray[np.float64]) -> N
     return np.where(valid, intersection / safe_union, 0.0)
 
 
+try:
+    from scipy.optimize import linear_sum_assignment as _scipy_lsa  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - optional speedup
+    _scipy_lsa = None
+
+
+def _match_max(scores: NDArray[np.float64]) -> list[tuple[int, int]]:
+    """Return a maximum-weight assignment, using SciPy's C++ solver when installed."""
+    if _scipy_lsa is not None:
+        rows, cols = _scipy_lsa(-scores)
+        return list(zip(rows.tolist(), cols.tolist(), strict=True))
+    return _linear_sum_assignment_max(scores)
+
+
 def _prepare_mot_frames(
     sequence: SequenceData, pred_frames: Sequence[FramePrediction]
 ) -> tuple[
@@ -1111,7 +1125,7 @@ def _prepare_mot_frames(
             if has_distractor:
                 scores = _iou_matrix(_mot_boxes(raw_rows), boxes)
                 scores = np.where(scores >= 0.5 - eps, scores, 0.0)
-                for gt_index, pred_index in _linear_sum_assignment_max(scores):
+                for gt_index, pred_index in _match_max(scores):
                     if (
                         scores[gt_index, pred_index] > eps
                         and raw_rows[gt_index].class_id in DISTRACTOR_CLASSES
