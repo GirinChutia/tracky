@@ -68,6 +68,9 @@ from reference.assignment import best_matching
 from reference.tracker import (
     APPEARANCE_BONUS,
     APPEARANCE_FLOOR,
+    AVERAGE_VELOCITY,
+    BBSI,
+    CONSTANT_VELOCITY,
     DIRECTION,
     LOST,
     ReferenceEngine,
@@ -103,6 +106,7 @@ BOX_DRIFT = 0.2  # pixels per second that a track has been unseen
 LONG_GAP = 10.0  # seconds
 NOISELESS_GAP = 1.0  # seconds, for configs without process noise
 TIE_TOLERANCE = 1e-5  # in similarity, which is 0 to 1
+EPS32 = float(np.finfo(np.float32).eps) / 2  # unit roundoff of float32: 2**-24
 MAX_TIE_SHARE = 0.005  # of scenes; about 1 in 2,500 is usual
 MIN_TIES_ALLOWED = 2  # so that a short run does not fail on bad luck
 FIELDS = ("ids", "boxes", "scores", "class_ids", "det_index", "states", "age_s", "unseen_s")
@@ -121,6 +125,9 @@ class StageLog(NamedTuple):
     minimum: float
     track_class: list[int]
     det_class: list[int]
+    # [tracks, dets], pairs whose overlap float32 may see as none, see `float32_bound`.
+    # None where the stage has no BBSI.
+    uncertain: NDArray[np.bool_] | None = None
 
 
 class LoggingReference(ReferenceEngine):
@@ -135,24 +142,50 @@ class LoggingReference(ReferenceEngine):
         dets: list[int],
         similarity: NDArray[np.float64],
         prefer: list[tuple[int, float, float, float]],
+        *,
+        before: NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
         """The reference's adjusted values, logged.
 
         They are the final values, after every preference, which is what the assignment adds up.
         """
-        values = super().adjusted(tracks, rows, dets, similarity, prefer)
+        values = super().adjusted(tracks, rows, dets, similarity, prefer, before=before)
+        number = len(self.log)
+        bbsi = any(kind == BBSI for kind, _ in self.stages[number][2])
         self.log.append(
             StageLog(
                 [self.tracks[t].id for t in tracks],
                 list(dets),
                 similarity.copy(),
                 values.copy(),
-                self.limits.min_similarity[len(self.log)],
+                self.limits.min_similarity[number],
                 [self.tracks[t].class_id for t in tracks],
                 [int(rows[i, 5]) for i in dets],
+                self.uncertain_pairs(tracks, rows, dets) if bbsi else None,
             )
         )
         return values
+
+    def uncertain_pairs(
+        self, tracks: list[int], rows: NDArray[np.float64], dets: list[int]
+    ) -> NDArray[np.bool_]:
+        """Pairs whose overlap in x or y is within `float32_bound` of none, as ``[tracks, dets]``.
+
+        Only one of the two overlaps can be near 0 here; the other must not be below -bound. A pair
+        with an overlap clearly below 0 is not a candidate of the engine either, and one with both
+        clearly above it is.
+        """
+        out = np.zeros((len(tracks), len(dets)), dtype=bool)
+        for a, t in enumerate(tracks):
+            track = self.tracks[t]
+            bound = float32_bound(self, track)
+            box = track.box()
+            for b, i in enumerate(dets):
+                x1, y1, x2, y2 = rows[i, :4]
+                across = min(box[2], x2) - max(box[0], x1)
+                down = min(box[3], y2) - max(box[1], y1)
+                out[a, b] = -bound < min(across, down) <= bound
+        return out
 
 
 def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage:
@@ -605,6 +638,31 @@ def pairs_of(output: Output, ids: int) -> dict[int, int]:
     }
 
 
+def float32_bound(engine: ReferenceEngine, track: Track) -> float:
+    """How far a float32 engine's predicted box of ``track`` may be from the float64 one, in pixels.
+
+    The engine keeps each centre and size in float32, so each is off by at most `EPS32` times its
+    size, and each coordinate by `EPS32` times the largest coordinate ``M`` of the boxes that went
+    into it. A track that moves by its average velocity takes that velocity from two centres over
+    their time gap. The velocity error is then multiplied by the predicted time over the gap, and
+    every prediction step rounds again. Over ``steps`` predictions since the last match the bound is
+    ``EPS32 * M * (8 + 8 * predicted / gap + 4 * steps)``. The constants are generous. Stationary
+    tracks have the first term only. A Kalman track has no bound derived here, so 0: none of its
+    pairs is excused.
+    """
+    if engine.motion == CONSTANT_VELOCITY:
+        return 0.0
+    observations = track.observations
+    average = engine.motion == AVERAGE_VELOCITY
+    k = min(engine.velocity_steps, len(observations) - 1) if average else 0
+    used = observations[: k + 1]
+    largest = max([float(np.abs(track.box()).max())] + [float(np.abs(o.box).max()) for o in used])
+    gap = observations[0].time - observations[k].time if k else 0.0
+    ratio = (engine.time - observations[0].time) / gap if k else 0.0  # type: ignore[operator]
+    steps = track.misses + 1
+    return EPS32 * largest * (8 + 8 * ratio + 4 * steps)
+
+
 def prove_tie(config: dict[str, Any], reference: LoggingReference, theirs: dict[int, int]) -> None:
     """Show that the engine's matching ``theirs`` is as good as the reference's.
 
@@ -616,11 +674,16 @@ def prove_tie(config: dict[str, Any], reference: LoggingReference, theirs: dict[
     taken or left. The adjusted values are at most the similarity, so at most 1, and
     the totals are compared within `TIE_TOLERANCE` as well. Raises AssertionError
     if not.
+
+    One excuse is allowed: in a BBSI stage, a pair whose overlap float32 may see as none
+    (`float32_bound`) may be missing from the engine. Then the engine's pairs must be the best
+    of the other pairs, which the reference logs in `uncertain`.
     """
     assert len(set(theirs.values())) == len(theirs), f"a detection is used twice: {theirs}"
     remaining = dict(theirs)
     for number, (_, log) in enumerate(zip(config["stages"], reference.log, strict=False)):
-        ids, dets, similarity, values, minimum, track_class, det_class = log
+        ids, dets, similarity, values, minimum, track_class, det_class = log[:7]
+        uncertain = log.uncertain if log.uncertain is not None else np.zeros(similarity.shape, bool)
         same = np.ones(similarity.shape, dtype=bool)
         if config["same_class"]:
             same = np.equal.outer(track_class, det_class).reshape(similarity.shape)
@@ -642,6 +705,14 @@ def prove_tie(config: dict[str, Any], reference: LoggingReference, theirs: dict[
             for track in mine:
                 del remaining[track]
             continue
+
+        # A BBSI pair whose overlap float32 may see as none is not a candidate of the engine, so
+        # its BBSI is 0 there. The engine is then right if it matches the best of the other pairs.
+        excused = same & (similarity > minimum) & ~uncertain
+        if uncertain.any() and chosen == {
+            ids[a]: dets[b] for a, b in best_matching(np.where(excused, values, 0.0))
+        }:
+            return
 
         value = {
             (track, det): values[a, b] for a, track in enumerate(ids) for b, det in enumerate(dets)
@@ -826,7 +897,10 @@ def test_engine_matches_reference() -> None:
 
 
 def proof_log(
-    similarity: list[list[float]], values: list[list[float]] | None = None, minimum: float = 0.1
+    similarity: list[list[float]],
+    values: list[list[float]] | None = None,
+    minimum: float = 0.1,
+    uncertain: list[list[bool]] | None = None,
 ) -> LoggingReference:
     """A reference that logged one stage: tracks 1, 2, ... and detections 0, 1, ..."""
     reference = LoggingReference.__new__(LoggingReference)
@@ -835,7 +909,8 @@ def proof_log(
     dets = list(range(table.shape[1]))
     adjusted = table if values is None else np.array(values)
     classes = [0] * len(ids), [0] * len(dets)
-    reference.log = [StageLog(ids, dets, table, adjusted, minimum, *classes)]
+    unsure = None if uncertain is None else np.array(uncertain, dtype=bool)
+    reference.log = [StageLog(ids, dets, table, adjusted, minimum, *classes, unsure)]
     return reference
 
 
@@ -888,6 +963,62 @@ def test_tie_proof_allows_by_similarity_not_by_value() -> None:
     # Track 1's pair is not allowed, however large its adjusted value.
     reference = proof_log([[0.05], [0.5]], values=[[0.9], [0.4]])
     check_proof(proof_config(per_radian=1.0), reference, {1: 0}, False)
+
+
+def test_uncertain_bbsi_pair_at_a_tiny_overlap() -> None:
+    """A pair overlapping by about a hundredth of a pixel is uncertain in float32.
+
+    The reference's stationary track is exact, while the engine reconstructs its box in
+    float32; at a large coordinate a tiny overlap can be seen as none, so the pair is logged
+    as uncertain. A clear overlap is not uncertain.
+    """
+    reference = LoggingReference(
+        strong=0.6,
+        weak=0.6,
+        new_track=0.6,
+        strong_per_tenfold=0.0,
+        new_track_per_tenfold=0.0,
+        motion=(2, []),
+        replay_gaps=False,
+        stages=[(1, 7, [(3, 0.0)], 1 / 3, 0.0, [])],
+        confirm_hits=1,
+        max_unseen_s=1.0,
+        max_tracks=10,
+        same_class=True,
+        include=0,
+        drop_invalid=False,
+        skip_bad_time=False,
+        edge_margin=0.0,
+        edge_unseen_s=1.0,
+    )
+    reference.log = []
+    first = np.array([[100_000.0, 0.0, 100_100.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    reference.update(first, 0.0)
+    # One float32 step below 100100 is about 0.008 px, an overlap of about a hundredth of a pixel.
+    near = np.array(
+        [[100_099.992_187_5, 0.0, 100_199.992_187_5, 100.0, 0.9, 0.0]], dtype=np.float32
+    )
+    clear = np.array([[100_050.0, 0.0, 100_150.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    assert reference.uncertain_pairs([0], near.astype(np.float64), [0])[0, 0]
+    assert not reference.uncertain_pairs([0], clear.astype(np.float64), [0])[0, 0]
+
+
+@pytest.mark.parametrize(
+    ("uncertain", "theirs", "is_tie"),
+    [
+        # Track 1's pair may be missing from the engine: the engine's choice is the best without it.
+        ([[True], [False]], {2: 0}, True),
+        # Nothing is uncertain: track 1 is the reference's choice and the engine misses it.
+        ([[False], [False]], {2: 0}, False),
+        # Track 2's pair is certain, so the engine must take it.
+        ([[True], [False]], {}, False),
+    ],
+)
+def test_tie_proof_excuses_only_uncertain_pairs(
+    uncertain: list[list[bool]], theirs: dict[int, int], is_tie: bool
+) -> None:
+    reference = proof_log([[0.6], [0.5]], uncertain=uncertain)
+    check_proof(proof_config(), reference, theirs, is_tie)
 
 
 # Planted mistakes: each must be caught by the scenes above. See `ruff` and mypy notes.
@@ -1012,11 +1143,13 @@ def floor_without_min_iou(base: type[ReferenceEngine]) -> type:
             dets: list[int],
             similarity: NDArray[np.float64],
             prefer: list[tuple[int, float, float, float]],
+            *,
+            before: NDArray[np.float64] | None = None,
         ) -> NDArray[np.float64]:
             relaxed = [
                 (kind, a, -1.0 if kind == APPEARANCE_FLOOR else b, c) for kind, a, b, c in prefer
             ]
-            return super().adjusted(tracks, rows, dets, similarity, relaxed)
+            return super().adjusted(tracks, rows, dets, similarity, relaxed, before=before)
 
     return Mistake
 
@@ -1080,18 +1213,8 @@ def fade_without_this_frame(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
-def floor_reads_unfaded(base: type[ReferenceEngine]) -> type:
+def floor_reads_faded(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
-        def similarity(
-            self,
-            tracks: list[int],
-            rows: FloatArray,
-            dets: list[int],
-            terms: list[tuple[int, float]],
-        ) -> FloatArray:
-            self.unfaded = self.product(tracks, rows, dets, terms)
-            return super().similarity(tracks, rows, dets, terms)
-
         def adjusted(
             self,
             tracks: list[int],
@@ -1099,20 +1222,22 @@ def floor_reads_unfaded(base: type[ReferenceEngine]) -> type:
             dets: list[int],
             similarity: FloatArray,
             prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray,
         ) -> FloatArray:
-            # The floor's test uses the similarity before fading, the rest uses the faded one.
-            kinds = {kind: (a, b) for kind, a, b, _ in prefer}
-            if APPEARANCE_FLOOR not in kinds:
-                return super().adjusted(tracks, rows, dets, similarity, prefer)
-            max_distance, min_iou = kinds[APPEARANCE_FLOOR]
-            values = similarity.copy()
-            for a, t in enumerate(tracks):
-                for b, i in enumerate(dets):
-                    cos = self.cosine(self.tracks[t], i)
-                    if cos is not None and 1 - cos < max_distance and self.unfaded[a, b] > min_iou:
-                        values[a, b] = max(values[a, b], 1 - (1 - cos) / 2)
-            rest = [p for p in prefer if p[0] != APPEARANCE_FLOOR]
-            return super().adjusted(tracks, rows, dets, values, rest)
+            # The floor's test reads the faded similarity, as the minimum does.
+            return super().adjusted(tracks, rows, dets, similarity, prefer, before=similarity)
+
+    return Mistake
+
+
+def fade_to_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 (the reference's keywords)
+            super().__init__(**kwargs)
+            # A lost track fades to 0, not to fade_to.
+            if self.fade is not None:
+                self.fade = (self.fade[0], 0.0)
 
     return Mistake
 
@@ -1125,9 +1250,10 @@ def fade_after_minimum(base: type[ReferenceEngine]) -> type:
             rows: FloatArray,
             dets: list[int],
             terms: list[tuple[int, float]],
-        ) -> FloatArray:
+        ) -> tuple[FloatArray, FloatArray]:
             # The minimum and the class check see the unfaded similarity.
-            return self.product(tracks, rows, dets, terms)
+            unfaded = self.product(tracks, rows, dets, terms)
+            return unfaded, unfaded
 
         def adjusted(
             self,
@@ -1136,9 +1262,11 @@ def fade_after_minimum(base: type[ReferenceEngine]) -> type:
             dets: list[int],
             similarity: FloatArray,
             prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray,
         ) -> FloatArray:
             faded = similarity * self.fade_factors(tracks)[:, None]
-            values = super().adjusted(tracks, rows, dets, faded, prefer)
+            values = super().adjusted(tracks, rows, dets, faded, prefer, before=before)
             # The log holds what this mistake decided from: the unfaded similarity.
             self.log[-1] = self.log[-1]._replace(similarity=similarity)
             return values
@@ -1154,8 +1282,9 @@ def fade_after_prefer(base: type[ReferenceEngine]) -> type:
             rows: FloatArray,
             dets: list[int],
             terms: list[tuple[int, float]],
-        ) -> FloatArray:
-            return self.product(tracks, rows, dets, terms)
+        ) -> tuple[FloatArray, FloatArray]:
+            unfaded = self.product(tracks, rows, dets, terms)
+            return unfaded, unfaded
 
         def adjusted(
             self,
@@ -1164,8 +1293,10 @@ def fade_after_prefer(base: type[ReferenceEngine]) -> type:
             dets: list[int],
             similarity: FloatArray,
             prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray,
         ) -> FloatArray:
-            values = super().adjusted(tracks, rows, dets, similarity, prefer)
+            values = super().adjusted(tracks, rows, dets, similarity, prefer, before=before)
             values = values * self.fade_factors(tracks)[:, None]  # after the direction and the rest
             # The log holds what this mistake added up: the faded values.
             self.log[-1] = self.log[-1]._replace(values=values.copy())
@@ -1187,9 +1318,10 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "zero rows treated as vectors": zero_rows_are_vectors,
     "fade applied to confirmed tracks too": fade_on_confirmed,
     "fade measured to the previous frame": fade_without_this_frame,
-    "floor reads the similarity before fading": floor_reads_unfaded,
+    "floor reads the similarity after fading": floor_reads_faded,
     "fade applied after the minimum": fade_after_minimum,
     "fade applied after prefer": fade_after_prefer,
+    "fade_to ignored": fade_to_ignored,
 }
 
 
@@ -1198,7 +1330,9 @@ def test_the_property_test_catches_the_mistake(name: str, monkeypatch: pytest.Mo
     """Scenes are run with the mistaken reference in place of ``LoggingReference``."""
     mistake = MISTAKES[name](LoggingReference)
     monkeypatch.setattr(sys.modules[__name__], "LoggingReference", mistake)
-    for scene in range(MAX_SCENES):
+    # Scene 577 has a lost track with its own look and fading, which catches the floor's
+    # similarity being read after fading even when the first 300 scenes do not.
+    for scene in (*range(MAX_SCENES), 577):
         try:
             run_scene(scene)
         except AssertionError as error:

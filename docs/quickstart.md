@@ -2,7 +2,9 @@
 
 This guide is for you if you have detections from an object detector and want
 each object to keep the same id across video frames. You need Python and NumPy.
-Install tracky with `pip install tracky`.
+Install tracky with `pip install tracky` once it is on PyPI. It is not published
+yet, so until the first release, build it from a copy of the repository; see
+[Build and test](../README.md#build-and-test).
 
 The Python examples run in order, as one program.
 
@@ -429,7 +431,8 @@ print(tracks.ids)
 Rows are scaled to length 1 for you. A row of zeros means "no embedding" for that detection.
 Leave `embeddings=` out and the tracker says so: the config needs it. Pass it to a tracker
 without appearance and it refuses it. Read [Appearance](config.md#appearance) for what it does
-and what it costs.
+and what it costs, and [Appearance embeddings](reid.md) for `tracky.reid`, which supplies crops
+and an ONNX embedder (no model weights are included).
 
 ## Find problems with stats
 

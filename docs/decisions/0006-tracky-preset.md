@@ -7,7 +7,7 @@ It starts as `botsort` with one new rule.
 
 ## Fading trust in lost tracks
 
-Most id switches happen when a track that lost its own person takes the detection of someone
+Many id switches happen when a track that lost its own person takes the detection of someone
 who is still being tracked. So a lost track counts for less the longer it is unseen, but never
 less than half:
 

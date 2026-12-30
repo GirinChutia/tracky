@@ -342,7 +342,7 @@ pub struct BonusScratch {
 pub struct Floor {
     /// Cosine distance `1 - c` below which the floor applies, 0 to 2.
     pub max_distance: f32,
-    /// Similarity above which the floor applies, 0 to 1.
+    /// Similarity before fading above which the floor applies, 0 to 1.
     pub min_iou: f32,
 }
 
@@ -354,6 +354,13 @@ pub struct Bonus {
     pub weight: f32,
     /// Largest gap that counts for `zt` and `zd`, 0 to 2.
     pub boost: f32,
+}
+
+/// The value the floor gives a pair of similarity `similarity` and cosine `cos`, or `None`
+/// if the floor does not apply to it.
+fn floored(floor: Floor, similarity: f32, cos: f32) -> Option<f32> {
+    (1.0 - cos < floor.max_distance && similarity > floor.min_iou)
+        .then_some(1.0 - (1.0 - cos) / 2.0)
 }
 
 /// Raise the value of each candidate pair with a vector on both sides that meets
@@ -378,10 +385,39 @@ pub fn add_floor(
             let (Some(a), Some(b)) = (tracks.get(t), dets.get(d)) else {
                 continue;
             };
-            let cos = dot(a, b);
             let similarity = c.gain[k];
-            if 1.0 - cos < floor.max_distance && similarity > floor.min_iou {
-                c.gain[k] = similarity.max(1.0 - (1.0 - cos) / 2.0);
+            if let Some(raised) = floored(floor, similarity, dot(a, b)) {
+                c.gain[k] = similarity.max(raised);
+            }
+        }
+        start = end;
+    }
+}
+
+/// The floor of pairs whose similarity is still before fading, for `prune`: `out[k]` is the
+/// value the floor gives candidate `k`, or 0 where it does not apply. A value of 0 changes
+/// nothing, because a faded similarity is never negative. Arguments as in [`add_floor`].
+/// Used only when fading comes between the similarity and the floor.
+pub fn floor_raises(
+    tracks: &impl Rows,
+    track_rows: Option<&[u32]>,
+    dets: &impl Rows,
+    det_rows: Option<&[u32]>,
+    floor: Floor,
+    c: &Candidates,
+    out: &mut Vec<f32>,
+) {
+    out.clear();
+    out.resize(c.gain.len(), 0.0);
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let t = track_rows.map_or(row, |rows| rows[row] as usize);
+        for k in start..end {
+            let col = c.col[k] as usize;
+            let d = det_rows.map_or(col, |rows| rows[col] as usize);
+            if let (Some(a), Some(b)) = (tracks.get(t), dets.get(d)) {
+                out[k] = floored(floor, c.gain[k], dot(a, b)).unwrap_or(0.0);
             }
         }
         start = end;
@@ -688,6 +724,56 @@ mod tests {
         assert!((c.gain[0] - 1.75).abs() < 1e-6);
         assert!((c.gain[3] - 1.75).abs() < 1e-6);
         assert!((c.gain[1] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn floor_raises_gives_what_add_floor_adds() {
+        let tracks = vectors(2, &[Some(&[1.0, 0.0]), Some(&[0.0, 1.0])]);
+        let dets = vectors(2, &[Some(&[0.9, (1.0_f32 - 0.81).sqrt()]), None]);
+        let floor = Floor {
+            max_distance: 0.25,
+            min_iou: 0.5,
+        };
+        let mut c = full_table([[0.6, 0.4], [0.6, 0.6]]);
+        let mut raised = Vec::new();
+        floor_raises(&tracks, None, &dets, None, floor, &c, &mut raised);
+        // Only the pair of track 0 and detection 0 gets a value: 0.95, as `add_floor` gives it.
+        assert_eq!(raised.len(), 4);
+        assert!((raised[0] - 0.95).abs() < 1e-6);
+        assert_eq!(&raised[1..], &[0.0, 0.0, 0.0]);
+        add_floor(&tracks, None, &dets, None, floor, &mut c);
+        assert_eq!(c.gain[0], 0.6_f32.max(raised[0]));
+        assert_eq!(c.gain[1..], [0.4, 0.6, 0.6]);
+    }
+
+    /// The bonus of a second call with the same scratch must not see the first one's
+    /// best cosines: the scratch is reused across stages and frames.
+    #[test]
+    fn bonus_with_a_reused_scratch_matches_a_fresh_one() {
+        let bonus = Bonus {
+            weight: 0.75,
+            boost: 0.5,
+        };
+        let first_tracks = vectors(2, &[Some(&[1.0, 0.0]), Some(&[0.0, 1.0])]);
+        let first_dets = vectors(2, &[Some(&[1.0, 0.0]), Some(&[0.0, 1.0])]);
+        let second_tracks = vectors(2, &[Some(&[0.0, 1.0]), Some(&[1.0, 0.0])]);
+        let second_dets = vectors(2, &[Some(&[0.6, 0.8]), Some(&[0.8, 0.6])]);
+
+        let mut reused = BonusScratch::default();
+        let mut c = full_table([[0.5, 0.5], [0.5, 0.5]]);
+        add_bonus(&first_tracks, &first_dets, bonus, &mut reused, &mut c);
+        let mut again = full_table([[0.5, 0.5], [0.5, 0.5]]);
+        add_bonus(&second_tracks, &second_dets, bonus, &mut reused, &mut again);
+
+        let mut fresh = full_table([[0.5, 0.5], [0.5, 0.5]]);
+        add_bonus(
+            &second_tracks,
+            &second_dets,
+            bonus,
+            &mut BonusScratch::default(),
+            &mut fresh,
+        );
+        assert_eq!(again.gain, fresh.gain);
     }
 
     #[test]

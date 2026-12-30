@@ -390,3 +390,15 @@ def test_by_score_weight_at_score_point_eight() -> None:
 def botsort_with_keep(keep: float) -> Config:
     """``botsort(appearance=True)`` with another memory weight."""
     return presets.botsort(appearance=True, appearance_keep=keep)
+
+
+def test_embedding_errors_name_the_input_row_after_a_drop() -> None:
+    subject = Tracker("deepocsort", fps=30, invalid="drop")
+    # Row 0 has a NaN box and is dropped, so the infinite embedding of row 1 is the first one
+    # the engine reads. The message must still name row 1, the row of the input.
+    with pytest.raises(ValueError, match="got inf in row 1"):
+        subject.update(
+            dets([np.nan, 0, 10, 10, 0.9, 0], [5, 5, 20, 20, 0.9, 0]),
+            embeddings=[[1.0, 0.0], [np.inf, 0.0]],
+        )
+    assert subject.stats.frames == 0

@@ -983,6 +983,19 @@ mod tests {
     }
 
     #[test]
+    fn retain_gives_back_the_slots_of_the_tracks_it_removes() {
+        let mut t = Tracks::new(8);
+        t.set_appearance_width(4);
+        for step in 0..100 {
+            let row = add(&mut t, [0.0, 0.0, 1.0, 1.0]).unwrap();
+            t.set_vector(row, &[step as f32, 1.0, 0.0, 0.0]);
+            t.retain(|_, _| false);
+            // The one slot is freed by `retain` and taken again by the next track.
+            assert_eq!(t.memory.held(), 4);
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "capacity")]
     fn zero_capacity_panics() {
         let _ = Tracks::new(0);

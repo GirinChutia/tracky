@@ -300,14 +300,14 @@ class AppearanceFloor:
 
     A pair counts at least ``1 - (1 - c) / 2``, where ``c`` is the cosine of the track's
     memory and the detection's embedding, if its cosine distance ``1 - c`` is below
-    ``max_distance`` and its similarity is above ``min_iou``. It never changes which pairs
-    are allowed. From BoT-SORT, Eqs. 12 and 13.
+    ``max_distance`` and its similarity, before any fading of a lost track, is above
+    ``min_iou``. It never changes which pairs are allowed. From BoT-SORT, Eqs. 12 and 13.
     """
 
     max_distance: float = 0.25
     """The cosine distance below which the floor applies, 0 to 2. The paper's value."""
     min_iou: float = 0.5
-    """The similarity above which the floor applies, 0 to 1. The paper's value."""
+    """The similarity before fading above which the floor applies, 0 to 1. The paper's value."""
 
     def __post_init__(self) -> None:
         """Check the values."""

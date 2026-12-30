@@ -105,7 +105,7 @@ more accurate on your video, so compare them there.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular tracker in mind, and your detector rarely misses an object | `tracky` | A track that lost its object no longer takes the detections of others so easily: 20 to 36% fewer id switches than `botsort` and `bytetrack` in our simulated tests, 22% fewer than `botsort` on MOT17 with its better detector | Ours, not a published method. With a detector that often misses objects it can be worse: on MOT17 with the weaker one, HOTA was 0.6 lower than `botsort` ([accuracy](accuracy.md#the-tracky-preset)) |
+| You have no particular tracker in mind, and your detector rarely misses an object | `tracky` | A track that lost its object no longer takes the detections of others so easily: 20 to 36% fewer id switches than `botsort` and `bytetrack` in our simulated tests, 22% fewer than `botsort` on MOT17 with camera motion and its better detector (16% without camera motion) | Ours, not a published method. With a detector that often misses objects it can be worse: on MOT17 with the weaker one, HOTA was 0.6 lower than `botsort` ([accuracy](accuracy.md#the-tracky-preset)) |
 | Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More id switches in crowds |
 | You want a published method | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
@@ -182,7 +182,7 @@ that its images are shrunk to before they are measured. It takes 64 to 4096.
 ### `tracky`
 
 Ours, not a published method: `botsort` with one more rule. A lost track counts for less
-the longer it is unseen, down to `fade_to`. Most id switches happen when a track that lost
+the longer it is unseen, down to `fade_to`. Many id switches happen when a track that lost
 its person takes the detection of someone who is still tracked, and this makes that less
 likely. The reasons and the tests are in [decision 0006](decisions/0006-tracky-preset.md).
 
@@ -194,12 +194,15 @@ likely. The reasons and the tests are in [decision 0006](decisions/0006-tracky-p
 | `min_iou` | 0.2 | 0 to below 1, both stages | paper for the first stage, ours for the second |
 | `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper; 3 is steadier, but drops 2 to 3% of the correct boxes in our tests |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
-| `fade_s` | 1.0 | 0 or more, seconds | ours, from our tests; 0 gives `botsort` |
-| `fade_to` | 0.5 | 0 to 1 | ours, from our tests |
+| `fade_s` | 1.0 | 0 or more, seconds | ours, from our tests; 0 gives `botsort`, and then `fade_to` must be left at its default |
+| `fade_to` | 0.5 | 0 to 1 | ours, from our tests; only with `fade_s` above 0 |
 | `same_class` | `True` | `True`, `False` | ours |
 | `appearance` and its `appearance_` options | `False`, as in `botsort` | as in `botsort` | paper, as in `botsort` |
 
 The camera's motion is given to `update` as `camera=`, as with `botsort`.
+
+`tracky(fade_s=0, fade_to=0.2)` is an error: with fading off `fade_to` has no effect, so
+leave it at 0.5.
 
 #### Limits
 
@@ -313,8 +316,10 @@ crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 
 Appearance helps where boxes alone cannot tell people apart: people who cross each other.
 It chooses only among the pairs whose boxes already overlap enough, and a track is removed after
-`max_unseen_s`, so it does not find a person who reappears somewhere else. tracky does not compute embeddings. Pass one row of numbers for each
-detection, from any model you choose, to `update(..., embeddings=...)`. The
+`max_unseen_s`, so it does not find a hidden person again somewhere else. Pass one row of
+numbers for each detection, from any model you choose, to `update(..., embeddings=...)`.
+[Appearance embeddings](reid.md) covers `tracky.reid`, which makes crops and runs your own
+ONNX model with the `tracky[onnx]` extra; no model weights are included. The
 [quickstart](quickstart.md#appearance) has an example.
 
 A config with appearance does three things:
@@ -580,10 +585,12 @@ Given as `Match(prefer=[tracky.AppearanceFloor()])`. It never changes which pair
 | Field | Range | Default | Effect |
 |---|---|---|---|
 | `max_distance` | 0 to 2 | 0.25 | a pair counts for appearance if its cosine distance `1 - c` is below this |
-| `min_iou` | 0 to below 1 | 0.5 | and if its similarity is above this |
+| `min_iou` | 0 to below 1 | 0.5 | and if its similarity before fading is above this |
 
 A pair that qualifies counts at least `1 - (1 - c) / 2`, so a very similar appearance can make
-a modest overlap win. Both values are BoT-SORT's (its Eqs. 12 and 13).
+a modest overlap win. Both values are BoT-SORT's (its Eqs. 12 and 13). When fading is on,
+`min_iou` is compared with the similarity before fading, and the floor still raises the faded
+value; the minimum similarity still decides which pairs are allowed.
 
 ### `AppearanceBonus`
 
@@ -610,7 +617,7 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 | `edge_margin` | fraction of the image, 0 to below 0.5 | 0.0 (off) | width of the border in which `edge_unseen_s` applies |
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
 | `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; needs `max_unseen_s` above 0 |
-| `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. See [`tracky`](#tracky) |
+| `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. Only with `fade_s` above 0; the `tracky` preset refuses another value when `fade_s=0`. See [`tracky`](#tracky) |
 
 The edge settings help when a new object takes the id of one that just left the
 picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge

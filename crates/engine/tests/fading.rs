@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use tracky_engine::{Error, Motion, Plan, Spec, dets};
+use tracky_engine::{AppearanceFloor, EmbeddingInput, Error, Memory, Motion, Plan, Spec, dets};
 
 /// Changes one value of a spec, for the refusal tests.
 type Breaker = fn(&mut Spec);
@@ -92,6 +92,92 @@ fn a_zero_fade_time_changes_nothing() {
         )
         .unwrap();
     assert_eq!(out.ids, [1]);
+}
+
+/// A lost track whose pre-fade `IoU` meets the floor still uses the floor after fading lowered
+/// its similarity below the floor's `min_iou`.
+#[test]
+fn a_faded_lost_track_uses_the_appearance_floor_before_fading() {
+    // Track 1 is lost from t = 0.35 on. Track 2 stays confirmed. At t = 0.7 the single
+    // detection D overlaps track 1 with IoU 0.538 (70 by 100 over 130 by 100) and track 2
+    // with IoU 0.320 (48.5 by 100 over 151.5 by 100). Fading cuts track 1 to 0.538 * 0.5 =
+    // 0.269, below track 2 and below the floor's min_iou of 0.5. Its look, however, still
+    // matches D: the floor reads the pre-fade 0.538 > 0.5 and raises track 1 to 1.0.
+    let look_a = [1.0_f32, 0.0, 0.0, 0.0];
+    let look_b = [0.0_f32, 1.0, 0.0, 0.0];
+    let first = [&look_a[..], &look_b[..]].concat();
+    let second = look_b;
+    let third = look_a;
+
+    let cases = [
+        // (fade seconds, appearance floor, winner)
+        (1.0, true, 1_i64),
+        (0.0, true, 1),  // no fading: the floor still raises track 1
+        (1.0, false, 2), // no appearance: fading lets track 2 win
+        (0.0, false, 1),
+    ];
+    for (fade_s, appearance, winner) in cases {
+        let mut s = fading(fade_s, 0.5);
+        s.motion = Motion::Stationary;
+        if appearance {
+            s.stages[0].floor = Some(AppearanceFloor {
+                max_distance: 0.25,
+                min_iou: 0.5,
+            });
+            s.memory = Some(Memory {
+                keep: 0.9,
+                by_score: false,
+            });
+        }
+        let mut e = engine(&s);
+        let left = det(0.0, 0.0, 100.0, 100.0, 0.9);
+        let right = det(81.5, 0.0, 181.5, 100.0, 0.9);
+        let overlap = det(30.0, 0.0, 130.0, 100.0, 0.9);
+
+        let out = e
+            .update(
+                &flat(&[left, right]),
+                0.0,
+                None,
+                appearance.then_some(EmbeddingInput {
+                    dim: 4,
+                    values: &first,
+                }),
+            )
+            .unwrap();
+        assert_eq!(out.ids, [1, 2]);
+        assert_eq!(
+            e.update(
+                &flat(&[right]),
+                0.35,
+                None,
+                appearance.then_some(EmbeddingInput {
+                    dim: 4,
+                    values: &second,
+                }),
+            )
+            .unwrap()
+            .ids,
+            [2]
+        );
+        let out = e
+            .update(
+                &flat(&[overlap]),
+                0.7,
+                None,
+                appearance.then_some(EmbeddingInput {
+                    dim: 4,
+                    values: &third,
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            out.ids,
+            [winner],
+            "fade_s {fade_s}, appearance {appearance}"
+        );
+        assert_eq!(out.det_index, [0]);
+    }
 }
 
 #[test]

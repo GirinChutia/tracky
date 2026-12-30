@@ -65,6 +65,18 @@ def _check_appearance_options(
             )
 
 
+def _check_fading_options(preset: Callable[..., Config], fade_s: float, fade_to: float) -> None:
+    """Raise if ``fade_to`` is changed although ``fade_s`` 0 turns fading off."""
+    if fade_s > 0:
+        return
+    defaults = preset.__kwdefaults__ or {}
+    if fade_to != defaults["fade_to"]:
+        raise ConfigError(
+            f"fade_to ({fade_to}) needs fade_s above 0; with fade_s 0 fading is off and "
+            "fade_to has no effect, so leave it at its default"
+        )
+
+
 def _check_order(
     preset: Callable[..., Config],
     low: str,
@@ -216,8 +228,8 @@ def botsort(
             other ``appearance_`` options then have no effect and must be left alone.
         appearance_distance: the cosine distance below which the floor applies, 0 to 2.
             From the paper (Eq. 12).
-        appearance_min_iou: the similarity above which the floor applies, 0 to 1. From
-            the paper (Eq. 13).
+        appearance_min_iou: the similarity before fading above which the floor applies, 0 to 1.
+            From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
             From the paper, 0.9. Only strong detections change it.
     """
@@ -256,7 +268,7 @@ def tracky(
     """tracky: our own preset, chosen by our simulated tests. Not a published method.
 
     It is ``botsort`` with one more rule: a lost track counts for less the longer it is
-    unseen, down to ``fade_to``. Most id switches happen when a track that lost its person
+    unseen, down to ``fade_to``. Many id switches happen when a track that lost its person
     takes the detection of someone still tracked, and this makes that less likely. The
     reasons, the evidence and the limits are in ``docs/decisions/0006-tracky-preset.md``.
 
@@ -281,19 +293,21 @@ def tracky(
         fade_s: seconds over which a lost track fades: its similarities are multiplied by
             ``exp(-unseen_s / fade_s)``. 0 is ``botsort``. Ours, from the tests of
             decision 0006.
-        fade_to: the lowest factor of fading, 0 to 1. Ours, from the same tests.
+        fade_to: the lowest factor of fading, 0 to 1. Ours, from the same tests. Only with
+            ``fade_s`` above 0; otherwise it must be left at its default.
         same_class: only match detections of the track's class. Ours.
         appearance: prefer pairs with similar embeddings in the first stage, and take
             ``embeddings`` in ``update``. As in ``botsort``.
         appearance_distance: the cosine distance below which the floor applies, 0 to 2.
             From the paper (Eq. 12).
-        appearance_min_iou: the similarity above which the floor applies, 0 to 1. From
-            the paper (Eq. 13).
+        appearance_min_iou: the similarity before fading above which the floor applies, 0 to 1.
+            From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
             From the paper, 0.9.
     """
     fade = _number("fade_s", fade_s, 0.0)
     fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
+    _check_fading_options(tracky, fade, fade_floor)
     return _two_stage(
         tracky,
         strong_score=strong_score,

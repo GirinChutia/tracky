@@ -88,7 +88,7 @@ why weak ones do not change the memory.
 `tracky.reid.crops(image, boxes, size=(256, 128))` cuts the boxes out of an image and resizes them (bilinear with
 averaging when shrinking) to `[N, height, width, 3]` uint8. Boxes are clipped to the image; one without any pixel inside gives a black crop.
 
-`tracky.reid.OnnxEmbedder(model, *, size=(256, 128), mean=..., std=..., bgr=False, batch=32)`, an extra: `pip install tracky[onnx]`.
+`tracky.reid.OnnxEmbedder(model, *, size=(256, 128), mean=..., std=..., bgr=False, batch=32)`, an extra: `pip install "tracky[onnx]"`.
 `embedder(image, boxes)` returns `[N, D]` float32. It runs any ONNX model that takes `[N, 3, height, width]` float32 and gives `[N, D]`.
 `mean` and `std` default to the usual ImageNet values, on 0 to 1. `bgr=True` for images from OpenCV. tracky ships no weights and
 downloads none: the guide says what to look for, and that weights have licences of their own. `import tracky`

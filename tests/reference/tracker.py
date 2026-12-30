@@ -648,15 +648,15 @@ class ReferenceEngine:
             ]
             used = set(matches.values())
             dets = [i for i in sorted(level) if i not in used and level[i] & dets_bits]
-            similarity = self.similarity(tracks, rows, dets, terms)
-            # The similarity alone decides which pairs are allowed.
+            before, similarity = self.similarity(tracks, rows, dets, terms)
+            # The faded similarity alone decides which pairs are allowed.
             allowed = similarity > self.limits.min_similarity[number]
             if self.same_class:
                 for a, t in enumerate(tracks):
                     for b, i in enumerate(dets):
                         allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
             # The largest sum of adjusted values over allowed pairs.
-            values = self.adjusted(tracks, rows, dets, similarity, prefer)
+            values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
             for a, b in best_matching(np.where(allowed, values, 0.0)):
                 matches[tracks[a]] = dets[b]
         return matches
@@ -667,15 +667,18 @@ class ReferenceEngine:
         rows: FloatArray,
         dets: list[int],
         terms: list[tuple[int, float]],
-    ) -> FloatArray:
-        """The product of the terms for every pair, as ``[tracks, dets]``, then faded.
+    ) -> tuple[FloatArray, FloatArray]:
+        """The product of the terms for every pair, as ``[tracks, dets]``, before and after fading.
 
-        Fading comes after ``Score`` and before the minimum, the class check and the preferences.
+        Fading comes after ``Score``. The floor reads the first, and the minimum, the class check
+        and the preferences the second. Both are rounded to float32, as the engine rounds them,
+        so that a product that underflows is 0 in both.
         """
-        result = self.product(tracks, rows, dets, terms)
-        if self.fade is not None:
-            result *= self.fade_factors(tracks)[:, None]
-        return result
+        before = self.product(tracks, rows, dets, terms).astype(np.float32).astype(np.float64)
+        if self.fade is None:
+            return before, before
+        faded = before * self.fade_factors(tracks)[:, None]
+        return before, faded.astype(np.float32).astype(np.float64)
 
     def fade_factors(self, tracks: list[int]) -> FloatArray:
         """The factor of each track: 1 unless it is lost when this frame begins.
@@ -727,12 +730,18 @@ class ReferenceEngine:
         dets: list[int],
         similarity: FloatArray,
         prefer: list[tuple[int, float, float, float]],
+        *,
+        before: FloatArray | None = None,
     ) -> FloatArray:
         """What each pair counts in the assignment, in the order of the design.
 
         The similarity, then the appearance floor, then the appearance bonus, then the
-        direction. Each step works on the value the step before left.
+        direction. Each step works on the value the step before left. The floor's test
+        reads ``before``, the similarity before fading (the same as ``similarity`` without
+        fading); the value it raises is the faded one.
         """
+        if before is None:
+            before = similarity
         kinds = {kind: (a, b, c) for kind, a, b, c in prefer}
         values = similarity.copy()
         if APPEARANCE_FLOOR in kinds:
@@ -740,7 +749,7 @@ class ReferenceEngine:
             for a, t in enumerate(tracks):
                 for b, i in enumerate(dets):
                     cos = self.cosine(self.tracks[t], i)
-                    if cos is not None and 1 - cos < max_distance and similarity[a, b] > min_iou:
+                    if cos is not None and 1 - cos < max_distance and before[a, b] > min_iou:
                         raised = 1 - (1 - cos) / 2
                         if raised > values[a, b]:
                             self.fired["floor: raised a pair"] += 1

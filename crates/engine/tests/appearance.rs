@@ -262,6 +262,48 @@ fn a_bonus_is_checked_too() {
 }
 
 #[test]
+fn removed_tracks_give_their_memory_slots_back() {
+    let mut s = with_floor(0.9, false);
+    s.lifecycle.max_unseen_s = 0.0;
+    s.lifecycle.max_tracks = 1;
+    let mut e = engine(&s, Options::default());
+    e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[1.0, 0.0])))
+        .unwrap();
+    assert_eq!(e.tracks().appearance().slots.held(), 2);
+    // The first track is removed at its first miss, and the new one takes its slot.
+    let out = e
+        .update(&one(100.0, 0.9), 0.1, None, Some(embedding(2, &[0.0, 1.0])))
+        .unwrap();
+    assert_eq!(out.ids, [2]);
+    assert_eq!(e.tracks().appearance().slots.held(), 2);
+    close(e.tracks().appearance().row(0).unwrap(), &[0.0, 1.0]);
+}
+
+#[test]
+fn an_embedding_error_names_the_input_row_after_a_dropped_row() {
+    let options = Options {
+        drop_invalid: true,
+        ..Options::default()
+    };
+    let mut e = engine(&with_floor(0.9, false), options);
+    // Row 0 is invalid and dropped; its embedding is ignored. The embedding of row 1 is
+    // infinite, and the error must name row 1 of the input, not row 0 of the kept rows.
+    let rows = [[f32::NAN, 0.0, 10.0, 10.0, 0.9, 0.0], one(5.0, 0.9)].concat();
+    let values = [1.0_f32, 0.0, f32::INFINITY, 0.0];
+    let error = e
+        .update(&rows, 0.0, None, Some(embedding(2, &values)))
+        .unwrap_err();
+    assert_eq!(
+        error,
+        Error::EmbeddingValue {
+            row: 1,
+            value: f32::INFINITY
+        }
+    );
+    assert_eq!(e.stats().frames, 0);
+}
+
+#[test]
 fn the_memory_follows_its_track_when_others_are_removed() {
     // Track 1 is lost and removed; track 2 keeps its own memory in the storage.
     let mut s = with_floor(0.9, false);

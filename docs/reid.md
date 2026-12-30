@@ -3,11 +3,13 @@
 Boxes alone lose an object when it is hidden for a while, or when two people cross
 and their boxes meet. An *embedder* gives each crop a list of numbers, an embedding,
 that describes how the object looks. Crops that show the same person get similar
-embeddings. The tracker can then use them to pick the right track.
+embeddings. The tracker uses them to choose among boxes that already overlap a track.
+It does not find a hidden person again somewhere else.
 
 This guide is for you if you have a detector and want the ids to survive people
-crossing. It covers `tracky.reid`, which turns crops into embeddings. Passing the
-embeddings to the tracker is a separate step, described in
+crossing. It covers `tracky.reid`, which turns crops into embeddings, and passing
+them to `Tracker.update(..., embeddings=...)`. [Configuration](config.md#appearance)
+covers what the tracker does with them, and the reasons are in
 [the appearance decision](decisions/0005-appearance.md).
 
 tracky ships no model weights and downloads none. You bring a model.
@@ -48,7 +50,7 @@ embedder = reid.OnnxEmbedder("model.onnx", size=(256, 128))
 embeddings = embedder(frame, dets[:, :4])  # float32 [N, D]
 ```
 
-It needs the `onnxruntime` package, which is an extra: `pip install tracky[onnx]`.
+It needs the `onnxruntime` package, which is an extra: `pip install "tracky[onnx]"`.
 `import tracky` does not load it.
 
 The model takes `[N, 3, height, width]` float32 crops, scaled to 0 to 1 and then
@@ -68,7 +70,7 @@ are usually noise and not worth the model's time. Give the other rows zeros: the
 tracker reads a row of zeros as "no embedding for this detection".
 
 ```python
-# Not run here: `embeddings=` comes with the tracker's appearance support.
+# Not run here: needs a model file that you supply.
 import numpy as np
 from tracky import Tracker, reid
 

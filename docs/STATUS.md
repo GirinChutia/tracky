@@ -1,13 +1,13 @@
 # Status
 
-As of 2026-12-30. What is done, what we learned, what is next. The full roadmap is in
+As of 2026-12-30, work paused. What is done, what we learned, what is next. The full roadmap is in
 [`PLAN.md`](PLAN.md), the reasons for each design in [`decisions/`](decisions/).
 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
 **In one paragraph:** tracky has eight trackers, camera motion and appearance matching, all on one
-Rust engine. Without camera motion it is at least 37 times faster than the other packages we could
-time. Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
+Rust engine. Without camera motion and appearance it is at least 37 times faster than the other packages we
+could time. Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
 best one. Nothing is published yet.
 
 ## Done
@@ -37,6 +37,7 @@ All are configs of the same engine, so their parts can be mixed.
 - [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
 - [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models
 - [x] Release workflow for PyPI, prepared but never run
+- [x] Joint review of appearance, the image tools and the `tracky` preset; all its fixes are done
 - [x] Written from papers only, MIT or Apache-2.0, with sources in [`PROVENANCE.md`](../PROVENANCE.md)
 
 ### How it is tested
@@ -45,6 +46,21 @@ All are configs of the same engine, so their parts can be mixed.
 - New features are also tested by planting mistakes, to show that the tests notice them.
 - Fuzz tests, a 100,000-frame endurance test, and no memory allocation per frame after warm-up.
 - Every larger change is reviewed separately. The reviews found real bugs each time.
+
+### Joint review fixes
+
+The joint review found no crash, no wrong matching that matters, and no slowdown. All its fixes are done.
+
+- [x] **`tracky` with appearance:** fading no longer turns the appearance floor off for lost tracks.
+      The floor's `min_iou` compares the overlap before fading. Fixed in the engine (`Matcher::run`
+      in `stage.rs`), with tests
+- [x] **Wrong or outdated sentences:** fixed in `CHANGELOG.md`, `README.md`, `docs/config.md`,
+      `docs/quickstart.md`, `docs/accuracy.md`, `docs/reid.md` and decision 0006
+- [x] **Missing tests:** memory slots of removed tracks are given back; errors about embeddings
+      name the input row; a changed `fade_to` is refused when `fade_s=0`
+- [x] **Rare differences between the engine and the Python reference:** an overlap of about a
+      hundredth of a pixel with `BBSI`, and similarities too small for float32
+- [x] `tracky(fade_s=0, fade_to=0.2)` is an error, because `fade_to` does nothing there
 
 ## Results
 
@@ -79,7 +95,8 @@ motion on and no appearance. These are the seven best of the 13 trackers we ran,
 | BoxMOT ByteTrack | 54.8 | 633 | 47.5 | 440 |
 | Roboflow BoT-SORT | 54.3 | 711 | 48.6 | 496 |
 
-More in [`accuracy.md`](accuracy.md).
+tracky's own scores are explained in [`accuracy.md`](accuracy.md). The scripts and settings of the comparison
+with other packages are not in the repository yet.
 
 ## Learned
 
@@ -112,12 +129,13 @@ More in [`accuracy.md`](accuracy.md).
 
 ## To do next
 
-1. [ ] Review appearance, the image tools and the `tracky` preset together
+1. [x] Finish the fixes from the joint review
 2. [ ] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [ ] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
 4. [ ] Test appearance on MOT17 with a real model whose licence allows it
 5. [ ] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison plugged in, and on Linux
+7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
 ## Planned
 

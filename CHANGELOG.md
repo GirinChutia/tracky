@@ -20,7 +20,9 @@ First release.
 - Appearance: `update(..., embeddings=...)` takes one row of numbers per detection, from any
   model. Each track keeps a memory of its look, updated by strong detections. `AppearanceMemory`,
   `AppearanceFloor` and `AppearanceBonus` are the settings, and `botsort(appearance=True)` and
-  the `deepocsort` preset use them. tracky does not compute embeddings.
+  the `deepocsort` preset use them.
+- `tracky.reid`: `crops` cuts boxes out of a frame, and `OnnxEmbedder` runs your own ONNX model
+  on them (extra `tracky[onnx]`). No model weights are included.
 - The `deepocsort` preset: `ocsort` with the appearance bonus and the score-weighted memory.
 - Trackers are configurations of one engine: change single settings, or put your own
   match stages together. Configurations can be saved as TOML or JSON.
@@ -31,7 +33,7 @@ First release.
 - Wheels for Linux, macOS on Apple silicon and Windows, also for free-threaded
   Python 3.14 and 3.15.
 
-Known limits: no custom Python blocks, settings per class, oriented boxes or embedders yet.
-Appearance needs embeddings from your own model. Camera motion is measured from the images only, so it needs texture. On a blank background,
+Known limits: no custom Python blocks, settings per class or oriented boxes yet.
+Appearance needs embeddings from a model you supply; `tracky.reid` includes crops and an ONNX embedder, but no weights. Camera motion is measured from the images only, so it needs texture. On a blank background,
 such as a plain wall, empty sky or fog, a moving object can be taken for the camera, with `ok`
 True. Without objects in view `ok` is False. Do not pass the matrix there.

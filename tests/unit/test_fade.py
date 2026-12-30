@@ -6,16 +6,35 @@ lost track's box is the one it was last seen at.
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import numpy as np
 import pytest
 
 import tracky
-from reference.tracker import CONFIRMED, LOST, Observation, ReferenceEngine, Track
-from tracky import ConfigError, Lifecycle, Match, ScoreLevels, Stationary, Tracker, presets
-from tracky.config import IoU
+from reference.tracker import (
+    APPEARANCE_FLOOR,
+    CONFIRMED,
+    LOST,
+    Observation,
+    ReferenceEngine,
+    Track,
+)
+from tracky import (
+    Config,
+    ConfigError,
+    IoU,
+    Lifecycle,
+    Match,
+    Score,
+    ScoreLevels,
+    Stationary,
+    Tracker,
+    presets,
+)
 
 BOX = np.array([0.0, 0.0, 100.0, 100.0])
 BOX_AT_0 = (0, 0, 100, 100)
@@ -38,7 +57,7 @@ def dets(*boxes: tuple[float, float, float, float]) -> np.ndarray:
     return np.array(rows, dtype=np.float32).reshape(-1, 6)
 
 
-def reference(fade_s: float, fade_to: float) -> ReferenceEngine:
+def reference(fade_s: float, fade_to: float, min_iou: float = 0.2) -> ReferenceEngine:
     return ReferenceEngine(
         strong=0.6,
         weak=0.1,
@@ -47,7 +66,7 @@ def reference(fade_s: float, fade_to: float) -> ReferenceEngine:
         new_track_per_tenfold=0.0,
         motion=(STATIONARY, []),
         replay_gaps=False,
-        stages=[(1, 7, [(0, 0.0)], 0.2, 0.0, [])],
+        stages=[(1, 7, [(0, 0.0)], min_iou, 0.0, [])],
         confirm_hits=1,
         max_unseen_s=20.0,
         max_tracks=10,
@@ -188,3 +207,179 @@ def test_explain_shows_fading_only_when_it_is_on() -> None:
     assert "fade_to" in text
     assert "(you" not in text
     assert "(you; tracky uses 1.0)" in Tracker("tracky", fade_s=2.0).explain()
+
+
+def test_a_lost_track_with_its_own_look_comes_back_after_fading() -> None:
+    """Track A is lost from t = 0; B, beside it with another look, is still followed.
+
+    At t = 0.7 only one detection, D, is seen, with A's look. D overlaps A with IoU 0.538 (70
+    over 130) and B with 0.320 (48.5 over 151.5). Faded, A's similarity is 0.538 * 0.5 = 0.269,
+    below B's 0.320, so B would take D. The floor reads the similarity before fading, 0.538 > 0.5,
+    and A's look gives the pair 1.0. A takes D.
+    """
+    look_a, look_b = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
+    subject = Tracker("tracky", appearance=True)
+    subject.update(dets((0, 0, 100, 100), (81.5, 0, 181.5, 100)), 0.0, embeddings=[look_a, look_b])
+    subject.update(dets((81.5, 0, 181.5, 100)), 0.35, embeddings=[look_b])
+    out = subject.update(dets((30, 0, 130, 100)), 0.7, embeddings=[look_a])
+    assert list(out.ids) == [1]
+    assert list(out.det_index) == [0]
+
+
+def appearance_reference(fade_s: float, fade_to: float, appearance: bool = True) -> ReferenceEngine:
+    """The reference of the ``tracky`` preset, with or without appearance."""
+    prefer = [(APPEARANCE_FLOOR, 0.25, 0.5, 0.0)] if appearance else []
+    return ReferenceEngine(
+        strong=0.6,
+        weak=0.1,
+        new_track=0.7,
+        strong_per_tenfold=0.0,
+        new_track_per_tenfold=0.0,
+        motion=(STATIONARY, []),
+        replay_gaps=False,
+        stages=[
+            (1, 7, [(0, 0.0)], 0.2, 0.0, prefer),
+            (2, 7, [(0, 0.0)], 0.2, 0.0, []),
+        ],
+        confirm_hits=1,
+        max_unseen_s=1.0,
+        max_tracks=1000,
+        same_class=True,
+        include=0,
+        drop_invalid=False,
+        skip_bad_time=False,
+        edge_margin=0.0,
+        edge_unseen_s=1.0,
+        appearance=(0.9, False) if appearance else None,
+        fade_s=fade_s,
+        fade_to=fade_to,
+    )
+
+
+def test_the_look_scene_agrees_with_the_reference_with_and_without_fading() -> None:
+    """The appearance floor reads the similarity before fading in both implementations.
+
+    Presets without fading (``botsort(appearance=True)``, ``tracky(fade_s=0, ...)``) keep
+    their old behavior: the same floor raises the same pair.
+    """
+    look_a, look_b = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
+    frames = [
+        (0.0, dets((0, 0, 100, 100), (81.5, 0, 181.5, 100)), [look_a, look_b]),
+        (0.35, dets((81.5, 0, 181.5, 100)), [look_b]),
+        (0.7, dets((30, 0, 130, 100)), [look_a]),
+    ]
+    for subject, want in [
+        (Tracker("tracky", appearance=True), appearance_reference(1.0, 0.5)),
+        (Tracker("botsort", appearance=True), appearance_reference(0.0, 0.5)),
+        (Tracker("tracky", fade_s=0, appearance=True), appearance_reference(0.0, 0.5)),
+    ]:
+        for time, rows, embeddings in frames:
+            out = subject.update(rows, time, embeddings=embeddings)
+            reference_out = want.update(
+                rows, time, embeddings=np.array(embeddings, dtype=np.float32)
+            )
+            assert list(out.ids) == reference_out[0].tolist(), time
+            assert list(out.det_index) == reference_out[4].tolist(), time
+            if time == 0.7:
+                assert list(out.ids) == [1]
+
+
+def test_fading_off_preset_is_identical_to_botsort_with_appearance() -> None:
+    assert presets.tracky(fade_s=0, appearance=True) == presets.botsort(appearance=True)
+
+
+def test_fade_to_needs_fade_s() -> None:
+    with pytest.raises(ConfigError, match=re.escape("fade_to (0.2) needs fade_s above 0")):
+        presets.tracky(fade_s=0, fade_to=0.2)
+    # Without fading, the default fade_to is accepted, as it was before.
+    assert presets.tracky(fade_s=0).lifecycle == Lifecycle(fade_s=0.0, fade_to=0.5)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(presets.tracky, id="preset"),
+        pytest.param(partial(Tracker, "tracky"), id="tracker"),
+    ],
+)
+@pytest.mark.parametrize("fade_to", [0.0, 0.2, 1.0])
+def test_fade_to_other_than_default_needs_fade_s(
+    build: Callable[..., Config], fade_to: float
+) -> None:
+    with pytest.raises(ConfigError, match=r"fade_to .* needs fade_s above 0"):
+        build(fade_s=0, fade_to=fade_to)
+
+
+def test_fade_to_default_and_positive_fade_s_are_accepted() -> None:
+    # An explicit default is indistinguishable from leaving it out, and is accepted.
+    assert presets.tracky(fade_s=0, fade_to=0.5) == presets.botsort()
+    assert Tracker("tracky", fade_s=0, fade_to=0.5).config == presets.botsort()
+    assert presets.tracky(fade_s=1.0, fade_to=0.2).lifecycle == Lifecycle(fade_s=1.0, fade_to=0.2)
+    assert Tracker("tracky", fade_s=1.0, fade_to=1.0).config.lifecycle == Lifecycle(
+        fade_s=1.0, fade_to=1.0
+    )
+    # Out-of-range fade_to is still reported as a range error first.
+    with pytest.raises(ConfigError, match=re.escape("fade_to must be between 0 and 1, got 1.5")):
+        presets.tracky(fade_s=0, fade_to=1.5)
+
+
+def test_reference_and_engine_agree_when_the_faded_similarity_underflows() -> None:
+    """The factor e^-102 for 1.02 s unseen with fade_s 0.01, about 1.2e-44, is a float32 subnormal.
+
+    Its product with IoU 0.05 is about 6e-46, below half the smallest float32 and so 0. The
+    engine's similarity is 0 and the pair is not allowed, even with a minimum of 0. The reference
+    rounds the faded similarity to float32 as well, so it agrees; in float64 it would not.
+    """
+    subject = Tracker(config(0.01, 0.0, min_iou=0.0))
+    want = reference(0.01, 0.0, min_iou=0.0)
+    # IoU 9.5 / 190.5 = 0.0499 with the box at 0.
+    steps = [(0.0, dets(BOX_AT_0)), (0.5, dets()), (1.02, dets((90.5, 0, 190.5, 100)))]
+    for time, rows in steps:
+        out = subject.update(rows, time)
+        ids, *_ = want.update(rows, time)
+        assert list(out.ids) == list(ids)
+    assert list(out.ids) == [2]
+
+
+def test_reference_and_engine_agree_when_an_unfaded_similarity_underflows() -> None:
+    """A tiny float32 score multiplied by IoU 1/3 rounds to 0 in the engine.
+
+    ``np.nextafter(0, 1)`` in float32 is the smallest subnormal. With IoU 1/3 its product is
+    below half of it, so the engine's similarity is 0 and the pair is not allowed. The
+    reference rounds the product to float32 too, so it also refuses the pair and starts a new
+    track instead of keeping the first.
+    """
+    tiny = float(np.nextafter(np.float32(0), np.float32(1)))
+    config = Config(
+        scores=ScoreLevels(strong=0.0, weak=0.0, new_track=0.0),
+        motion=Stationary(),
+        stages=[Match(similarity=Score() * IoU(), min_similarity=0.0)],
+        lifecycle=Lifecycle(max_unseen_s=20.0),
+    )
+    subject = Tracker(config)
+    want = ReferenceEngine(
+        strong=0.0,
+        weak=0.0,
+        new_track=0.0,
+        strong_per_tenfold=0.0,
+        new_track_per_tenfold=0.0,
+        motion=(STATIONARY, []),
+        replay_gaps=False,
+        stages=[(1, 7, [(0, 0.0), (1, 0.0)], 0.0, 0.0, [])],
+        confirm_hits=1,
+        max_unseen_s=20.0,
+        max_tracks=10,
+        same_class=True,
+        include=0,
+        drop_invalid=False,
+        skip_bad_time=False,
+        edge_margin=0.0,
+        edge_unseen_s=1.0,
+    )
+    first = np.array([[0, 0, 100, 100, 0.9, 0]], dtype=np.float32)
+    tiny_row = np.array([[50, 0, 150, 100, tiny, 0]], dtype=np.float32)
+    for time, rows in [(0.0, first), (1.0, tiny_row)]:
+        out = subject.update(rows, time)
+        ids, *_ = want.update(rows, time)
+        assert list(out.ids) == list(ids), time
+    assert list(out.ids) == [2]

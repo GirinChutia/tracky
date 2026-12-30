@@ -117,7 +117,8 @@ MOT17 images too:
 ```sh
 python -m benchmarks.camera_accuracy IMAGES/train MOT17/train results --detector SDP
 .venv-eval/bin/python -m benchmarks.accuracy score MOT17/train results --detector SDP \
-    --tracker botsort --tracker botsort+camera --tracker bytetrack+camera --tracker ocsort+camera
+    --tracker botsort --tracker botsort+camera --tracker bytetrack+camera --tracker ocsort+camera \
+    --tracker tracky+camera
 ```
 
 MOT17 is licensed for non-commercial use, and none of its data is in this repository.

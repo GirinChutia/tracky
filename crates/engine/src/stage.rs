@@ -1,7 +1,9 @@
 //! One match stage: pick the tracks and detections it takes, score the pairs
 //! worth looking at, and solve the assignment.
 
-use tracky_core::appearance::{BonusScratch, Rows, TrackVectors, Vectors, add_bonus, add_floor};
+use tracky_core::appearance::{
+    BonusScratch, Rows, TrackVectors, Vectors, add_bonus, add_floor, floor_raises,
+};
 use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
 use tracky_core::candidates::Candidates;
@@ -59,6 +61,8 @@ pub(crate) struct Matcher {
     track_vectors: Vectors,
     det_vectors: Vectors,
     bonus: BonusScratch,
+    /// Values the floor would raise each candidate to, from the similarity before fading.
+    floor: Vec<f32>,
     assigner: Assigner,
     pairs: Vec<(u32, u32)>,
 }
@@ -113,7 +117,14 @@ fn gather<T: Copy>(from: &[T], index: &[u32], to: &mut Vec<T>) {
 impl Matcher {
     /// Drop the candidate pairs of other classes, and those no longer above the minimum
     /// after a factor or a replaced value. `lowered` tells whether a value may have dropped.
-    fn prune_pairs(&mut self, sides: &Sides<'_>, all: (bool, bool), min: f32, lowered: bool) {
+    fn prune_pairs(
+        &mut self,
+        sides: &Sides<'_>,
+        all: (bool, bool),
+        min: f32,
+        lowered: bool,
+        compact_floor: bool,
+    ) {
         let (all_tracks, all_dets) = all;
         if sides.check_class {
             let track_class = if all_tracks {
@@ -132,12 +143,38 @@ impl Matcher {
                 gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
                 &self.dets.class_id
             };
-            prune(&mut self.candidates, |row, col, gain| {
-                track_class[row] == det_class[col] && gain > min
-            });
+            prune(
+                &mut self.candidates,
+                compact_floor.then_some(&mut self.floor),
+                |row, col, gain| track_class[row] == det_class[col] && gain > min,
+            );
         } else if lowered {
-            prune(&mut self.candidates, |_, _, gain| gain > min);
+            prune(
+                &mut self.candidates,
+                compact_floor.then_some(&mut self.floor),
+                |_, _, gain| gain > min,
+            );
         }
+    }
+
+    /// Store what the floor would raise each candidate to, from the pre-fade similarity.
+    fn prepare_floor(
+        &mut self,
+        stage: &CompiledStage,
+        sides: &Sides<'_>,
+        all_tracks: bool,
+        all_dets: bool,
+    ) {
+        let floor = stage.floor.expect("a stage with a floor");
+        floor_raises(
+            &sides.track_vectors,
+            (!all_tracks).then_some(&self.tracks.index[..]),
+            sides.det_vectors,
+            (!all_dets).then_some(&self.dets.index[..]),
+            floor,
+            &self.candidates,
+            &mut self.floor,
+        );
     }
 
     /// The appearance steps of a stage: the floor, then the bonus. They only raise the values of
@@ -148,18 +185,26 @@ impl Matcher {
         sides: &Sides<'_>,
         all_tracks: bool,
         all_dets: bool,
+        floor_before_fade: bool,
     ) {
         let track_rows = (!all_tracks).then_some(&self.tracks.index[..]);
         let det_rows = (!all_dets).then_some(&self.dets.index[..]);
         if let Some(floor) = stage.floor {
-            add_floor(
-                &sides.track_vectors,
-                track_rows,
-                sides.det_vectors,
-                det_rows,
-                floor,
-                &mut self.candidates,
-            );
+            if floor_before_fade {
+                // The floor was applied before fading and compacted with the candidates.
+                for (gain, &raised) in self.candidates.gain.iter_mut().zip(&self.floor) {
+                    *gain = gain.max(raised);
+                }
+            } else {
+                add_floor(
+                    &sides.track_vectors,
+                    track_rows,
+                    sides.det_vectors,
+                    det_rows,
+                    floor,
+                    &mut self.candidates,
+                );
+            }
         }
         if let Some(bonus) = stage.bonus {
             // Needs every pair of the stage, not only the candidates, so the stage's
@@ -258,6 +303,14 @@ impl Matcher {
             }
         }
 
+        // When fading is on, the floor's test reads the similarity before fading. Compute
+        // what it would raise each pair to now; apply it after pruning, so the minimum
+        // still decides which pairs are allowed using the faded value.
+        let floor_before_fade = sides.fade.is_some() && stage.floor.is_some();
+        if floor_before_fade {
+            self.prepare_floor(stage, sides, all_tracks, all_dets);
+        }
+
         // Overlap pruning above used the value before fading. That is safe: a factor is at
         // most 1, so a pair below the minimum before fading stays below it after.
         if let Some(fade) = sides.fade {
@@ -266,9 +319,15 @@ impl Matcher {
         }
 
         let lowered = replaced || !stage.factors.is_empty() || sides.fade.is_some();
-        self.prune_pairs(sides, (all_tracks, all_dets), min, lowered);
+        self.prune_pairs(
+            sides,
+            (all_tracks, all_dets),
+            min,
+            lowered,
+            floor_before_fade,
+        );
 
-        self.appearance(stage, sides, all_tracks, all_dets);
+        self.appearance(stage, sides, all_tracks, all_dets, floor_before_fade);
         // Derived again: the appearance step borrows the matcher.
         let det_boxes = if all_dets {
             sides.det_boxes
@@ -369,8 +428,21 @@ fn fade_pairs(c: &mut Candidates, fade: Fade, now: f64, tracks: &Tracks, index: 
     }
 }
 
-/// Keep the pairs for which `keep(row, col, gain)` is true.
-fn prune(c: &mut Candidates, keep: impl Fn(usize, usize, f32) -> bool) {
+/// Keep the pairs for which `keep(row, col, gain)` is true. `extra`, when given, holds one
+/// value per candidate and is compacted the same way.
+fn prune(
+    c: &mut Candidates,
+    extra: Option<&mut Vec<f32>>,
+    keep: impl Fn(usize, usize, f32) -> bool,
+) {
+    if let Some(values) = extra {
+        prune_with(c, values, keep);
+    } else {
+        prune_plain(c, keep);
+    }
+}
+
+fn prune_plain(c: &mut Candidates, keep: impl Fn(usize, usize, f32) -> bool) {
     let (mut start, mut kept) = (0, 0);
     for row in 0..c.rows() {
         let end = c.row_start[row + 1] as usize;
@@ -385,4 +457,23 @@ fn prune(c: &mut Candidates, keep: impl Fn(usize, usize, f32) -> bool) {
     }
     c.col.truncate(kept);
     c.gain.truncate(kept);
+}
+
+fn prune_with(c: &mut Candidates, values: &mut Vec<f32>, keep: impl Fn(usize, usize, f32) -> bool) {
+    let (mut start, mut kept) = (0, 0);
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        for k in start..end {
+            let (col, gain) = (c.col[k], c.gain[k]);
+            c.col[kept] = col;
+            c.gain[kept] = gain;
+            values[kept] = values[k];
+            kept += usize::from(keep(row, col as usize, gain));
+        }
+        start = end;
+        c.row_start[row + 1] = kept as u32;
+    }
+    c.col.truncate(kept);
+    c.gain.truncate(kept);
+    values.truncate(kept);
 }

@@ -84,7 +84,7 @@ pub struct Memory {
 pub struct AppearanceFloor {
     /// Cosine distance below which the floor applies, 0 to 2.
     pub max_distance: f32,
-    /// Similarity above which the floor applies, 0 to 1.
+    /// Similarity before fading above which the floor applies, 0 to 1.
     pub min_iou: f32,
 }
 
