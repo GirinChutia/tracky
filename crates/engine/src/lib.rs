@@ -26,7 +26,7 @@ mod plan;
 mod stage;
 
 pub use camera::CameraInput;
-pub use engine::{Engine, Frame, Options, Output, Stats};
+pub use engine::{Engine, Frame, Options, Output, ReconfigurePlan, Stats};
 pub use error::Error;
 pub use input::EmbeddingInput;
 pub use plan::{

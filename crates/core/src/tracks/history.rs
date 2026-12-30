@@ -3,7 +3,7 @@
 //! Nothing here costs anything for a storage made by [`Tracks::new`].
 
 use super::camera::{Affine, move_box};
-use super::{Column, MIN_SIZE, Tracks, at_least_min, clamp_size, predict_box};
+use super::{Column, MIN_SIZE, Tracks, at_least_min, clamp_size, fit_capacity, predict_box};
 use crate::boxes::{Boxes, BoxesRef};
 use crate::filter::{Coord, Noise};
 use crate::state::{Reader, StateError, Writer};
@@ -43,6 +43,37 @@ impl History {
         let count = self.count[row] as usize;
         assert!(k < count.min(self.depth), "observation {k} is not stored");
         self.slots[row * self.depth + (count - 1 - k) % self.depth]
+    }
+
+    /// Change the ring depth and capacity after a live reconfigure. When growing, every
+    /// stored observation is kept, which the caller has checked is possible.
+    pub(super) fn reconfigure(&mut self, depth: usize, capacity: usize) {
+        if depth == self.depth {
+            if depth > 0 {
+                fit_capacity(&mut self.slots, capacity * depth);
+                fit_capacity(&mut self.count, capacity);
+            }
+            return;
+        }
+        let rows = self.count.len();
+        let mut slots = Vec::with_capacity(capacity * depth);
+        let mut count = Vec::with_capacity(if depth > 0 { capacity } else { 0 });
+        if depth > 0 {
+            slots.resize(rows * depth, Observation::default());
+            for row in 0..rows {
+                let total = self.count[row] as usize;
+                let stored = total.min(self.depth).min(depth);
+                for k in 0..stored {
+                    let observation = self.get(row, k);
+                    let slot = (total - 1 - k) % depth;
+                    slots[row * depth + slot] = observation;
+                }
+                count.push(self.count[row]);
+            }
+        }
+        self.depth = depth;
+        self.slots = slots;
+        self.count = count;
     }
 }
 
@@ -164,7 +195,7 @@ pub(super) struct Replay {
 }
 
 impl Replay {
-    fn new(capacity: usize) -> Self {
+    pub(super) fn new(capacity: usize) -> Self {
         let one = || {
             let mut c = Coord::default();
             for v in [
@@ -184,6 +215,12 @@ impl Replay {
             filter: [one(), one(), one(), one()],
             size: [Vec::with_capacity(1), Vec::with_capacity(1)],
         }
+    }
+
+    /// Make room for `capacity` tracks after a live reconfigure.
+    pub(super) fn fit_capacity(&mut self, capacity: usize) {
+        fit_capacity(&mut self.snapshot, capacity);
+        fit_capacity(&mut self.missed, capacity);
     }
 
     /// Write the snapshot of every track and its missed-frame counts.

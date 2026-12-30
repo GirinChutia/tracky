@@ -43,6 +43,7 @@ _LAST_SEEN_IOU = 2
 # above one exactly if it is above the other.
 _HIGHEST_MIN_SIMILARITY = 1 - 2**-24
 _MOST_EMBEDDING_WIDTH = 8192
+_UNSET = object()
 
 
 class Tracker:
@@ -574,13 +575,147 @@ class Tracker:
             options["image_size"] = ", ".join(map(repr, self._image_size))
         return explain(self._config, self._preset, options)
 
-    def reconfigure(self, **options: object) -> None:
-        """Not in v0.1.
+    def reconfigure(  # noqa: PLR0912, PLR0915
+        self,
+        config: Config | str | None = None,
+        *,
+        fps: float | None | object = _UNSET,  # noqa: RUF036
+        invalid: Invalid | object = _UNSET,
+        on_bad_time: OnBadTime | object = _UNSET,
+        include: Include | object = _UNSET,
+        image_size: tuple[float, float] | None | object = _UNSET,  # noqa: RUF036
+        **options: Any,  # noqa: ANN401
+    ) -> None:
+        """Change the config or tracker options between frames, keeping the tracks.
+
+        Args:
+            config: a new `Config`, a preset name, or ``None`` to keep the current config
+                and change its options.
+            fps: cannot be changed; passed at all it raises `ConfigError`.
+            invalid: ``"raise"`` or ``"drop"``, as in `Tracker`.
+            on_bad_time: ``"raise"`` or ``"skip"``, as in `Tracker`.
+            include: states returned besides confirmed, as in `Tracker`.
+            image_size: ``(width, height)`` or ``None`` to clear it.
+            **options: preset options, merged with those given before when the tracker
+                was built from a preset.
 
         Raises:
-            NotImplementedError: always.
+            ConfigError: an unknown preset or option, an invalid value, or a change that
+                needs a new tracker (a new motion model, replay while tracks exist, a
+                capacity below the live track count, or a larger history after
+                observations were evicted).
         """
-        raise NotImplementedError("reconfigure() comes in v0.2. Create a new Tracker instead")
+        if fps is not _UNSET:
+            raise ConfigError("fps cannot be changed by reconfigure(); create a new Tracker")
+        if (
+            config is None
+            and invalid is _UNSET
+            and on_bad_time is _UNSET
+            and include is _UNSET
+            and image_size is _UNSET
+            and not options
+        ):
+            return
+        new_config: Config
+        new_preset: str | None
+        new_preset_options: dict[str, Any] | None
+        if isinstance(config, Config):
+            if options:
+                raise ConfigError(
+                    f"option {next(iter(options))!r} needs a preset name. "
+                    "To change a Config, use dataclasses.replace"
+                )
+            new_config = config
+            new_preset = None
+            new_preset_options = None
+        elif isinstance(config, str):
+            new_config = _from_preset(config, options)
+            new_preset = config
+            new_preset_options = dict(options)
+        elif config is None:
+            if options:
+                if self._preset is None:
+                    raise ConfigError(
+                        "preset options need a tracker created from a preset name. "
+                        "Pass a new Config, for example dataclasses.replace(tracker.config, ...)"
+                    )
+                new_preset = self._preset
+                new_preset_options = {**(self._preset_options or {}), **options}
+                new_config = _from_preset(new_preset, new_preset_options)
+            else:
+                new_config = self._config
+                new_preset = self._preset
+                new_preset_options = self._preset_options
+        else:
+            raise ConfigError(f"config must be a Config, a preset name or None, got {config!r}")
+        if invalid is _UNSET:
+            new_invalid: Invalid = self._invalid
+        else:
+            if invalid not in ("raise", "drop"):
+                raise ConfigError(f"invalid must be 'raise' or 'drop', got {invalid!r}")
+            new_invalid = invalid
+        if on_bad_time is _UNSET:
+            new_on_bad_time: OnBadTime = self._on_bad_time
+        else:
+            if on_bad_time not in ("raise", "skip"):
+                raise ConfigError(f"on_bad_time must be 'raise' or 'skip', got {on_bad_time!r}")
+            new_on_bad_time = on_bad_time
+        if include is _UNSET:
+            new_include = self._include
+        else:
+            given = cast("Include | str", include)
+            states = (given,) if isinstance(given, str) else tuple(given)
+            if isinstance(given, str) or any(s not in ("tentative", "lost") for s in states):
+                raise ConfigError(
+                    "include must hold only 'tentative' and 'lost' (confirmed tracks are "
+                    f"always returned), got {include!r}"
+                )
+            new_include = tuple(s for s in _STATE_BITS if s in states)
+        if image_size is _UNSET:
+            new_image_size = self._image_size
+        elif image_size is None:
+            new_image_size = None
+        else:
+            new_image_size = _image_size(image_size)
+        if new_image_size is None and new_config.lifecycle.edge_margin > 0:
+            raise ConfigError(
+                f"edge_margin ({new_config.lifecycle.edge_margin}) needs the size of the frames. "
+                "Pass image_size=(width, height) to Tracker, or set edge_margin=0 (a preset "
+                "option, or Lifecycle.edge_margin) to treat lost tracks alike everywhere"
+            )
+        new_uses_appearance = uses_appearance(new_config)
+        from tracky import _state  # noqa: PLC0415 (not needed until a tracker is made)
+
+        meta = _state.encode_metadata(
+            new_config,
+            fps=self._fps,
+            invalid=new_invalid,
+            on_bad_time=new_on_bad_time,
+            include=new_include,
+            image_size=new_image_size,
+            preset=new_preset,
+            preset_options=new_preset_options,
+        )
+        arguments = _engine_arguments(
+            new_config,
+            new_include,
+            new_invalid,
+            new_on_bad_time,
+            image_size=new_image_size,
+            meta=meta,
+        )
+        try:
+            self._engine._reconfigure(**arguments)
+        except ValueError as error:
+            raise ConfigError(str(error)) from None
+        self._config = new_config
+        self._uses_appearance = new_uses_appearance
+        self._image_size = new_image_size
+        self._preset = new_preset
+        self._preset_options = new_preset_options
+        self._invalid = new_invalid
+        self._on_bad_time = new_on_bad_time
+        self._include = new_include
 
 
 def _from_preset(name: str, options: dict[str, Any]) -> Config:
@@ -651,16 +786,15 @@ def _class_override(
     )
 
 
-def _compile(
+def _engine_arguments(
     config: Config,
     include: tuple[str, ...],
     invalid: str,
     on_bad_time: str,
-    fps: float | None,
     *,
     image_size: tuple[float, float] | None,
     meta: bytes,
-) -> "_core._Engine":
+) -> dict[str, Any]:
     stages = []
     for stage in config.stages:
         terms = getattr(stage.similarity, "terms", (stage.similarity,))
@@ -683,41 +817,64 @@ def _compile(
             )
         )
     assert config.scores.new_track is not None
-    return _core._Engine(
-        strong=config.scores.strong,
-        weak=config.scores.weak,
-        new_track=config.scores.new_track,
-        strong_per_tenfold=config.scores.strong_per_tenfold,
-        new_track_per_tenfold=config.scores.new_track_per_tenfold,
-        motion=_motion(config),
-        replay_gaps=isinstance(config.motion, ConstantVelocity) and config.motion.replay_gaps,
-        stages=stages,
-        confirm_hits=config.lifecycle.confirm_hits,
-        max_unseen_s=config.lifecycle.max_unseen_s,
-        new_track_max_iou=config.lifecycle.new_track_max_iou,
-        max_tracks=config.lifecycle.max_tracks,
-        same_class=config.same_class,
-        include=sum(_STATE_BITS[s] for s in include),
-        drop_invalid=invalid == "drop",
-        skip_bad_time=on_bad_time == "skip",
-        fps=fps,
-        edge_margin=config.lifecycle.edge_margin,
-        edge_unseen_s=config.lifecycle.edge_unseen_s,
-        fade_s=config.lifecycle.fade_s,
-        fade_to=config.lifecycle.fade_to,
-        image_size=image_size,
-        appearance=(
+    return {
+        "strong": config.scores.strong,
+        "weak": config.scores.weak,
+        "new_track": config.scores.new_track,
+        "strong_per_tenfold": config.scores.strong_per_tenfold,
+        "new_track_per_tenfold": config.scores.new_track_per_tenfold,
+        "motion": _motion(config),
+        "replay_gaps": isinstance(config.motion, ConstantVelocity) and config.motion.replay_gaps,
+        "stages": stages,
+        "confirm_hits": config.lifecycle.confirm_hits,
+        "max_unseen_s": config.lifecycle.max_unseen_s,
+        "new_track_max_iou": config.lifecycle.new_track_max_iou,
+        "max_tracks": config.lifecycle.max_tracks,
+        "same_class": config.same_class,
+        "include": sum(_STATE_BITS[s] for s in include),
+        "drop_invalid": invalid == "drop",
+        "skip_bad_time": on_bad_time == "skip",
+        "edge_margin": config.lifecycle.edge_margin,
+        "edge_unseen_s": config.lifecycle.edge_unseen_s,
+        "fade_s": config.lifecycle.fade_s,
+        "fade_to": config.lifecycle.fade_to,
+        "image_size": image_size,
+        "appearance": (
             (config.appearance.keep, config.appearance.by_score)
             if uses_appearance(config)
             else None
         ),
-        per_class=[
+        "per_class": [
             _class_override(class_id, override)
-            for class_id, override in cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
+            for class_id, override in cast(
+                "tuple[tuple[int, ClassOverride], ...]", config.per_class
+            )
         ],
-        class_groups=[list(group) for group in config.class_groups],
+        "class_groups": [list(group) for group in config.class_groups],
+        "meta": meta,
+    }
+
+
+def _compile(
+    config: Config,
+    include: tuple[str, ...],
+    invalid: str,
+    on_bad_time: str,
+    fps: float | None,
+    *,
+    image_size: tuple[float, float] | None,
+    meta: bytes,
+) -> "_core._Engine":
+    arguments = _engine_arguments(
+        config,
+        include,
+        invalid,
+        on_bad_time,
+        image_size=image_size,
         meta=meta,
     )
+    arguments["fps"] = fps
+    return _core._Engine(**arguments)
 
 
 def _preference(

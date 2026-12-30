@@ -32,6 +32,16 @@ use history::{History, Replay};
 /// 100,000. A smaller detection is stored at this size.
 pub const MIN_SIZE: f32 = 0.01;
 
+/// Make room for `capacity` values without changing `values`. Used when the tracker's
+/// `max_tracks` changes.
+pub(super) fn fit_capacity<T>(values: &mut Vec<T>, capacity: usize) {
+    if values.capacity() < capacity {
+        values.reserve_exact(capacity - values.len());
+    } else if values.capacity() > capacity {
+        values.shrink_to(capacity);
+    }
+}
+
 /// Where a track is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -251,6 +261,62 @@ impl Tracks {
         self.memory.set_width(0);
     }
 
+    /// Change the capacity, history depth and replay storage after a live reconfigure.
+    /// The caller has checked that every compatible value fits.
+    ///
+    /// # Panics
+    ///
+    /// If `capacity` is smaller than the number of live tracks or is 0, or if replay is
+    /// requested without a history.
+    pub fn reconfigure(&mut self, capacity: usize, depth: usize, replay: bool) {
+        assert!(
+            capacity >= self.len() && capacity > 0 && u32::try_from(capacity).is_ok(),
+            "capacity must fit the live tracks and be between 1 and u32::MAX, got {capacity}"
+        );
+        assert!(!replay || depth > 0, "a replay needs the last observation");
+        self.capacity = capacity;
+        for c in [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h] {
+            for v in [
+                &mut c.pos,
+                &mut c.vel,
+                &mut c.p_pp,
+                &mut c.p_pv,
+                &mut c.p_vv,
+            ] {
+                fit_capacity(v, capacity);
+            }
+        }
+        fit_capacity(&mut self.id, capacity);
+        fit_capacity(&mut self.state, capacity);
+        fit_capacity(&mut self.score, capacity);
+        fit_capacity(&mut self.class_id, capacity);
+        fit_capacity(&mut self.det_index, capacity);
+        fit_capacity(&mut self.hits, capacity);
+        fit_capacity(&mut self.start_time, capacity);
+        fit_capacity(&mut self.last_seen, capacity);
+        if self.memory.dim() > 0 {
+            fit_capacity(&mut self.slot, capacity);
+        }
+        fit_capacity(&mut self.keep, capacity);
+        fit_capacity(&mut self.size_w, capacity);
+        fit_capacity(&mut self.size_h, capacity);
+        fit_capacity(&mut self.z_cx, capacity);
+        fit_capacity(&mut self.z_cy, capacity);
+        fit_capacity(&mut self.z_w, capacity);
+        fit_capacity(&mut self.z_h, capacity);
+        self.history.reconfigure(depth, capacity);
+        match (self.replay.is_some(), replay) {
+            (true, true) => {
+                if let Some(state) = &mut self.replay {
+                    state.fit_capacity(capacity);
+                }
+            }
+            (true, false) => self.replay = None,
+            (false, true) => self.replay = Some(Replay::new(capacity)),
+            (false, false) => {}
+        }
+    }
+
     /// The appearance memory of every track, one row each. A track without a vector has no
     /// row to read.
     #[must_use]
@@ -266,14 +332,22 @@ impl Tracks {
     ///
     /// # Panics
     ///
-    /// If there are tracks and `dim` differs from the width in use, or `dim` is 0.
+    /// If there are tracks and `dim` differs from a width already in use, or `dim` is 0.
     pub fn set_appearance_width(&mut self, dim: usize) {
         assert!(dim > 0, "appearance width must be at least 1");
+        if self.memory.dim() == dim {
+            if self.slot.len() < self.len() {
+                self.slot.resize(self.len(), NO_SLOT);
+            }
+            return;
+        }
         assert!(
-            self.memory.dim() == dim || self.is_empty(),
+            self.memory.dim() == 0 || self.is_empty(),
             "appearance width changed while tracks exist"
         );
         self.memory.set_width(dim);
+        self.slot.clear();
+        self.slot.resize(self.len(), NO_SLOT);
     }
 
     /// Store `f` as the memory of `row`, which must be a unit vector. The row takes a slot

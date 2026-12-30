@@ -186,6 +186,13 @@ pub enum Error {
     ClassGroupDuplicate { group: usize, class_id: i32 },
     /// A class ID that appears in more than one class group.
     ClassGroupOverlap { class_id: i32 },
+    /// A `reconfigure()` change that only a new tracker can make.
+    NeedsNewTracker {
+        /// The field that cannot change.
+        field: &'static str,
+        /// Why it cannot change on a live tracker.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -524,6 +531,9 @@ impl fmt::Display for Error {
             ),
             Self::ClassGroupOverlap { class_id } => {
                 write!(f, "class {class_id} appears in more than one class group")
+            }
+            Self::NeedsNewTracker { field, reason } => {
+                write!(f, "{field} needs a new tracker: {reason}")
             }
         }
     }

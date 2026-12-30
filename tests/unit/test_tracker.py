@@ -322,8 +322,6 @@ def test_config_must_be_a_config_or_name() -> None:
 
 def test_reserved_names() -> None:
     subject = tracker()
-    with pytest.raises(NotImplementedError, match=r"v0.2"):
-        subject.reconfigure(max_unseen_s=1)
     # `camera` and `embeddings` are arguments now (see test_camera.py, test_appearance.py).
     with pytest.raises(TypeError):
         subject.update(dets(), appearance=None)

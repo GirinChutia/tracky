@@ -8,7 +8,7 @@ use tracky_core::tracks::{Affine, TrackState, Tracks};
 use crate::camera::{self, CameraInput};
 use crate::error::Error;
 use crate::input::{Detections, EmbeddingInput, LARGEST_COORDINATE, MOST_WIDTH};
-use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Memory, Plan, dets, states};
+use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Memory, Plan, Spec, dets, states};
 use crate::stage::{Matcher, Sides};
 
 /// Absorbs the rounding of frame times in `f64`, in seconds.
@@ -144,6 +144,59 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// A configuration or compiled plan accepted by [`Engine::reconfigure`].
+pub trait ReconfigurePlan {
+    /// Check and resolve this value into a plan.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if a [`Spec`] is invalid.
+    fn resolve(self) -> Result<Plan, Error>;
+}
+
+impl ReconfigurePlan for &Spec {
+    fn resolve(self) -> Result<Plan, Error> {
+        Plan::new(self)
+    }
+}
+
+impl ReconfigurePlan for Spec {
+    fn resolve(self) -> Result<Plan, Error> {
+        Plan::new(&self)
+    }
+}
+
+impl ReconfigurePlan for Plan {
+    fn resolve(self) -> Result<Plan, Error> {
+        Ok(self)
+    }
+}
+
+impl ReconfigurePlan for &Plan {
+    fn resolve(self) -> Result<Plan, Error> {
+        Ok(self.clone())
+    }
+}
+
+/// Check the choices about input and output.
+fn check_options(options: Options) -> Result<(), Error> {
+    if options.include & !(states::TENTATIVE | states::LOST) != 0 {
+        return Err(Error::Include {
+            bits: options.include,
+        });
+    }
+    Ok(())
+}
+
+/// Which motion model a plan uses, ignoring its parameters.
+fn motion_kind(motion: CompiledMotion) -> u8 {
+    match motion {
+        CompiledMotion::Kalman => 0,
+        CompiledMotion::Average { .. } => 1,
+        CompiledMotion::Stationary => 2,
+    }
+}
+
 impl Engine {
     /// A new engine without tracks. Allocates room for `max_tracks`.
     ///
@@ -151,11 +204,7 @@ impl Engine {
     ///
     /// [`Error::Include`] if `options.include` asks for other states.
     pub fn new(plan: Plan, options: Options) -> Result<Self, Error> {
-        if options.include & !(states::TENTATIVE | states::LOST) != 0 {
-            return Err(Error::Include {
-                bits: options.include,
-            });
-        }
+        check_options(options)?;
         let tracks = Tracks::with_history(plan.lifecycle.max_tracks, plan.history, plan.replay);
         Ok(Self {
             plan,
@@ -181,6 +230,62 @@ impl Engine {
             shown: Vec::new(),
             out: Output::default(),
         })
+    }
+
+    /// Change the config and options of a live engine, keeping every track.
+    ///
+    /// Checks everything before changing anything, so on error the engine, its
+    /// plan and its tracks are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// An invalid `spec` or `options`, or an [`Error::NeedsNewTracker`] for a
+    /// change that cannot keep the live tracks.
+    pub fn reconfigure(
+        &mut self,
+        config: impl ReconfigurePlan,
+        options: Options,
+    ) -> Result<(), Error> {
+        let plan = config.resolve()?;
+        check_options(options)?;
+        if motion_kind(self.plan.motion) != motion_kind(plan.motion) {
+            return Err(Error::NeedsNewTracker {
+                field: "Config.motion",
+                reason: "the motion model cannot change while tracking",
+            });
+        }
+        if !self.plan.replay && plan.replay && !self.tracks.is_empty() {
+            return Err(Error::NeedsNewTracker {
+                field: "Config.motion.replay_gaps",
+                reason: "replay_gaps cannot be turned on while tracks exist",
+            });
+        }
+        if plan.lifecycle.max_tracks < self.tracks.len() {
+            return Err(Error::NeedsNewTracker {
+                field: "Lifecycle.max_tracks",
+                reason: "max_tracks cannot shrink below the number of live tracks",
+            });
+        }
+        let old_depth = self.plan.history;
+        let new_depth = plan.history;
+        if new_depth > old_depth
+            && !self.tracks.is_empty()
+            && (old_depth == 0
+                || (0..self.tracks.len())
+                    .any(|row| self.tracks.observations(row) as usize > old_depth))
+        {
+            return Err(Error::NeedsNewTracker {
+                field: "Plan.history",
+                reason: "history cannot grow once observations have been evicted",
+            });
+        }
+
+        self.tracks
+            .reconfigure(plan.lifecycle.max_tracks, plan.history, plan.replay);
+        self.plan = plan;
+        self.options = options;
+        self.clear_scratch();
+        Ok(())
     }
 
     /// The live tracks.
@@ -388,6 +493,9 @@ impl Engine {
         rows: usize,
     ) -> Result<(), Error> {
         if self.plan.memory.is_none() {
+            self.det_vectors.dim = 0;
+            self.det_vectors.present.clear();
+            self.det_vectors.values.clear();
             // Nothing reads them, so passing any is a mistake that is reported.
             return match input {
                 Some(_) => Err(Error::EmbeddingsUnused),
@@ -457,7 +565,7 @@ impl Engine {
         self.stats.frames += 1;
         self.stats.invalid_boxes += self.dets.dropped as u64;
         self.kept = None;
-        if self.det_vectors.dim > 0 {
+        if self.plan.memory.is_some() && self.det_vectors.dim > 0 {
             self.tracks.set_appearance_width(self.det_vectors.dim);
         }
         self.predict(time, camera);

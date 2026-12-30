@@ -257,6 +257,89 @@ fn stage(
     })
 }
 
+struct Built {
+    spec: Spec,
+    options: Options,
+    all_pairs: bool,
+}
+
+/// Build the checked plan inputs from the arguments of `_Engine` and `_reconfigure`.
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+fn build(
+    strong: f32,
+    weak: f32,
+    new_track: f32,
+    strong_per_tenfold: f32,
+    new_track_per_tenfold: f32,
+    motion: (i64, Vec<f32>),
+    replay_gaps: bool,
+    stages: Vec<StageTuple>,
+    confirm_hits: i64,
+    max_unseen_s: f64,
+    new_track_max_iou: f32,
+    max_tracks: i64,
+    edge_margin: f64,
+    edge_unseen_s: f64,
+    fade_s: f64,
+    fade_to: f32,
+    same_class: bool,
+    include: i64,
+    drop_invalid: bool,
+    skip_bad_time: bool,
+    image_size: Option<(f64, f64)>,
+    appearance: Option<(f32, bool)>,
+    per_class: Vec<ClassTuple>,
+    class_groups: Vec<Vec<i32>>,
+) -> PyResult<Built> {
+    // Kind 2 of a preference is the appearance bonus, and term 4 is Appearance.
+    let all_pairs = stages.iter().any(|stage| {
+        stage.2.iter().any(|&(kind, _)| kind == 4) || stage.5.iter().any(|&(kind, ..)| kind == 2)
+    });
+    let spec = Spec {
+        scores: ScoreLevels {
+            strong,
+            weak,
+            new_track,
+            strong_per_tenfold,
+            new_track_per_tenfold,
+        },
+        motion: self::motion(motion, replay_gaps)?,
+        stages: stages
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| stage(i, s))
+            .collect::<PyResult<_>>()?,
+        lifecycle: Lifecycle {
+            confirm_hits: integer(confirm_hits, "confirm_hits")?,
+            max_unseen_s,
+            new_track_max_iou,
+            max_tracks: integer(max_tracks, "max_tracks")?,
+            edge_margin,
+            edge_unseen_s,
+            fade_s,
+            fade_to,
+        },
+        same_class,
+        image_size,
+        memory: appearance.map(|(keep, by_score)| Memory { keep, by_score }),
+        per_class: per_class
+            .into_iter()
+            .map(class_override)
+            .collect::<PyResult<_>>()?,
+        class_groups,
+    };
+    let options = Options {
+        include: integer(include, "include")?,
+        drop_invalid,
+        skip_bad_time,
+    };
+    Ok(Built {
+        spec,
+        options,
+        all_pairs,
+    })
+}
+
 /// A track id and its appearance memory, if it has one.
 #[cfg(feature = "testing")]
 type MemoryRow<'py> = (i64, Option<Bound<'py, PyArray1<f32>>>);
@@ -268,9 +351,6 @@ pub struct PyEngine {
     stream: Mutex<Stream>,
     /// Frames per second, if frames are timed by counting them.
     fps: Option<f64>,
-    /// Whether a stage compares every pair of tracks and detections: the appearance
-    /// bonus and an `Appearance` stage do.
-    all_pairs: bool,
 }
 
 /// Everything that changes from frame to frame, behind one lock.
@@ -278,8 +358,11 @@ struct Stream {
     engine: Engine,
     /// Frames taken since the start or the last reset. Only used with `fps`.
     frame: u64,
-    /// The encoded JSON metadata saved with the state, fixed for this engine.
+    /// The encoded JSON metadata saved with the state.
     meta: Vec<u8>,
+    /// Whether a stage compares every pair of tracks and detections: the appearance
+    /// bonus and an `Appearance` stage do.
+    all_pairs: bool,
 }
 
 impl PyEngine {
@@ -335,49 +418,36 @@ impl PyEngine {
         class_groups: Vec<Vec<i32>>,
         meta: Option<Vec<u8>>,
     ) -> PyResult<Self> {
-        // Kind 2 of a preference is the appearance bonus, and term 4 is Appearance.
-        let all_pairs = stages.iter().any(|stage| {
-            stage.2.iter().any(|&(kind, _)| kind == 4)
-                || stage.5.iter().any(|&(kind, ..)| kind == 2)
-        });
-        let spec = Spec {
-            scores: ScoreLevels {
-                strong,
-                weak,
-                new_track,
-                strong_per_tenfold,
-                new_track_per_tenfold,
-            },
-            motion: self::motion(motion, replay_gaps)?,
-            stages: stages
-                .into_iter()
-                .enumerate()
-                .map(|(i, s)| stage(i, s))
-                .collect::<PyResult<_>>()?,
-            lifecycle: Lifecycle {
-                confirm_hits: integer(confirm_hits, "confirm_hits")?,
-                max_unseen_s,
-                new_track_max_iou,
-                max_tracks: integer(max_tracks, "max_tracks")?,
-                edge_margin,
-                edge_unseen_s,
-                fade_s,
-                fade_to,
-            },
+        let Built {
+            spec,
+            options,
+            all_pairs,
+        } = build(
+            strong,
+            weak,
+            new_track,
+            strong_per_tenfold,
+            new_track_per_tenfold,
+            motion,
+            replay_gaps,
+            stages,
+            confirm_hits,
+            max_unseen_s,
+            new_track_max_iou,
+            max_tracks,
+            edge_margin,
+            edge_unseen_s,
+            fade_s,
+            fade_to,
             same_class,
-            image_size,
-            memory: appearance.map(|(keep, by_score)| Memory { keep, by_score }),
-            per_class: per_class
-                .into_iter()
-                .map(class_override)
-                .collect::<PyResult<_>>()?,
-            class_groups,
-        };
-        let options = Options {
-            include: integer(include, "include")?,
+            include,
             drop_invalid,
             skip_bad_time,
-        };
+            image_size,
+            appearance,
+            per_class,
+            class_groups,
+        )?;
         let plan = Plan::new(&spec).map_err(value_error)?;
         let engine = Engine::new(plan, options).map_err(value_error)?;
         Ok(Self {
@@ -385,10 +455,85 @@ impl PyEngine {
                 engine,
                 frame: 0,
                 meta: meta.unwrap_or_default(),
+                all_pairs,
             }),
             fps,
-            all_pairs,
         })
+    }
+
+    /// Replace the live engine's plan, options and metadata, keeping the tracks.
+    #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
+        motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
+        edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
+        skip_bad_time, image_size=None, appearance=None, per_class=Vec::new(),
+        class_groups=Vec::new(), meta))]
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+    fn _reconfigure(
+        &self,
+        strong: f32,
+        weak: f32,
+        new_track: f32,
+        strong_per_tenfold: f32,
+        new_track_per_tenfold: f32,
+        motion: (i64, Vec<f32>),
+        replay_gaps: bool,
+        stages: Vec<StageTuple>,
+        confirm_hits: i64,
+        max_unseen_s: f64,
+        new_track_max_iou: f32,
+        max_tracks: i64,
+        edge_margin: f64,
+        edge_unseen_s: f64,
+        fade_s: f64,
+        fade_to: f32,
+        same_class: bool,
+        include: i64,
+        drop_invalid: bool,
+        skip_bad_time: bool,
+        image_size: Option<(f64, f64)>,
+        appearance: Option<(f32, bool)>,
+        per_class: Vec<ClassTuple>,
+        class_groups: Vec<Vec<i32>>,
+        meta: Vec<u8>,
+    ) -> PyResult<()> {
+        let Built {
+            spec,
+            options,
+            all_pairs,
+        } = build(
+            strong,
+            weak,
+            new_track,
+            strong_per_tenfold,
+            new_track_per_tenfold,
+            motion,
+            replay_gaps,
+            stages,
+            confirm_hits,
+            max_unseen_s,
+            new_track_max_iou,
+            max_tracks,
+            edge_margin,
+            edge_unseen_s,
+            fade_s,
+            fade_to,
+            same_class,
+            include,
+            drop_invalid,
+            skip_bad_time,
+            image_size,
+            appearance,
+            per_class,
+            class_groups,
+        )?;
+        let mut stream = self.lock()?;
+        stream
+            .engine
+            .reconfigure(&spec, options)
+            .map_err(value_error)?;
+        stream.meta = meta;
+        stream.all_pairs = all_pairs;
+        Ok(())
     }
 
     /// Track one frame of `[N, 6]` detections at `time` seconds, which must be
@@ -425,6 +570,7 @@ impl PyEngine {
             engine,
             frame: count,
             meta: _,
+            all_pairs,
         } = &mut *stream;
         // Counted under the lock, so that every frame gets its own time.
         let time = match (time, self.fps) {
@@ -505,7 +651,7 @@ impl PyEngine {
         // cost more than the frame. Large appearance work releases it too.
         let detach = size >= DETACH_FROM
             || size.saturating_mul(width) >= DETACH_NUMBERS
-            || (self.all_pairs
+            || (*all_pairs
                 && tracks.saturating_mul(dets_count).saturating_mul(width) >= DETACH_PAIRS);
         let out = if detach {
             py.detach(|| frame.run())

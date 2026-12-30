@@ -73,6 +73,72 @@ class _Engine:
         class_groups: list[list[int]] = ...,
         meta: bytes | None = None,
     ) -> None: ...
+    def _reconfigure(
+        self,
+        *,
+        strong: float,
+        weak: float,
+        new_track: float,
+        strong_per_tenfold: float,
+        new_track_per_tenfold: float,
+        # 0 ConstantVelocity: [position, velocity, detection, start position,
+        #   start velocity noise]
+        # 1 AverageVelocity: [steps]
+        # 2 Stationary: []
+        motion: tuple[int, list[float]],
+        replay_gaps: bool,  # only with motion 0
+        # (detection bits, track state bits, terms, min_similarity,
+        # min_similarity_per_tenfold, prefer). Terms are (0, buffer) IoU predicted,
+        # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI, (4, 0.0) Appearance,
+        # (5, 0.0) HeightOverlap.
+        # prefer holds (kind, a, b, c): 0 Direction (per_radian, steps, min_shift),
+        # 1 AppearanceFloor (max_distance, min_iou, 0), 2 AppearanceBonus
+        # (weight, boost, 0), 3 Confidence (weight, 0, 0), 4 Shape (weight, 0, 0),
+        # 5 Mahalanobis (weight, 0, 0). At most one of each kind.
+        stages: list[
+            tuple[
+                int,
+                int,
+                list[tuple[int, float]],
+                float,
+                float,
+                list[tuple[int, float, float, float]],
+            ]
+        ],
+        confirm_hits: int,
+        max_unseen_s: float,
+        new_track_max_iou: float,
+        max_tracks: int,
+        edge_margin: float,
+        edge_unseen_s: float,
+        fade_s: float,
+        fade_to: float,
+        same_class: bool,
+        include: int,
+        drop_invalid: bool,
+        skip_bad_time: bool,
+        image_size: tuple[float, float] | None = None,
+        # (keep, by_score) of the appearance memory; None if no stage uses appearance.
+        appearance: tuple[float, bool] | None = None,
+        # (class_id, strong, weak, new_track, confirm_hits, max_unseen_s, edge_unseen_s,
+        # fade_s, fade_to, new_track_max_iou), with None where a field is not overridden.
+        per_class: list[
+            tuple[
+                int,
+                float | None,
+                float | None,
+                float | None,
+                int | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+            ]
+        ] = ...,
+        class_groups: list[list[int]] = ...,
+        meta: bytes,
+    ) -> None: ...
     def update(
         self,
         dets: npt.NDArray[np.float32],

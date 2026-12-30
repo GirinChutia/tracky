@@ -149,7 +149,7 @@ impl Tracks {
         capacity: usize,
         depth: usize,
         replay: bool,
-        appearance: bool,
+        _appearance: bool,
     ) -> Result<Self, StateError> {
         let stored_capacity = reader.u32()? as usize;
         if stored_capacity != capacity {
@@ -244,11 +244,6 @@ impl Tracks {
             return Err(StateError::new(format!(
                 "invalid state: appearance width {dim} is above 8192"
             )));
-        }
-        if dim > 0 && !appearance {
-            return Err(StateError::new(
-                "invalid state: appearance vectors without an appearance memory",
-            ));
         }
         let slot_count = reader.u32()? as usize;
         if dim == 0 && slot_count != 0 {
