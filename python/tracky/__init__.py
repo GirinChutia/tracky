@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Never
 
 from tracky import presets
 from tracky._core import __version__
+from tracky.calibrate import calibrate
 from tracky.camera import CameraMotion
 from tracky.config import (
     BBSI,
@@ -65,6 +66,7 @@ __all__ = [
     "Tracks",
     "__version__",
     "boosttrack",
+    "calibrate",
     "hybridsort",
     "presets",
     "tracktrack",
@@ -74,6 +76,6 @@ __all__ = [
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> Never:
-        if name in ("Custom", "calibrate"):
+        if name == "Custom":
             raise AttributeError(f"tracky.{name} comes in v0.2")
         raise AttributeError(f"module 'tracky' has no attribute {name!r}")
