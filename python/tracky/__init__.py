@@ -4,8 +4,8 @@
 x1, y1, x2, y2, score, class.
 """
 
+from tracky import cache, presets
 from tracky import eval as _eval
-from tracky import presets
 from tracky._core import __version__
 from tracky.calibrate import calibrate
 from tracky.camera import CameraMotion
@@ -73,6 +73,7 @@ __all__ = [
     "Tracks",
     "__version__",
     "boosttrack",
+    "cache",
     "calibrate",
     "eval",
     "evaluate",
