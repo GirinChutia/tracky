@@ -209,6 +209,25 @@ pub enum Error {
         /// Why it cannot change on a live tracker.
         reason: &'static str,
     },
+    /// A stream pool was asked for no worker threads.
+    Workers,
+    /// A stream with this id is already in the pool.
+    DuplicateStream {
+        /// The stream id that was given twice.
+        id: String,
+    },
+    /// The pool has no stream with this id.
+    UnknownStream {
+        /// The stream id that is not in the pool.
+        id: String,
+    },
+    /// A stream pool worker thread could not be started.
+    Spawn {
+        /// Why the thread could not be started.
+        message: String,
+    },
+    /// The stream pool was shut down before a frame finished.
+    PoolClosed,
 }
 
 impl fmt::Display for Error {
@@ -563,6 +582,19 @@ impl fmt::Display for Error {
             ),
             Self::NeedsNewTracker { field, reason } => {
                 write!(f, "{field} needs a new tracker: {reason}")
+            }
+            Self::Workers => f.write_str("StreamPool needs at least 1 worker, got 0"),
+            Self::DuplicateStream { ref id } => {
+                write!(f, "stream pool already has a stream named {id:?}")
+            }
+            Self::UnknownStream { ref id } => {
+                write!(f, "stream pool has no stream named {id:?}")
+            }
+            Self::Spawn { ref message } => {
+                write!(f, "could not start a stream pool worker thread: {message}")
+            }
+            Self::PoolClosed => {
+                f.write_str("the stream pool was shut down before this frame finished")
             }
         }
     }

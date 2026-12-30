@@ -32,6 +32,7 @@ from tracky.config import (
     Shape,
     Stationary,
 )
+from tracky.pool import StreamPool
 from tracky.presets import boosttrack, hybridsort, tracktrack
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
@@ -61,6 +62,7 @@ __all__ = [
     "Shape",
     "Stationary",
     "Stats",
+    "StreamPool",
     "Track",
     "Tracker",
     "Tracks",

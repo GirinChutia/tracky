@@ -1,0 +1,339 @@
+"""The multi-camera stream pool: FIFO order, parallelism, determinism and lifecycle."""
+
+# The tests deliberately pass wrong types and dynamic options.
+# ruff: noqa: ANN401
+
+import threading
+from concurrent.futures import Future
+from typing import Any
+
+import numpy as np
+import pytest
+
+from tracky import (
+    Config,
+    ConfigError,
+    Custom,
+    IoU,
+    Match,
+    ScoreLevels,
+    StreamPool,
+    Tracker,
+    Tracks,
+)
+
+FIELDS = (
+    "ids",
+    "boxes",
+    "scores",
+    "class_ids",
+    "det_index",
+    "states",
+    "age_s",
+    "unseen_s",
+)
+
+PAN = [[1, 0, -20], [0, 1, 5]]
+ZOOM = [[1.02, 0, 1], [0, 1.02, -1]]
+
+
+def same(left: Tracks, right: Tracks) -> None:
+    for name in FIELDS:
+        a = getattr(left, name)
+        b = getattr(right, name)
+        assert a.dtype == b.dtype, name
+        assert np.array_equal(a, b), name
+        assert a.tobytes() == b.tobytes(), name
+
+
+def frame(seed: int, index: int, objects: int) -> np.ndarray:
+    rng = np.random.default_rng(seed * 1000 + index)
+    rows: list[list[float]] = []
+    for k in range(objects):
+        if rng.random() < 0.12:
+            continue
+        x = 20.0 + 35.0 * k + (2.0 + 0.3 * (k % 3)) * index + rng.normal(0, 0.5)
+        y = 15.0 + 10.0 * (k % 5) + 0.5 * index + rng.normal(0, 0.4)
+        rows.append(
+            [
+                x,
+                y,
+                x + 24.0,
+                y + 36.0,
+                float(rng.uniform(0.05, 1.0)),
+                float(k % 2),
+            ]
+        )
+    for _ in range(index % 3):
+        rows.append([rng.uniform(0, 400), rng.uniform(0, 300), 30.0, 50.0, 0.2, 1.0])
+        rows[-1][2] += rows[-1][0]
+        rows[-1][3] += rows[-1][1]
+    if not rows:
+        return np.zeros((0, 6), dtype=np.float32)
+    return np.array(rows, dtype=np.float32)
+
+
+def embeddings(rows: int, seed: int, index: int, dim: int = 4) -> np.ndarray:
+    if rows == 0:
+        return np.zeros((0, dim), dtype=np.float32)
+    values = np.empty((rows, dim), dtype=np.float32)
+    for row in range(rows):
+        for column in range(dim):
+            values[row, column] = 1.0 + ((row * 3 + column * 5 + seed + index) % 9) / 3.0
+    return values
+
+
+def sample_trackers() -> dict[str, Tracker]:
+    return {
+        "cam-0": Tracker("bytetrack"),
+        "cam-1": Tracker("botsort"),
+        "cam-2": Tracker("deepocsort"),
+        "cam-3": Tracker("botsort", appearance=True),
+    }
+
+
+def add_sample_streams(pool: StreamPool) -> None:
+    pool.add("cam-0", "bytetrack")
+    pool.add("cam-1", "botsort")
+    pool.add("cam-2", "deepocsort")
+    pool.add("cam-3", "botsort", appearance=True)
+
+
+def test_multi_camera_pool_matches_standalone_for_one_and_four_workers() -> None:
+    rates = {"cam-0": 30.0, "cam-1": 20.0, "cam-2": 15.0, "cam-3": 10.0}
+    uses_appearance = {"cam-2", "cam-3"}
+    frames: dict[str, list[np.ndarray]] = {}
+    cameras: dict[str, list[np.ndarray | None]] = {}
+    embeddings_by_camera: dict[str, list[np.ndarray | None]] = {}
+    for index, camera_id in enumerate(rates):
+        frames[camera_id] = [frame(11 + index, f, 5 + index) for f in range(50)]
+        cameras[camera_id] = [
+            PAN
+            if camera_id == "cam-1" and f % 7 == 3
+            else ZOOM
+            if camera_id == "cam-3" and f % 5 == 2
+            else None
+            for f in range(50)
+        ]
+        if camera_id in uses_appearance:
+            embeddings_by_camera[camera_id] = [
+                embeddings(len(frames[camera_id][f]), 13 + index, f) for f in range(50)
+            ]
+        else:
+            embeddings_by_camera[camera_id] = [None] * 50
+
+    # Standalone expected outputs, one tracker per camera, in its own frame order.
+    expected: dict[str, list[Tracks]] = {}
+    expected_stats: dict[str, Any] = {}
+    for camera_id, tracker in sample_trackers().items():
+        outputs = []
+        dt = 1.0 / rates[camera_id]
+        for f, dets in enumerate(frames[camera_id]):
+            outputs.append(
+                tracker.update(
+                    dets,
+                    timestamp=f * dt,
+                    camera=cameras[camera_id][f],
+                    embeddings=embeddings_by_camera[camera_id][f],
+                )
+            )
+        expected[camera_id] = outputs
+        expected_stats[camera_id] = tracker.stats
+
+    # Interleaved arrival order, as if cameras streamed at their marked rates.
+    events = [(f / rates[camera_id], camera_id, f) for camera_id in rates for f in range(50)]
+    events.sort()
+
+    for workers in (1, 4):
+        with StreamPool(workers=workers) as pool:
+            add_sample_streams(pool)
+            futures: dict[str, list[Future[Tracks]]] = {camera_id: [] for camera_id in rates}
+            for _, camera_id, f in events:
+                futures[camera_id].append(
+                    pool.submit(
+                        camera_id,
+                        frames[camera_id][f],
+                        timestamp=f / rates[camera_id],
+                        camera=cameras[camera_id][f],
+                        embeddings=embeddings_by_camera[camera_id][f],
+                    )
+                )
+            for camera_id in rates:
+                for f, future in enumerate(futures[camera_id]):
+                    result = future.result()
+                    same(result, expected[camera_id][f])
+                removed = pool.remove(camera_id)
+                assert removed.stats == expected_stats[camera_id]
+                assert camera_id not in pool
+            assert len(pool) == 0
+            assert pool.streams == ()
+
+
+def test_fast_camera_does_not_wait_for_slow_callback() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_callback(tracks: Any, dets: Any, pairs: Any) -> Any:
+        entered.set()
+        assert release.wait(timeout=5.0)
+        return np.ones(len(pairs), dtype=np.float32)
+
+    slow_config = Config(
+        scores=ScoreLevels(strong=0.5, weak=0.5),
+        stages=[Match(similarity=IoU() * Custom(slow_callback), min_similarity=0.2)],
+    )
+    slow_tracker = Tracker(slow_config, fps=30)
+    box_a = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    box_b = np.array([[1, 0, 11, 10, 0.9, 0]], dtype=np.float32)
+
+    with StreamPool(workers=2, fps=30) as pool:
+        pool.add("slow", slow_tracker)
+        pool.add("fast", "bytetrack")
+        # The first slow frame starts a track; the second enters the callback.
+        pool.submit("slow", box_a).result()
+        slow_future = pool.submit("slow", box_b)
+        try:
+            assert entered.wait(timeout=5.0)
+            fast_future = pool.submit("fast", box_a)
+            fast_result = fast_future.result(timeout=5.0)
+            assert fast_result.ids.tolist() == [1]
+            assert not slow_future.done()
+            release.set()
+            slow_result = slow_future.result(timeout=5.0)
+            assert slow_result.ids.tolist() == [1]
+        finally:
+            release.set()
+
+
+def test_same_stream_burst_keeps_fifo_order_and_never_collides() -> None:
+    frames = [frame(7, f, 6) for f in range(120)]
+    standalone = Tracker("bytetrack", fps=30)
+    expected = [standalone.update(dets) for dets in frames]
+    with StreamPool("bytetrack", workers=4, fps=30) as pool:
+        pool.add("cam")
+        futures = [pool.submit("cam", dets) for dets in frames]
+        for f, future in enumerate(futures):
+            same(future.result(), expected[f])
+        removed = pool.remove("cam")
+        assert removed.stats == standalone.stats
+
+
+def test_errors_in_one_frame_do_not_break_the_stream_or_pool() -> None:
+    good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    moved = np.array([[1, 0, 11, 10, 0.9, 0]], dtype=np.float32)
+    bad = np.array([[0, 0, 0, 0, 0.9, 0]], dtype=np.float32)
+    with StreamPool("bytetrack", workers=2) as pool:
+        pool.add("cam")
+        pool.add("other")
+        assert pool.submit("cam", good, timestamp=0.0).result().ids.tolist() == [1]
+        with pytest.raises(ValueError, match="not a valid box"):
+            pool.submit("cam", bad, timestamp=0.1).result()
+        with pytest.raises(ValueError, match="not after the previous frame"):
+            pool.submit("cam", moved, timestamp=0.0).result()
+        assert pool.submit("cam", moved, timestamp=0.1).result().ids.tolist() == [1]
+        assert pool.submit("other", good, timestamp=0.0).result().ids.tolist() == [1]
+
+
+def test_add_remove_tracker_streams_and_defaults() -> None:
+    pool = StreamPool("bytetrack", workers=2, strong_score=0.5)
+    try:
+        assert len(pool) == 0
+        assert pool.streams == ()
+        assert "cam" not in pool
+        with pytest.raises(KeyError):
+            pool.tracker("cam")
+        with pytest.raises(KeyError):
+            pool.remove("cam")
+        with pytest.raises(KeyError):
+            pool.submit("cam", np.zeros((0, 6), np.float32), timestamp=0.0)
+
+        pool.add("b")
+        pool.add("a", "bytetrack", strong_score=0.7)
+        assert pool.streams == ("a", "b")
+        assert len(pool) == 2
+        assert "a" in pool
+        assert "missing" not in pool
+        assert 3 not in pool
+        assert pool.tracker("a").config.scores.strong == 0.7
+        assert pool.tracker("b").config.scores.strong == 0.5
+
+        own = Tracker("ocsort")
+        pool.add("c", own)
+        assert pool.tracker("c") is own
+        with pytest.raises(ValueError, match="already in the pool"):
+            pool.add("a")
+
+        # Queued frames finish before remove returns the tracker.
+        good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+        first = pool.submit("b", good, timestamp=0.0)
+        second = pool.submit("b", good, timestamp=0.1)
+        removed = pool.remove("b")
+        assert removed is not own
+        assert first.result().ids.tolist() == [1]
+        assert second.result().ids.tolist() == [1]
+        assert "b" not in pool
+    finally:
+        pool.close()
+
+
+def test_pool_without_default_config_needs_per_stream_config() -> None:
+    with StreamPool(workers=1) as pool:
+        with pytest.raises(ValueError, match="config"):
+            pool.add("cam")
+        with pytest.raises(ConfigError):
+            pool.add("bad", "not-a-preset")
+        owned = Tracker("bytetrack")
+        pool.add("cam", owned)
+        assert pool.tracker("cam") is owned
+        with pytest.raises(ValueError, match="override"):
+            pool.add("other", Tracker("bytetrack"), strong_score=0.5)
+    # Explicit close and submitting afterwards.
+    pool = StreamPool("bytetrack", workers=2)
+    pool.add("cam")
+    good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    pending = pool.submit("cam", good, timestamp=0.0)
+    pool.close()
+    assert pending.result().ids.tolist() == [1]
+    with pytest.raises(RuntimeError, match="closed"):
+        pool.submit("cam", good, timestamp=1.0)
+    with pytest.raises(RuntimeError, match="closed"):
+        pool.add("other")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"workers": 0}, "workers must be at least 1"),
+        ({"workers": -2}, "workers must be at least 1"),
+        ({"workers": True}, "workers must be a whole number"),
+        ({"workers": 1.5}, "workers must be a whole number"),
+        ({"workers": "2"}, "workers must be a whole number"),
+        ({"fps": 0}, "fps must be above 0"),
+        ({"fps": -1}, "fps must be"),
+        ({"invalid": "ignore"}, "invalid must be"),
+        ({"on_bad_time": "ignore"}, "on_bad_time must be"),
+        ({"include": ("confirmed",)}, "include must hold only"),
+        ({"image_size": (640,)}, "image_size must be"),
+    ],
+)
+def test_bad_pool_options(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        StreamPool("bytetrack", **kwargs)
+
+
+def test_context_manager_and_as_completed() -> None:
+    frames = [frame(21, f, 4) for f in range(12)]
+    expected_tracker = Tracker("bytetrack", fps=30)
+    expected = [expected_tracker.update(dets) for dets in frames]
+    with StreamPool("bytetrack", workers=2, fps=30) as pool:
+        pool.add("a")
+        pool.add("b")
+        futures = {pool.submit("a", dets) for dets in frames}
+        done = list(pool.as_completed(futures))
+        assert len(done) == len(frames)
+        by_result = {id(f.result()): f for f in done}
+        assert len(by_result) == len(frames)
+        # Each stream's own order matches its standalone tracker.
+        ordered = [pool.submit("b", dets) for dets in frames]
+        for f, future in enumerate(ordered):
+            same(future.result(), expected[f])

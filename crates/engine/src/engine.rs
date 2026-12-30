@@ -47,7 +47,7 @@ pub struct Stats {
 }
 
 /// The tracks reported for one frame, one entry per field, in id order.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Output {
     /// Track ids, from 1.
     pub ids: Vec<i64>,
