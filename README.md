@@ -77,7 +77,11 @@ camera motion compensation: `CameraMotion` measures the motion, and `camera=` ap
 `update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)`,
 `hybridsort(appearance=True)`, `boosttrack(appearance=True)`, `tracktrack(appearance=True)` and
 `deepocsort`, which choose among overlapping boxes. `Appearance()` matches by looks alone with no box overlap,
-and `tracky(reid=True)` uses it to find a lost person again elsewhere. `tracky.reid` supplies crops and
+and `tracky(reid=True)` uses it to find a lost person again elsewhere. Selective ReID
+(`update(..., image=..., embedder=...)`, also in `StreamPool`) calls your embedder only
+for ambiguous or stale detections: `AppearanceMemory.refresh_s` (default 1.0 s, preset
+option `appearance_refresh_s`) sets how long a stored look stays fresh, and
+`Stats.embedder_calls` / `Stats.embedded_boxes` report the calls and boxes. `tracky.reid` supplies crops and
 `OnnxEmbedder` for an ONNX model (extra `tracky[onnx]`); no model weights are included. See
 [Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md).
 

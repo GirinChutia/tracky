@@ -10,11 +10,13 @@ detections by looks alone, wherever their boxes are.
 
 This guide is for you if you have a detector and want the ids to survive people
 crossing, or to find a lost person again elsewhere with `tracky(reid=True)`. It covers
-`tracky.reid`, which turns crops into embeddings, and passing them to
-`Tracker.update(..., embeddings=...)`. [Configuration](config.md#appearance)
+`tracky.reid`, which turns crops into embeddings, passing them to
+`Tracker.update(..., embeddings=...)`, and letting the tracker call your embedder only
+when it needs an embedding (selective ReID). [Configuration](config.md#appearance)
 covers what the tracker does with them, and the reasons are in
-[the appearance decision](decisions/0005-appearance.md) and
-[the re-identification decision](decisions/0007-appearance-only-reid.md).
+[the appearance decision](decisions/0005-appearance.md),
+[the re-identification decision](decisions/0007-appearance-only-reid.md) and
+[the selective ReID decision](decisions/0009-selective-reid.md).
 
 tracky ships no model weights and downloads none. You bring a model.
 
@@ -97,6 +99,60 @@ For re-identification, use `Tracker("tracky", fps=30, reid=True)` instead. It ad
 final stage matching lost tracks to strong detections by `Appearance` similarity, with
 no overlap needed. The same `embeddings=` loop applies, and `reid_min_similarity`
 (default 0.75) sets the cosine a match must exceed.
+
+## Selective ReID
+
+Instead of embedding every strong detection yourself, you can pass the frame and your
+embedder to `Tracker.update`:
+
+```python
+# Not run here: needs a model file that you supply.
+embedder = reid.OnnxEmbedder("model.onnx")
+tracker = Tracker("tracky", fps=30, reid=True)
+for frame in video:
+    dets = detect(frame)
+    tracks = tracker.update(dets, image=frame, embedder=embedder)
+```
+
+`embedder(image, boxes)` receives the image unchanged and a `float32 [K, 4]` array of
+`x1, y1, x2, y2` boxes for only the detections the tracker selected, in input order. It
+returns `[K, D]` embeddings, which the tracker scales to length 1 as usual. Do not pass
+`embeddings=` in the same call: `image=` and `embedder=` are used together and replace
+`embeddings=`. The same two arguments work in `StreamPool.submit(...)` and
+`StreamPool.update(...)`. `OnnxEmbedder` has this signature, or you can pass any callable
+with it.
+
+Only strong detections are selected, after camera motion, prediction and the score
+split. A detection is embedded when it is spatially ambiguous (it overlaps two or more
+tracks, or its one overlapping track is overlapped by two or more kept detections; weak
+detections count in that overlap test but are never embedded), overlaps a lost track,
+overlaps no track but is above `new_track` or an `Appearance` stage could match, or
+overlaps one non-lost track whose memory is missing or stale. With
+`geometry="oriented"`, overlap and the boxes passed to the embedder use the tight cached
+axis-aligned bounding box `[x1, y1, x2, y2]`. The exact rule is in
+[decision 0009](decisions/0009-selective-reid.md).
+
+`AppearanceMemory.refresh_s` decides when a stored appearance is stale. It defaults to
+`1.0` second: with one overlapping track, a strong detection is embedded again only when
+`now - last_embedded > refresh_s`. `0` embeds on every selected frame. It is a config
+field, and on presets that use appearance it is `appearance_refresh_s=`, for example
+`Tracker("tracky", fps=30, reid=True, appearance_refresh_s=0.5)`; on `tracky` it also
+works with `reid=True` alone. Configs use schema 4, and schema 3 and older files load
+with the default `1.0`; see [Configuration](config.md#save-and-load).
+
+`tracker.stats.embedder_calls` is the number of times the embedder was called and
+`tracker.stats.embedded_boxes` is the number of boxes it embedded. Both stay after
+`reset()` and are included in saved state (`TRKYSTAT` format version 2). When no
+detections are selected the embedder is not called. If the embedder raises or returns
+something invalid, the whole frame is rolled back and the original error is raised.
+
+With `refresh_s=1.0` and 128-number embeddings, `python -m benchmarks.selective_reid` on
+its uncrowded scene made 96.7% fewer embedder calls than embedding every strong detection
+(5 calls and 30 boxes against 150 calls and 900 boxes), with HOTA unchanged at 0.9609 on
+both `tracky(reid=True)` and `botsort(appearance=True)`. On the crowded scene, reported
+separately, it reported 0.0% fewer frame calls (150 against 150) but 7.15% fewer boxes
+(6,922 against 7,455), also with HOTA unchanged (0.7871 and 0.7852); see
+[decision 0009](decisions/0009-selective-reid.md) for both tables.
 
 ## A stand-in embedder
 

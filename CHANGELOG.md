@@ -3,6 +3,28 @@
 Until 1.0, a new minor version (0.x) may change names, settings and defaults. Such
 changes are listed here.
 
+## 0.4.0
+
+Selective ReID.
+
+- `Tracker.update(dets, image=frame, embedder=embedder)` and `StreamPool.submit(...,
+  image=..., embedder=...)` / `update` call your embedder only for the strong detections
+  selective ReID selects: ambiguous boxes (overlapping two or more tracks, or one
+  overlapping track with two or more kept detections), boxes overlapping a lost track,
+  unmatched boxes that can start a track or match an `Appearance` stage, and uniquely
+  overlapping non-lost tracks with missing or stale memory. The embedder gets
+  `float32 [K, 4]` boxes and returns `[K, D]`, with at most one call per frame. Oriented
+  boxes use their tight cached AABB `[x1, y1, x2, y2]`. An error from the embedder rolls
+  the whole frame back, and `embeddings=` and motion-only trackers take the unchanged path
+  with no overhead.
+- `AppearanceMemory.refresh_s` (default 1.0 second, finite and 0 or more) and
+  `appearance_refresh_s` on the appearance presets (`botsort`, `tracky`, `deepocsort`,
+  `hybridsort`, `boosttrack`, `tracktrack`). Stored appearances are refreshed when
+  `now - last_embedded > refresh_s`. Configs use schema 4; schema 3 and older files load
+  with the default. `Stats.embedder_calls` and `Stats.embedded_boxes` count embedder work,
+  and saved tracker state uses `TRKYSTAT` format version 2. See
+  `docs/decisions/0009-selective-reid.md`.
+
 ## 0.3.0
 
 Oriented boxes.

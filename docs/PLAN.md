@@ -322,10 +322,12 @@ Each milestone starts only after the previous one passes its gate.
 - [x] Embedder interface, with one ONNX Runtime embedder as an extra
 - [x] Presets: `botsort` with appearance, `deepocsort`
 - [x] Presets: `hybridsort`, `boosttrack`, `tracktrack`
-- [ ] Selective ReID: run the model only for ambiguous matches, with a refresh rule so stored appearances don't go stale
+- [x] Selective ReID: run the model only for ambiguous matches, with a refresh rule so stored appearances don't go stale
 - [x] Our own occlusion preset
 
 **Gate:** selective ReID halves model calls with less than 0.5 HOTA loss. Report crowded scenes separately, because that is where it saves least.
+
+**Gate status (2026-12-30):** passed. `python -m benchmarks.selective_reid` with `refresh_s = 1.0` and `D = 128`: on the uncrowded scene, 96.7% fewer embedder calls (5 vs 150 calls; 30 vs 900 embedded boxes), HOTA delta `+0.0000` (`0.9609` vs `0.9609`) for both `tracky(reid=True)` and `botsort(appearance=True)`. On the crowded scene, reported separately: 0.0% frame-call reduction (150 vs 150 frames), 7.15% fewer embedded boxes (6,922 vs 7,455), HOTA delta `+0.0000` (`0.7871` vs `0.7871` for `tracky(reid=True)`, `0.7852` vs `0.7852` for `botsort(appearance=True)`).
 
 ### M6: Tools, release v0.5
 - [ ] Our own HOTA, CLEAR and IDF1 evaluator

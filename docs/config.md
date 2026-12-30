@@ -17,7 +17,9 @@ import tracky
 1. The tracker checks your input and the time. A rejected frame changes nothing.
 2. The [motion model](#motion-models) says where each track is now. By default it
    keeps moving and resizing at the same speed.
-3. It sorts detections by score into **strong**, **weak** and **ignored**.
+3. It sorts detections by score into **strong**, **weak** and **ignored**. When an
+   embedder is given, it next chooses which strong detections need an embedding (see
+   [Selective ReID](#selective-reid)).
 4. It runs the **match stages** in order. A stage compares the tracks' boxes with
    detections and picks pairs, one detection per track, so that the total
    similarity is as high as possible. The next stage only sees what is left over.
@@ -174,6 +176,7 @@ settings released by the ByteTrack authors.
 | `appearance_distance` | 0.25 | 0 to 2 | paper, Eq. 12: a pair counts for appearance below this cosine distance |
 | `appearance_min_iou` | 0.5 | 0 to below 1 | paper, Eq. 13: and only above this similarity |
 | `appearance_keep` | 0.9 | 0 to 1 | paper: the weight of a track's old embedding against a new one |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 
 The `appearance_` options have no effect without `appearance=True`, and passing one
 with another value is an error.
@@ -212,6 +215,7 @@ the predicted box; see [decision 0007](decisions/0007-appearance-only-reid.md).
 | `same_class` | `True` | `True`, `False` | ours |
 | `appearance`, `appearance_distance`, `appearance_min_iou` | `False`, 0.25, 0.5 | as in `botsort` | paper, as in `botsort` |
 | `appearance_keep` | 0.9 | 0 to 1 | paper: weight of a track's old embedding against a new one; also used by `reid=True` |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; allowed with `appearance=True` or `reid=True`; see [Selective ReID](#selective-reid) |
 | `reid` | `False` | `True`, `False` | ours: find lost people again by their looks alone, even in another place; adds a final `Appearance` stage for lost tracks to strong detections; needs `embeddings=` and `max_unseen_s` above 0 |
 | `reid_min_similarity` | 0.75 | 0 to below 1 | ours: the cosine a re-identification pair must exceed; 0.75 is BoT-SORT's `1 - 0.25` cosine distance |
 
@@ -219,8 +223,9 @@ The camera's motion is given to `update` as `camera=`, as with `botsort`.
 
 `tracky(fade_s=0, fade_to=0.2)` is an error: with fading off `fade_to` has no effect, so
 leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
-`max_unseen_s` above 0. `appearance_keep` may be set with `reid=True` alone;
-`appearance_distance` and `appearance_min_iou` still need `appearance=True`.
+`max_unseen_s` above 0. `appearance_keep` and `appearance_refresh_s` may be set with
+`reid=True` alone; `appearance_distance` and `appearance_min_iou` still need
+`appearance=True`.
 
 #### Limits
 
@@ -280,6 +285,7 @@ detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in th
 | `appearance_weight` | 0.75 | 0 to 10 | paper, its settings for the MOT benchmarks |
 | `appearance_boost` | 0.5 | 0 to 2 | paper |
 | `appearance_keep` | 0.95 | 0 to 1 | paper: the weight of the old embedding, before the score adapts it |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 | `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
 | `same_class` | `True` | `True`, `False` | ours |
@@ -353,6 +359,7 @@ crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 | `appearance_weight` | 0.75 | 0 to 10 | Deep OC-SORT, section 3.4 |
 | `appearance_boost` | 0.5 | 0 to 2 | Deep OC-SORT, section 3.4 |
 | `appearance_keep` | 0.95 | 0 to 1 | Deep OC-SORT, section 3.3: weight of the old embedding, before the score adapts it |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 
 Strong detections are matched first on `IoU() * HeightOverlap()`, preferring direction
 and [`Confidence`](#confidence), then weak detections on the same product with
@@ -382,6 +389,7 @@ and score-weighted memory, not a separate model, and `update` then needs `embedd
 | `appearance_weight` | 0.75 | 0 to 10 | Deep OC-SORT, section 3.4 |
 | `appearance_boost` | 0.5 | 0 to 2 | Deep OC-SORT, section 3.4 |
 | `appearance_keep` | 0.95 | 0 to 1 | Deep OC-SORT, section 3.3: weight of the old embedding, before the score adapts it |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 
 One stage takes strong and weak detections (`dets="any"`) on `IoU(buffer=buffer)` with
 minimum `min_iou`, preferring [`Shape`](#shape) and [`Mahalanobis`](#mahalanobis). Setting
@@ -407,6 +415,7 @@ be left at their defaults unless `appearance=True` is set.
 | `appearance_distance` | 0.25 | 0 to 2 | BoT-SORT, Eq. 12 |
 | `appearance_min_iou` | 0.5 | 0 to below 1 | BoT-SORT, Eq. 13 |
 | `appearance_keep` | 0.9 | 0 to 1 | BoT-SORT: weight of a track's old embedding against a new one; only strong detections change it |
+| `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 
 Confirmed tracks match strong detections first, then weak detections, then leftover strong
 detections are offered to tentative and lost tracks (whichever exist: `confirm_hits` above 1
@@ -449,9 +458,9 @@ or `[N, 5]`, and invalid oriented boxes follow the same `invalid="raise"|"drop"`
 other detections. All similarity and preference blocks work with oriented boxes, including
 oriented `IoU`, `BBSI`, `HeightOverlap`, `Direction`, `Shape`, `Mahalanobis`,
 `new_track_max_iou` and `Custom`; decision 0008 describes each one. `Config.geometry`
-cannot be changed in `reconfigure()`; it needs a new tracker. Config files use schema 3,
-which adds `geometry`; schema 2 and schema 1 files still load with `"axis_aligned"`, as
-described under [Save and load](#save-and-load).
+cannot be changed in `reconfigure()`; it needs a new tracker. Config files use schema 4,
+which adds `appearance.refresh_s` to schema 3's `geometry`; schema 3, schema 2 and schema
+1 files still load, as described under [Save and load](#save-and-load).
 
 ## Appearance
 
@@ -511,7 +520,78 @@ Memory. Each track with a vector takes one of `D` numbers at 4 bytes: tracks x D
 32 KB per track at `D` 8192, and removing a track frees its memory for the next one. A frame copies
 its embeddings, dets x D x 4 bytes, for the time of the call only.
 
-What it gained on made-up crowds. `python -m benchmarks.appearance` plays crowds of 40 people
+### Selective ReID
+
+Instead of computing an embedding for every strong detection yourself, pass the frame and your
+embedder to `update`:
+
+```python
+from tracky import reid
+
+
+def mean_colour(image, boxes):
+    pixels = reid.crops(image, boxes)
+    return pixels.mean(axis=(1, 2)).astype(np.float32) / 255
+
+
+selective_frame = np.zeros((64, 64, 3), dtype=np.uint8)
+selective_frame[8:56, 20:44] = (200, 30, 30)
+selective_dets = np.array([[20, 8, 44, 56, 0.9, 0]], dtype=np.float32)
+selective = tracky.Tracker("tracky", fps=30, reid=True)
+selective_tracks = selective.update(
+    selective_dets, image=selective_frame, embedder=mean_colour
+)
+print(selective.stats.embedder_calls, selective.stats.embedded_boxes)
+```
+
+```text
+1 1
+```
+
+`embedder(image, boxes)` is called at most once per frame, with the boxes of only the selected
+detections as `float32 [K, 4]` (`x1, y1, x2, y2`, in input order), and returns `[K, D]`
+embeddings. `image` is handed to it unchanged. `StreamPool.submit(...)` and
+`StreamPool.update(...)` accept `image=` and `embedder=` too. `image=` and `embedder=` must be
+given together, cannot be combined with `embeddings=`, and need a config that uses appearance.
+When nothing is selected, the embedder is not called.
+
+Only strong detections are selected, after camera motion, prediction and score splitting. A
+strong detection is embedded when:
+
+1. it overlaps two or more tracks;
+2. it overlaps one track that is `lost`, or that is overlapped by two or more kept detections,
+   or that has no appearance memory yet, or whose memory is stale (`now - last_embedded >
+   refresh_s`);
+3. it overlaps no track, but its score is above the `new_track` level for its class, or an
+   `Appearance` stage could match.
+
+Weak and ignored detections are never embedded. With `geometry="oriented"`, overlap and the boxes
+passed to the embedder use the tight cached axis-aligned bounding box `[x1, y1, x2, y2]`. The full
+rule is in [decision 0009](decisions/0009-selective-reid.md).
+
+`AppearanceMemory.refresh_s` is how long a stored appearance stays fresh. It defaults to `1.0`
+second, must be finite and 0 or more, and uses the same strict limit: a uniquely overlapping
+non-lost track is embedded again only when `now - last_embedded > refresh_s`. `0` embeds on every
+selected frame. On presets that use appearance, set it with `appearance_refresh_s=`; on `tracky` it
+is allowed with `appearance=True` or `reid=True`. `Stats.embedder_calls` counts calls to the
+embedder and `Stats.embedded_boxes` counts boxes passed to it; both stay after `reset()` and are
+saved in state.
+
+A failed embedder or bad embedding output rolls the whole frame back: tracks, time, stats and
+last-embedded times stay as they were, and a Python exception from the embedder is raised
+unchanged. With `embeddings=` or a motion-only tracker, the regular path is unchanged and
+selective ReID adds no overhead. Configs are saved as schema 4, which adds
+`appearance.refresh_s`; schema 3 and older files load with the default `1.0`. Saved state uses
+`TRKYSTAT` format version 2; see [Save and load](#save-and-load).
+
+`python -m benchmarks.selective_reid` measures both scenes. With `refresh_s=1.0` and 128-number
+embeddings, the uncrowded scene made 96.7% fewer embedder calls (5 against 150 calls; 30 against
+900 boxes) with HOTA unchanged at 0.9609 on both `tracky(reid=True)` and
+`botsort(appearance=True)`. The crowded scene, reported separately, still called on every frame
+(150 against 150) but embedded 7.15% fewer boxes (6,922 against 7,455), with HOTA unchanged
+(0.7871 and 0.7852).
+
+What appearance gained on made-up crowds. `python -m benchmarks.appearance` plays crowds of 40 people
 who cross and hide, for 300 frames, four crowds per noise level, with embeddings of 128 values
 whose noise is 0.3, 0.7 or 1.5 times the length of the object's look. ID switches:
 
@@ -861,6 +941,7 @@ Given as `Config(appearance=tracky.AppearanceMemory(keep=0.9))`. Used by stages 
 |---|---|---|---|
 | `keep` | 0 to 1 | 0.9 | weight of the old memory against a new embedding; the paper's value for BoT-SORT |
 | `by_score` | `True`, `False` | `False` | if `True`, a strong detection's score sets the weight: the old memory keeps all of it at the strong level and `keep` at score 1. Deep OC-SORT uses this with `keep=0.95` |
+| `refresh_s` | seconds, finite and 0 or more | 1.0 | how long a stored appearance stays fresh for selective ReID: a strong detection overlapping one non-lost track is embedded again when `now - last_embedded > refresh_s`; 0 embeds every selected frame. Saved in config schema 4 |
 
 ### `AppearanceFloor`
 
@@ -977,8 +1058,9 @@ These change input and output, not tracking, so they are not saved in a config.
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
 | `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort` |
 
-`update(dets, ..., embeddings=None)` takes the embeddings of the appearance rules, one row per
-detection, including for `tracky(reid=True)`. See [Appearance](#appearance).
+`update(dets, ..., embeddings=None, image=None, embedder=None)` takes the embeddings of the
+appearance rules, one row per detection, including for `tracky(reid=True)`, or the image and
+embedder of [Selective ReID](#selective-reid). See [Appearance](#appearance).
 
 ## Per-class settings and class groups
 
@@ -1036,10 +1118,11 @@ True
 ```
 
 `to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict:
-a missing or unknown field is an error. Tables carry `schema: 3`, which adds `geometry`
-to schema 2. A schema 2 table has no `geometry`; it loads with `"axis_aligned"`. A schema
+a missing or unknown field is an error. Tables carry `schema: 4`, which adds
+`appearance.refresh_s` to schema 3. A schema 3 table has no `refresh_s`; it loads with
+`1.0`. A schema 2 table also has no `geometry`; it loads with `"axis_aligned"`. A schema
 1 table also lacks `per_class` and `class_groups`; it loads with both empty and with
-`"axis_aligned"`. Older tables are written back as schema 3. A schema newer than 3
+`"axis_aligned"`. Older tables are written back as schema 4. A schema newer than 4
 raises `ConfigError`.
 
 ## Save and load tracker state
@@ -1070,13 +1153,16 @@ name and options, tracker options (`fps`, `invalid`, `on_bad_time`, `include`,
 `image_size`), statistics, time, camera history, appearance memory and track history.
 
 The container is little-endian with no padding: the 8-byte magic `TRKYSTAT`, a `u32`
-format version (currently 1), a `u32` metadata length, UTF-8 strict JSON metadata, a
+format version (currently 2), a `u32` metadata length, UTF-8 strict JSON metadata, a
 `u32` state length, the native state bytes, and a `u32` CRC-32 over the metadata followed
-by the state. Bad magic, an unknown version, truncation, trailing bytes and a CRC mismatch
-raise `ValueError`. The metadata is strict JSON with every config and option field
-checked; duplicate, missing or unknown keys and non-finite numbers raise `ConfigError`.
-Older metadata without `geometry` restores as axis-aligned, and an axis-aligned state
-cannot be restored into an oriented tracker. No pickling is used: the JSON holds no code.
+by the state. Format version 2 stores each track's last embedded time and the
+`embedder_calls` / `embedded_boxes` counters; a version 1 state raises `ValueError`.
+Bad magic, an unknown version, truncation, trailing bytes and a CRC mismatch raise
+`ValueError`. The metadata is strict JSON with every config and option field checked;
+duplicate, missing or unknown keys and non-finite numbers raise `ConfigError`. Metadata
+whose config is schema 3 or older loads with `refresh_s=1.0` and any older defaults; older
+metadata without `geometry` restores as axis-aligned, and an axis-aligned state cannot be
+restored into an oriented tracker. No pickling is used: the JSON holds no code.
 
 A config with `Custom` cannot be saved to dict, TOML, JSON or tracker state. `to_state()`
 and `save_state()` raise `ConfigError`, as do `Config.to_dict()` and `Config.save()`.
@@ -1230,10 +1316,11 @@ Streams:
 
 Frames:
 
-- `submit(stream_id, dets=None, *, boxes=None, scores=None, class_ids=None, timestamp=None, camera=None, embeddings=None)`
+- `submit(stream_id, dets=None, *, boxes=None, scores=None, class_ids=None, timestamp=None, camera=None, embeddings=None, image=None, embedder=None)`
   queues a frame and returns at once with a `concurrent.futures.Future` whose `result()`
-  is its `Tracks`. The arguments are the same as for `Tracker.update`. Do not change
-  input arrays until the future is done.
+  is its `Tracks`. The arguments are the same as for `Tracker.update`, including
+  `image=` and `embedder=` for selective ReID. Do not change input arrays until the
+  future is done.
 - `update(...)` has the same arguments, submits and waits for the result.
 - `as_completed(futures)` works like `concurrent.futures.as_completed`.
 - An error in one frame is raised by its future (or `update` call) and does not break the

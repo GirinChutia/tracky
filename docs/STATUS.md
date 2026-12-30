@@ -36,7 +36,7 @@ All are configs of the same engine, so their parts can be mixed.
 - [x] Rust core and engine, Python API with type hints; NumPy is the only required dependency
 - [x] Configs that are checked strictly, saved as TOML or JSON, and explained by `explain()`
 - [x] Per-class overrides (`ClassOverride`, `Config.per_class`) and class groups
-      (`Config.class_groups`); config schema 3 still loads schema 2 and schema 1 files
+      (`Config.class_groups`); config schema 4 still loads schema 3, schema 2 and schema 1 files
 - [x] Oriented boxes: `Config.geometry="oriented"`, `[N, 7]` input and `[M, 5]` output,
       oriented IoU with AABB pre-gating, angle filtering and 90°/180° alignment, on all
       eleven presets, see [decision 0008](decisions/0008-oriented-boxes.md)
@@ -52,6 +52,10 @@ All are configs of the same engine, so their parts can be mixed.
 - [x] Appearance: `update(..., embeddings=)`, a memory per track, two matching rules
 - [x] Appearance-only re-identification: `Appearance()` similarity and `tracky(reid=True)`,
       see [decision 0007](decisions/0007-appearance-only-reid.md)
+- [x] Selective ReID: `Tracker.update(..., image=, embedder=)` and `StreamPool` call the
+      embedder only for ambiguous or stale strong detections, with `AppearanceMemory.refresh_s`,
+      `Stats.embedder_calls` and `Stats.embedded_boxes`; see
+      [decision 0009](decisions/0009-selective-reid.md)
 - [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
 - [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models
 - [x] Release workflow for PyPI, prepared but never run
@@ -159,8 +163,6 @@ with other packages are not in the repository yet.
 7. [ ] Put the comparison and the fading experiment into the repository, so that others can repeat them
 
 ## Planned
-
-**Appearance:** run the model only where the match is unclear.
 
 **Tools:** own HOTA, CLEAR and IDF1 scores, a cache for detections and embeddings, a tuner, and a trace that says why an id switched.
 
