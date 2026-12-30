@@ -4,7 +4,7 @@
 x1, y1, x2, y2, score, class.
 """
 
-from tracky import cache, presets, tune
+from tracky import cache, debug, presets, tune
 from tracky import eval as _eval
 from tracky._core import __version__
 from tracky.calibrate import calibrate
@@ -75,6 +75,7 @@ __all__ = [
     "boosttrack",
     "cache",
     "calibrate",
+    "debug",
     "eval",
     "evaluate",
     "hybridsort",
