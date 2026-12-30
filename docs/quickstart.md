@@ -467,7 +467,7 @@ print(forgiving.stats)
 ```
 
 ```text
-Stats(frames=1, skipped_frames=0, invalid_boxes=1, ignored_boxes=0, tracks_started=1, tracks_evicted=0, tracks_refused=0)
+Stats(frames=1, skipped_frames=0, invalid_boxes=1, ignored_boxes=0, tracks_started=1, tracks_evicted=0, tracks_refused=0, embedder_calls=0, embedded_boxes=0)
 ```
 
 | Count | Meaning | If it is high, check |

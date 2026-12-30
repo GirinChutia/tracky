@@ -325,7 +325,7 @@ def test_input_validation_drop_and_messages() -> None:
 
 def test_saving_schema_migrations_and_oriented_round_trip(tmp_path: Path) -> None:
     data = presets.bytetrack().to_dict()
-    assert data["schema"] == 3
+    assert data["schema"] == 4
     assert data["geometry"] == "axis_aligned"
     # Schema 2: no geometry field, defaults to axis_aligned.
     two = dict(data)

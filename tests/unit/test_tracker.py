@@ -292,7 +292,7 @@ def test_skip_bad_time() -> None:
 def test_stats() -> None:
     subject = tracker()
     subject.update(dets(ROW, [0, 0, 5, 5, 0.05, 0]))
-    assert subject.stats == tracky.Stats(1, 0, 0, 1, 1, 0, 0)
+    assert subject.stats == tracky.Stats(1, 0, 0, 1, 1, 0, 0, 0, 0)
     assert subject.stats.ignored_boxes == 1
 
 

@@ -12,8 +12,8 @@ use tracky_core::boxes::OrientedBoxesRef;
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, BoxesRef, CameraInput, ClassOverride, Confidence,
     ConstantVelocity, CustomDetections, CustomFactor, CustomPairs, CustomTracks, Direction,
-    EmbeddingInput, Engine, Error, Geometry, Lifecycle, Mahalanobis, Memory, Motion, Options,
-    Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
+    Embedder, EmbeddingInput, Engine, Error, Geometry, Lifecycle, Mahalanobis, Memory, Motion,
+    Options, Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -463,6 +463,97 @@ impl CustomFactor for PyCustomFactor<'_, '_> {
     }
 }
 
+/// Adapter that calls a Python embedder for the boxes a selective `ReID` needs.
+struct PyEmbedder<'py, 'a> {
+    py: Python<'py>,
+    image: &'a Py<PyAny>,
+    callable: &'a Py<PyAny>,
+    error: Option<PyErr>,
+}
+
+impl PyEmbedder<'_, '_> {
+    /// Call the Python embedder with `image` and `boxes` as a C-contiguous float32
+    /// `[K, 4]` array, and copy its flat float32 output into `out`.
+    fn run(&self, boxes: &[[f32; 4]], out: &mut Vec<f32>) -> PyResult<usize> {
+        let array = PyArray2::<f32>::zeros(self.py, [boxes.len(), 4], false);
+        {
+            let mut writable = array.readwrite();
+            let slice = writable.as_slice_mut()?;
+            for (i, b) in boxes.iter().enumerate() {
+                slice[i * 4..i * 4 + 4].copy_from_slice(b);
+            }
+        }
+        let result = self
+            .callable
+            .bind(self.py)
+            .call1((self.image.bind(self.py), array))?;
+        let numpy = self.py.import("numpy")?;
+        let kwargs = PyDict::new(self.py);
+        kwargs.set_item("dtype", numpy.getattr("float32")?)?;
+        let array = numpy.getattr("asarray")?.call((result,), Some(&kwargs))?;
+        let array = array
+            .cast::<PyArrayDyn<f32>>()
+            .map_err(|_| PyValueError::new_err("embedder must return a 2D array of numbers"))?;
+        let array = array.readonly();
+        let shape = array.shape();
+        if shape.len() != 2 {
+            return Err(PyValueError::new_err(format!(
+                "embedder must return [K, D], got shape {shape:?}"
+            )));
+        }
+        out.clear();
+        if let Ok(slice) = array.as_slice() {
+            out.extend_from_slice(slice);
+        } else {
+            for row in array.as_array().rows() {
+                for &value in row {
+                    out.push(value);
+                }
+            }
+        }
+        Ok(shape[1])
+    }
+}
+
+impl Embedder for PyEmbedder<'_, '_> {
+    fn embed(&mut self, boxes: &[[f32; 4]], out: &mut Vec<f32>) -> Result<usize, String> {
+        match self.run(boxes, out) {
+            Ok(width) => Ok(width),
+            Err(error) => {
+                let message = error.to_string();
+                self.error = Some(error);
+                Err(message)
+            }
+        }
+    }
+}
+
+/// The appearance memory from its Python tuple: `(keep, by_score)` or
+/// `(keep, by_score, refresh_s)`. The short form keeps the default `refresh_s` of 1.0.
+fn parse_appearance(py: Python<'_>, value: Option<Py<PyAny>>) -> PyResult<Option<Memory>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.bind(py);
+    if let Ok((keep, by_score, refresh_s)) = value.extract::<(f32, bool, f64)>() {
+        return Ok(Some(Memory {
+            keep,
+            by_score,
+            refresh_s,
+        }));
+    }
+    if let Ok((keep, by_score)) = value.extract::<(f32, bool)>() {
+        return Ok(Some(Memory {
+            keep,
+            by_score,
+            refresh_s: 1.0,
+        }));
+    }
+    Err(PyValueError::new_err(
+        "appearance must be (keep, by_score) or (keep, by_score, refresh_s)",
+    ))
+}
+
 struct Built {
     spec: Spec,
     options: Options,
@@ -495,7 +586,7 @@ fn build(
     drop_invalid: bool,
     skip_bad_time: bool,
     image_size: Option<(f64, f64)>,
-    appearance: Option<(f32, bool)>,
+    appearance: Option<Memory>,
     per_class: Vec<ClassTuple>,
     class_groups: Vec<Vec<i32>>,
 ) -> PyResult<Built> {
@@ -542,7 +633,7 @@ fn build(
         },
         same_class,
         image_size,
-        memory: appearance.map(|(keep, by_score)| Memory { keep, by_score }),
+        memory: appearance,
         per_class: per_class
             .into_iter()
             .map(class_override)
@@ -565,6 +656,10 @@ fn build(
 /// A track id and its appearance memory, if it has one.
 #[cfg(feature = "testing")]
 type MemoryRow<'py> = (i64, Option<Bound<'py, PyArray1<f32>>>);
+
+/// Frames, skipped, invalid, ignored, started, evicted, refused, embedder calls,
+/// embedded boxes.
+type StatsTuple = (u64, u64, u64, u64, u64, u64, u64, u64, u64);
 
 /// One tracking engine. It serves one stream, so a call made while another
 /// thread is inside it raises `RuntimeError`.
@@ -617,6 +712,7 @@ impl PyEngine {
         per_class=Vec::new(), class_groups=Vec::new(), meta=None, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
+        py: Python<'_>,
         strong: f32,
         weak: f32,
         new_track: f32,
@@ -640,12 +736,13 @@ impl PyEngine {
         skip_bad_time: bool,
         image_size: Option<(f64, f64)>,
         fps: Option<f64>,
-        appearance: Option<(f32, bool)>,
+        appearance: Option<Py<PyAny>>,
         per_class: Vec<ClassTuple>,
         class_groups: Vec<Vec<i32>>,
         meta: Option<Vec<u8>>,
         custom: Vec<Py<PyAny>>,
     ) -> PyResult<Self> {
+        let appearance = parse_appearance(py, appearance)?;
         let Built {
             spec,
             options,
@@ -702,6 +799,7 @@ impl PyEngine {
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn _reconfigure(
         &self,
+        py: Python<'_>,
         strong: f32,
         weak: f32,
         new_track: f32,
@@ -724,12 +822,13 @@ impl PyEngine {
         drop_invalid: bool,
         skip_bad_time: bool,
         image_size: Option<(f64, f64)>,
-        appearance: Option<(f32, bool)>,
+        appearance: Option<Py<PyAny>>,
         per_class: Vec<ClassTuple>,
         class_groups: Vec<Vec<i32>>,
         meta: Vec<u8>,
         custom: Vec<Py<PyAny>>,
     ) -> PyResult<()> {
+        let appearance = parse_appearance(py, appearance)?;
         let Built {
             spec,
             options,
@@ -927,6 +1026,105 @@ impl PyEngine {
         arrays(py, out, oriented)
     }
 
+    /// Track one frame with selective `ReID`: only the detections the engine needs are
+    /// passed to `embedder` as boxes `[K, 4]`. `image` is handed back to the embedder
+    /// unchanged.
+    #[pyo3(signature = (dets, time, camera=None, image=None, embedder=None))]
+    #[allow(clippy::too_many_lines)]
+    fn update_with_embedder<'py>(
+        &self,
+        py: Python<'py>,
+        dets: PyReadonlyArrayDyn<'py, f32>,
+        time: Option<f64>,
+        camera: Option<PyReadonlyArrayDyn<'py, f64>>,
+        image: Option<Py<PyAny>>,
+        embedder: Option<Py<PyAny>>,
+    ) -> PyResult<OutputTuple<'py>> {
+        let shape = dets.shape();
+        if shape.len() != 2 || !matches!(shape[1], 6 | 7) {
+            return Err(PyValueError::new_err(format!(
+                "dets must have shape [N, 6] or [N, 7], got {shape:?}"
+            )));
+        }
+        let copy;
+        let dets = if dets.is_c_contiguous() && dets.data().is_aligned() {
+            dets
+        } else {
+            copy = dets.call_method0("copy")?;
+            copy.cast::<PyArrayDyn<f32>>()?.readonly()
+        };
+        let Some((image, embedder)) = image.zip(embedder) else {
+            return Err(PyValueError::new_err(
+                "update_with_embedder needs both image and embedder",
+            ));
+        };
+
+        let mut stream = self.lock()?;
+        let Stream {
+            engine,
+            frame: count,
+            meta: _,
+            all_pairs: _,
+            has_custom: _,
+            custom: _,
+        } = &mut *stream;
+        let oriented = engine.geometry() == Geometry::Oriented;
+        let expected = if oriented { 7 } else { 6 };
+        if dets.shape()[1] != expected {
+            return Err(PyValueError::new_err(format!(
+                "dets must have shape [N, {expected}], got {:?}",
+                dets.shape()
+            )));
+        }
+        // Counted under the lock, so that every frame gets its own time.
+        let time = match (time, self.fps) {
+            (Some(time), None) => time,
+            (None, Some(fps)) => *count as f64 / fps,
+            (None, None) => {
+                return Err(PyValueError::new_err(
+                    "update() needs a timestamp in seconds, because this tracker has no fps. \
+                     Pass timestamp=... or create it with Tracker(..., fps=...)",
+                ));
+            }
+            (Some(_), Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "pass either fps to Tracker or timestamp to update(), not both",
+                ));
+            }
+        };
+        let (shape, values) = match &camera {
+            None => (Vec::new(), Vec::new()),
+            Some(matrix) => {
+                let shape = matrix.shape().to_vec();
+                let values = if shape == [2, 3] {
+                    matrix.as_array().iter().copied().collect()
+                } else {
+                    Vec::new()
+                };
+                (shape, values)
+            }
+        };
+        let input = camera.is_some().then_some(CameraInput {
+            shape: &shape,
+            values: &values,
+        });
+        let mut adapter = PyEmbedder {
+            py,
+            image: &image,
+            callable: &embedder,
+            error: None,
+        };
+        let out = match engine.update_with_embedder(dets.as_slice()?, time, input, &mut adapter) {
+            Ok(out) => out,
+            Err(error) => {
+                return Err(adapter.error.take().unwrap_or_else(|| value_error(error)));
+            }
+        };
+        drop(dets);
+        *count += 1;
+        arrays(py, out, oriented)
+    }
+
     /// Remove all tracks and forget the time. Ids and stats continue.
     fn reset(&self) -> PyResult<()> {
         let mut stream = self.lock()?;
@@ -950,9 +1148,16 @@ impl PyEngine {
             .collect())
     }
 
+    /// The last embedded time of each track in row order, for the Python tests only.
+    #[cfg(feature = "testing")]
+    fn _last_embedded(&self) -> PyResult<Vec<f64>> {
+        let stream = self.lock()?;
+        Ok(stream.engine.tracks().last_embedded().to_vec())
+    }
+
     /// `(frames, skipped_frames, invalid_boxes, ignored_boxes, tracks_started,
-    /// tracks_evicted, tracks_refused)`.
-    fn stats(&self) -> PyResult<(u64, u64, u64, u64, u64, u64, u64)> {
+    /// tracks_evicted, tracks_refused, embedder_calls, embedded_boxes)`.
+    fn stats(&self) -> PyResult<StatsTuple> {
         let s = self.lock()?.engine.stats();
         Ok((
             s.frames,
@@ -962,6 +1167,8 @@ impl PyEngine {
             s.tracks_started,
             s.tracks_evicted,
             s.tracks_refused,
+            s.embedder_calls,
+            s.embedded_boxes,
         ))
     }
 

@@ -138,7 +138,14 @@ def configs(draw: st.DrawFn) -> Config:
         motion=motion,
         lifecycle=lifecycle,
         same_class=draw(st.booleans()),
-        appearance=draw(st.builds(AppearanceMemory, keep=floats(0, 1), by_score=st.booleans()))
+        appearance=draw(
+            st.builds(
+                AppearanceMemory,
+                keep=floats(0, 1),
+                by_score=st.booleans(),
+                refresh_s=floats(0, 10),
+            )
+        )
         if any(isinstance(p, AppearanceFloor | AppearanceBonus) for s in stages for p in s.prefer)
         or any("Appearance" in repr(stage.similarity) for stage in stages)
         else AppearanceMemory(),
@@ -175,7 +182,7 @@ def test_save_and_load(tmp_path: Path, name: str, preset: Any) -> None:
 
 def test_file_holds_every_value() -> None:
     data = presets.bytetrack().to_dict()
-    assert data["schema"] == 3
+    assert data["schema"] == 4
     assert set(data) == {
         "schema",
         "same_class",
@@ -191,7 +198,7 @@ def test_file_holds_every_value() -> None:
     assert data["geometry"] == "axis_aligned"
     assert data["per_class"] == {}
     assert data["class_groups"] == []
-    assert data["appearance"] == {"keep": 0.9, "by_score": False}
+    assert data["appearance"] == {"keep": 0.9, "by_score": False, "refresh_s": 1.0}
     assert data["scores"] == {
         "strong": 0.6,
         "weak": 0.1,
@@ -365,7 +372,7 @@ def test_schema_one_and_two_configs_still_load() -> None:
     del data["geometry"]
     loaded = Config.from_dict(data)
     assert loaded == presets.bytetrack()
-    assert loaded.to_dict()["schema"] == 3
+    assert loaded.to_dict()["schema"] == 4
     as_toml = _saving.to_toml(data)
     parsed = tomllib.loads(as_toml)
     assert Config.from_dict(parsed) == presets.bytetrack()
@@ -437,10 +444,10 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
     ("data", "message"),
     [
         (changed(["schema"]), "schema is missing"),
-        (changed(["schema"], 4), "schema 4 is newer than this version"),
-        (changed(["schema"], 0), "schema must be 3, got 0"),
-        (changed(["schema"], 1.0), "schema must be 3, got 1.0"),
-        (changed(["schema"], True), "schema must be 3, got True"),
+        (changed(["schema"], 5), "schema 5 is newer than this version"),
+        (changed(["schema"], 0), "schema must be 4, got 0"),
+        (changed(["schema"], 1.0), "schema must be 4, got 1.0"),
+        (changed(["schema"], True), "schema must be 4, got True"),
         (changed(["geometry"]), "geometry is missing"),
         (changed(["geometry"], "round"), "geometry must be 'axis_aligned' or 'oriented'"),
         (changed(["extra"], 1), "^extra is not a known field"),
@@ -573,4 +580,4 @@ def test_loading_is_strict(data: dict[str, Any], message: str) -> None:
 
 def test_newer_schema_is_reported_before_its_fields() -> None:
     with pytest.raises(ConfigError, match="newer"):
-        Config.from_dict({"schema": 4, "something_new": 1})
+        Config.from_dict({"schema": 5, "something_new": 1})

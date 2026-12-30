@@ -123,6 +123,8 @@ pub fn snapshot(engine: &Engine) -> Vec<u64> {
         s.tracks_started,
         s.tracks_evicted,
         s.tracks_refused,
+        s.embedder_calls,
+        s.embedded_boxes,
     ];
     for row in 0..t.len() {
         all.extend([
@@ -134,6 +136,7 @@ pub fn snapshot(engine: &Engine) -> Vec<u64> {
             u64::from(t.hits()[row]),
             t.start_time()[row].to_bits(),
             t.last_seen()[row].to_bits(),
+            t.last_embedded()[row].to_bits(),
         ]);
         for c in [t.cx(), t.cy(), t.w(), t.h()] {
             for v in [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv] {

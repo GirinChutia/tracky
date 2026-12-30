@@ -40,7 +40,7 @@ from tracky.config import (
     uses_custom,
 )
 
-SCHEMA = 3
+SCHEMA = 4
 
 _Built = TypeVar("_Built")
 
@@ -245,12 +245,18 @@ def from_dict(data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"schema {schema} is newer than this version of tracky reads ({SCHEMA}). Upgrade tracky"
         )
-    if schema <= 2:
+    if schema <= 3:
         data = dict(data)
-        if schema == 1:
-            data.setdefault("per_class", {})
-            data.setdefault("class_groups", [])
-        data.setdefault("geometry", "axis_aligned")
+        appearance = data.get("appearance")
+        if isinstance(appearance, Mapping):
+            appearance = dict(appearance)
+            appearance.setdefault("refresh_s", 1.0)
+            data["appearance"] = appearance
+        if schema <= 2:
+            if schema == 1:
+                data.setdefault("per_class", {})
+                data.setdefault("class_groups", [])
+            data.setdefault("geometry", "axis_aligned")
     values = dict(_table(data, "", ["schema", *_fields(Config)]))
     del values["schema"]
     for name, cls in _PLAIN_TABLES.items():

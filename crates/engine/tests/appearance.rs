@@ -15,7 +15,11 @@ fn with_floor(keep: f32, by_score: bool) -> Spec {
         max_distance: 0.25,
         min_iou: 0.5,
     });
-    s.memory = Some(Memory { keep, by_score });
+    s.memory = Some(Memory {
+        keep,
+        by_score,
+        refresh_s: 1.0,
+    });
     s
 }
 
@@ -221,7 +225,8 @@ fn bad_appearance_values_are_refused_by_name() {
     assert!(matches!(
         check(&|s| s.memory = Some(Memory {
             keep: 1.5,
-            by_score: false
+            by_score: false,
+            refresh_s: 1.0,
         })),
         Error::Keep { .. }
     ));
@@ -326,6 +331,7 @@ fn with_reid(min_similarity: f32, similarity: Vec<Term>) -> Spec {
     s.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
     s
 }

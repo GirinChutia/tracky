@@ -138,3 +138,7 @@ class Stats(NamedTuple):
     """Lost tracks removed to make room for new ones."""
     tracks_refused: int
     """New tracks not created because storage was full."""
+    embedder_calls: int
+    """Calls made to the embedder for selective ReID."""
+    embedded_boxes: int
+    """Boxes embedded by the embedder for selective ReID."""

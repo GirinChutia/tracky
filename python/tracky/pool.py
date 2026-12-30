@@ -5,7 +5,7 @@ from __future__ import annotations
 import operator
 import os
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import as_completed as _as_completed
 from threading import Condition
@@ -244,6 +244,8 @@ class StreamPool:
         timestamp: float | None = None,
         camera: npt.ArrayLike | None = None,
         embeddings: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[..., Any] | None = None,
     ) -> Future[Tracks]:
         """Queue a frame for `stream_id` and return at once.
 
@@ -267,6 +269,8 @@ class StreamPool:
             "timestamp": timestamp,
             "camera": camera,
             "embeddings": embeddings,
+            "image": image,
+            "embedder": embedder,
         }
         future: Future[Tracks] = Future()
         with self._condition:
@@ -310,6 +314,8 @@ class StreamPool:
         timestamp: float | None = None,
         camera: npt.ArrayLike | None = None,
         embeddings: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[..., Any] | None = None,
     ) -> Tracks:
         """Submit a frame for `stream_id` and wait for its tracks.
 
@@ -329,6 +335,8 @@ class StreamPool:
             timestamp=timestamp,
             camera=camera,
             embeddings=embeddings,
+            image=image,
+            embedder=embedder,
         ).result()
 
     def as_completed(self, futures: Iterable[Future[Tracks]]) -> Iterator[Future[Tracks]]:

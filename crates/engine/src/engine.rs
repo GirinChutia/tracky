@@ -11,12 +11,25 @@ use crate::custom::CustomFactor;
 use crate::error::Error;
 use crate::input::{Detections, EmbeddingInput, LARGEST_COORDINATE, MOST_WIDTH};
 use crate::plan::{
-    BELOW_ONE, CompiledMotion, CompiledStage, Geometry, Memory, Plan, Spec, dets, states,
+    BELOW_ONE, CompiledMotion, CompiledStage, Geometry, Measure, Memory, Plan, Spec, dets, states,
 };
 use crate::stage::{Matcher, Sides};
 
 /// Absorbs the rounding of frame times in `f64`, in seconds.
 const TIME_MARGIN: f64 = 1e-6;
+
+/// A model that turns detection boxes into appearance embeddings, called only for the
+/// detections a frame needs.
+pub trait Embedder {
+    /// Embed `boxes`, each `[x1, y1, x2, y2]`, into `out` as one row of `width` numbers
+    /// per box, and return `width`.
+    ///
+    /// # Errors
+    ///
+    /// A message describing why the boxes could not be embedded. The engine then
+    /// refuses the frame and leaves its state unchanged.
+    fn embed(&mut self, boxes: &[[f32; 4]], out: &mut Vec<f32>) -> Result<usize, String>;
+}
 
 /// Choices about input and output, which do not change the tracking.
 #[derive(Clone, Copy, Debug, Default)]
@@ -47,6 +60,10 @@ pub struct Stats {
     pub tracks_evicted: u64,
     /// Tracks not started for lack of room.
     pub tracks_refused: u64,
+    /// Calls made to the embedder.
+    pub embedder_calls: u64,
+    /// Boxes embedded by the embedder.
+    pub embedded_boxes: u64,
 }
 
 /// The tracks reported for one frame, one entry per field, in id order.
@@ -87,6 +104,27 @@ impl Output {
     }
 }
 
+/// Reused buffers of selective `ReID` and the snapshot for rolling a frame back.
+#[derive(Default)]
+struct Selective {
+    /// Appearance vector of each kept detection, empty if the frame has none.
+    det_vectors: Vectors,
+    /// Number of tracks overlapping each detection.
+    det_overlaps: Vec<u32>,
+    /// The first track overlapping each detection.
+    det_first: Vec<u32>,
+    /// Number of kept detections overlapping each track.
+    track_overlaps: Vec<u32>,
+    /// Detections chosen for the embedder, in order.
+    embedding_rows: Vec<u32>,
+    /// Boxes of the detections chosen for the embedder.
+    embedding_boxes: Vec<[f32; 4]>,
+    /// The embedder's flat output, `embedding_rows.len() * width` numbers.
+    embedding_values: Vec<f32>,
+    /// Snapshot of the engine, to roll back a frame whose embedder fails.
+    snapshot: Writer,
+}
+
 /// One tracker: a plan, its tracks and its buffers.
 pub struct Engine {
     plan: Plan,
@@ -100,8 +138,6 @@ pub struct Engine {
     stats: Stats,
     dets: Detections,
     matcher: Matcher,
-    /// Appearance vector of each kept detection, empty if the frame has none.
-    det_vectors: Vectors,
     /// Predicted box of each track.
     boxes: Boxes,
     /// Predicted oriented box of each track, when the geometry is oriented.
@@ -126,6 +162,8 @@ pub struct Engine {
     r_scale: Vec<f32>,
     /// Unmatched strong detections considered for new tracks, by score.
     start_candidates: Vec<u32>,
+    /// Buffers of selective `ReID` and the rollback snapshot.
+    selective: Box<Selective>,
     /// Rows to write out.
     shown: Vec<u32>,
     out: Output,
@@ -197,6 +235,40 @@ impl<'a> Frame<'a> {
                 Err(error)
             }
         }
+    }
+
+    /// Track the frame, embedding only the detections a selective `ReID` needs with
+    /// `embedder`.
+    ///
+    /// On any error of the embedder or of the frame, the whole frame is rolled back:
+    /// stats, tracks, time and each track's last embedded time are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Embedder`] if the embedder fails, or the appearance errors of an
+    /// embedding shape, width or value.
+    ///
+    /// # Panics
+    ///
+    /// If restoring the internal snapshot of a frame whose embedder failed fails,
+    /// which cannot happen for a state the engine just encoded.
+    #[allow(clippy::must_use_candidate)] // Tracking is the point.
+    pub fn run_with_embedder(self, embedder: &mut dyn Embedder) -> Result<&'a Output, Error> {
+        let time = self.time;
+        let camera = self.camera;
+        let engine = self.engine;
+        let mut writer = std::mem::take(&mut engine.selective.snapshot);
+        writer.clear();
+        engine.encode_state(&mut writer);
+        let result = engine.step_with_embedder(time, camera, embedder);
+        if result.is_err() {
+            let mut reader = Reader::new(writer.as_slice());
+            engine
+                .restore_state(&mut reader)
+                .expect("a snapshot restores");
+        }
+        engine.selective.snapshot = writer;
+        result.map(|()| &engine.out)
     }
 }
 
@@ -277,7 +349,6 @@ impl Engine {
             stats: Stats::default(),
             dets: Detections::default(),
             matcher: Matcher::default(),
-            det_vectors: Vectors::default(),
             boxes: Boxes::default(),
             oriented_boxes: oriented.then(Box::<OrientedBoxes>::default),
             last_boxes: Boxes::default(),
@@ -291,6 +362,7 @@ impl Engine {
             cols: Vec::new(),
             r_scale: Vec::new(),
             start_candidates: Vec::new(),
+            selective: Box::default(),
             shown: Vec::new(),
             out: Output::default(),
         })
@@ -409,6 +481,8 @@ impl Engine {
             s.tracks_started,
             s.tracks_evicted,
             s.tracks_refused,
+            s.embedder_calls,
+            s.embedded_boxes,
         ] {
             writer.u64(value);
         }
@@ -456,6 +530,8 @@ impl Engine {
             tracks_started: reader.u64()?,
             tracks_evicted: reader.u64()?,
             tracks_refused: reader.u64()?,
+            embedder_calls: reader.u64()?,
+            embedded_boxes: reader.u64()?,
         };
         let tracks = Tracks::decode_state_oriented(
             reader,
@@ -478,7 +554,7 @@ impl Engine {
     fn clear_scratch(&mut self) {
         self.dets = Detections::default();
         self.matcher = Matcher::default();
-        self.det_vectors = Vectors::default();
+        self.selective.det_vectors = Vectors::default();
         self.boxes = Boxes::default();
         if let Some(boxes) = &mut self.oriented_boxes {
             **boxes = OrientedBoxes::default();
@@ -496,6 +572,12 @@ impl Engine {
         self.cols.clear();
         self.r_scale.clear();
         self.start_candidates.clear();
+        self.selective.det_overlaps.clear();
+        self.selective.det_first.clear();
+        self.selective.track_overlaps.clear();
+        self.selective.embedding_rows.clear();
+        self.selective.embedding_boxes.clear();
+        self.selective.embedding_values.clear();
         self.shown.clear();
         self.out.clear();
     }
@@ -518,6 +600,29 @@ impl Engine {
         camera: Option<CameraInput<'_>>,
         embeddings: Option<EmbeddingInput<'_>>,
     ) -> Result<Option<Frame<'_>>, Error> {
+        let Some((time, camera)) = self.accept(rows, time, camera)? else {
+            return Ok(None);
+        };
+        let width = match self.plan.geometry {
+            Geometry::AxisAligned => 6,
+            Geometry::Oriented => 7,
+        };
+        self.read_embeddings(embeddings, rows.len() / width)?;
+        Ok(Some(Frame {
+            engine: self,
+            time,
+            camera,
+        }))
+    }
+
+    /// Check a frame and read its detections, without embeddings. `None` means the
+    /// frame was skipped because its time did not move forward.
+    fn accept(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+    ) -> Result<Option<(f64, Option<Affine>)>, Error> {
         let width = match self.plan.geometry {
             Geometry::AxisAligned => 6,
             Geometry::Oriented => 7,
@@ -548,7 +653,31 @@ impl Engine {
             Geometry::AxisAligned => self.dets.read(rows, self.options.drop_invalid)?,
             Geometry::Oriented => self.dets.read_oriented(rows, self.options.drop_invalid)?,
         }
-        self.read_embeddings(embeddings, rows.len() / width)?;
+        Ok(Some((time, camera)))
+    }
+
+    /// [`Engine::load`] for a frame whose embeddings come from an embedder in
+    /// [`Frame::run_with_embedder`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::load`], and [`Error::EmbeddingsUnused`] if the plan does not use
+    /// appearance.
+    fn load_with_embedder(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+    ) -> Result<Option<Frame<'_>>, Error> {
+        let Some((time, camera)) = self.accept(rows, time, camera)? else {
+            return Ok(None);
+        };
+        if self.plan.memory.is_none() {
+            return Err(Error::EmbeddingsUnused);
+        }
+        self.selective.det_vectors.dim = 0;
+        self.selective.det_vectors.present.clear();
+        self.selective.det_vectors.values.clear();
         Ok(Some(Frame {
             engine: self,
             time,
@@ -598,6 +727,29 @@ impl Engine {
         Ok(&self.out)
     }
 
+    /// [`Engine::update`] with `embedder` for selective `ReID`: only the detections the
+    /// frame needs are embedded, see [`Frame::run_with_embedder`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::load`], [`Error::Embedder`] if the embedder fails, or one of the
+    /// appearance errors if the embedder's output is not a valid embedding matrix.
+    /// The frame then changes nothing.
+    pub fn update_with_embedder(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+        embedder: &mut dyn Embedder,
+    ) -> Result<&Output, Error> {
+        if let Some(frame) = self.load_with_embedder(rows, time, camera)? {
+            frame.run_with_embedder(embedder)?;
+        } else {
+            self.out.clear();
+        }
+        Ok(&self.out)
+    }
+
     /// Check the embeddings of a frame whose detections have been read, copy those of the
     /// kept detections into `det_vectors` and scale the copy to unit vectors. Changes
     /// nothing if they are refused. `rows` is the number of rows given, before any were
@@ -608,16 +760,16 @@ impl Engine {
         rows: usize,
     ) -> Result<(), Error> {
         if self.plan.memory.is_none() {
-            self.det_vectors.dim = 0;
-            self.det_vectors.present.clear();
-            self.det_vectors.values.clear();
+            self.selective.det_vectors.dim = 0;
+            self.selective.det_vectors.present.clear();
+            self.selective.det_vectors.values.clear();
             // Nothing reads them, so passing any is a mistake that is reported.
             return match input {
                 Some(_) => Err(Error::EmbeddingsUnused),
                 None => Ok(()),
             };
         }
-        self.det_vectors.dim = 0;
+        self.selective.det_vectors.dim = 0;
         let Some(input) = input else {
             return if rows == 0 {
                 Ok(())
@@ -648,7 +800,7 @@ impl Engine {
         // The rows are copied first. The caller's array may be written by another thread
         // until it is read, so the checks and the scaling work on the copy alone: what is
         // checked is what is stored. The copy is kept only if every check passes.
-        let det = &mut self.det_vectors;
+        let det = &mut self.selective.det_vectors;
         det.values.clear();
         det.present.clear();
         for i in 0..self.dets.len() {
@@ -676,26 +828,227 @@ impl Engine {
         Ok(())
     }
 
+    fn begin(&mut self, time: f64, camera: Option<Affine>) {
+        self.stats.frames += 1;
+        self.stats.invalid_boxes += self.dets.dropped as u64;
+        self.kept = None;
+        if self.plan.memory.is_some() && self.selective.det_vectors.dim > 0 {
+            self.tracks
+                .set_appearance_width(self.selective.det_vectors.dim);
+        }
+        self.predict(time, camera);
+        self.time = Some(time);
+        self.split_detections();
+    }
+
+    fn finish(&mut self, time: f64, custom: Option<&mut dyn CustomFactor>) -> Result<(), Error> {
+        self.match_stages(time, custom)?;
+        self.apply_matches(time);
+        self.remove_unseen(time);
+        self.start_tracks(time);
+        self.write_output(time);
+        Ok(())
+    }
+
     fn step(
         &mut self,
         time: f64,
         camera: Option<Affine>,
         custom: Option<&mut dyn CustomFactor>,
     ) -> Result<(), Error> {
-        self.stats.frames += 1;
-        self.stats.invalid_boxes += self.dets.dropped as u64;
-        self.kept = None;
-        if self.plan.memory.is_some() && self.det_vectors.dim > 0 {
-            self.tracks.set_appearance_width(self.det_vectors.dim);
+        self.begin(time, camera);
+        self.finish(time, custom)
+    }
+
+    fn step_with_embedder(
+        &mut self,
+        time: f64,
+        camera: Option<Affine>,
+        embedder: &mut dyn Embedder,
+    ) -> Result<(), Error> {
+        self.begin(time, camera);
+        self.embed_selected(time, embedder)?;
+        self.finish(time, None)
+    }
+
+    /// Select the detections that need an embedding and call `embedder` for them once,
+    /// filling `det_vectors`.
+    #[allow(clippy::too_many_lines)]
+    fn embed_selected(&mut self, time: f64, embedder: &mut dyn Embedder) -> Result<(), Error> {
+        let Some(memory) = self.plan.memory else {
+            return Err(Error::EmbeddingsUnused);
+        };
+        let (nd, nt) = (self.dets.len(), self.tracks.len());
+        self.selective.det_overlaps.clear();
+        self.selective.det_overlaps.resize(nd, 0);
+        self.selective.det_first.clear();
+        self.selective.det_first.resize(nd, 0);
+        self.selective.track_overlaps.clear();
+        self.selective.track_overlaps.resize(nt, 0);
+
+        let oriented = self.plan.geometry == Geometry::Oriented;
+        let (dx1, dy1, dx2, dy2) = if oriented {
+            let b = &self.dets.oriented_boxes;
+            (&b.x1, &b.y1, &b.x2, &b.y2)
+        } else {
+            let b = &self.dets.boxes;
+            (&b.x1, &b.y1, &b.x2, &b.y2)
+        };
+        let (tx1, ty1, tx2, ty2) = if oriented {
+            let b = self
+                .oriented_boxes
+                .as_deref()
+                .expect("oriented engine has oriented boxes");
+            (&b.x1, &b.y1, &b.x2, &b.y2)
+        } else {
+            (
+                &self.boxes.x1,
+                &self.boxes.y1,
+                &self.boxes.x2,
+                &self.boxes.y2,
+            )
+        };
+        for t in 0..nt {
+            let ax1 = tx1[t];
+            let ay1 = ty1[t];
+            let ax2 = tx2[t];
+            let ay2 = ty2[t];
+            for i in 0..nd {
+                let width = ax2.min(dx2[i]) - ax1.max(dx1[i]);
+                let height = ay2.min(dy2[i]) - ay1.max(dy1[i]);
+                if width > 0.0 && height > 0.0 {
+                    if self.selective.det_overlaps[i] == 0 {
+                        self.selective.det_first[i] = t as u32;
+                    }
+                    self.selective.det_overlaps[i] += 1;
+                    self.selective.track_overlaps[t] += 1;
+                }
+            }
         }
-        self.predict(time, camera);
-        self.time = Some(time);
-        self.split_detections();
-        self.match_stages(time, custom)?;
-        self.apply_matches(time);
-        self.remove_unseen(time);
-        self.start_tracks(time);
-        self.write_output(time);
+
+        let states = self.tracks.state();
+        let appearance_stage_can_match = self.plan.stages.iter().any(|stage| {
+            matches!(stage.measure, Measure::Appearance)
+                && stage.dets & dets::STRONG != 0
+                && states
+                    .iter()
+                    .any(|&state| stage.tracks & (1 << state as u8) != 0)
+        });
+
+        let track_states = self.tracks.state();
+        let track_appearance = self.tracks.appearance();
+        let last_embedded = self.tracks.last_embedded();
+        let refresh_s = memory.refresh_s;
+        self.selective.embedding_rows.clear();
+        for i in 0..nd {
+            if self.det_bits[i] != dets::STRONG {
+                continue;
+            }
+            let overlaps = self.selective.det_overlaps[i];
+            let need = if overlaps == 0 {
+                self.dets.score[i] > self.new_track_for(self.dets.class_id[i])
+                    || appearance_stage_can_match
+            } else if overlaps == 1 {
+                let t = self.selective.det_first[i] as usize;
+                track_states[t] == TrackState::Lost
+                    || self.selective.track_overlaps[t] >= 2
+                    || track_appearance.row(t).is_none()
+                    || time - last_embedded[t] > refresh_s
+            } else {
+                true
+            };
+            if need {
+                self.selective.embedding_rows.push(i as u32);
+            }
+        }
+
+        let k = self.selective.embedding_rows.len();
+        if k == 0 {
+            self.selective.det_vectors.dim = 0;
+            self.selective.det_vectors.present.clear();
+            self.selective.det_vectors.present.resize(nd, false);
+            self.selective.det_vectors.values.clear();
+            return Ok(());
+        }
+        self.selective.embedding_boxes.clear();
+        if oriented {
+            let b = &self.dets.oriented_boxes;
+            for &i in &self.selective.embedding_rows {
+                let i = i as usize;
+                self.selective
+                    .embedding_boxes
+                    .push([b.x1[i], b.y1[i], b.x2[i], b.y2[i]]);
+            }
+        } else {
+            let b = &self.dets.boxes;
+            for &i in &self.selective.embedding_rows {
+                let i = i as usize;
+                self.selective
+                    .embedding_boxes
+                    .push([b.x1[i], b.y1[i], b.x2[i], b.y2[i]]);
+            }
+        }
+        self.selective.embedding_values.clear();
+        let width = embedder
+            .embed(
+                &self.selective.embedding_boxes,
+                &mut self.selective.embedding_values,
+            )
+            .map_err(|message| Error::Embedder { message })?;
+        if !(1..=MOST_WIDTH).contains(&width) {
+            return Err(Error::EmbeddingWidth { value: width });
+        }
+        if k.checked_mul(width) != Some(self.selective.embedding_values.len()) {
+            return Err(Error::EmbeddingRows {
+                rows: k,
+                values: self.selective.embedding_values.len(),
+            });
+        }
+        let stored = self.tracks.appearance().dim();
+        if stored != 0 && width != stored {
+            return Err(Error::EmbeddingWidthChanged {
+                expected: stored,
+                got: width,
+            });
+        }
+        let finite = self
+            .selective
+            .embedding_values
+            .iter()
+            .fold(true, |ok, v| ok & v.is_finite());
+        if !finite {
+            for (index, values) in self
+                .selective
+                .embedding_values
+                .chunks_exact(width)
+                .enumerate()
+            {
+                if let Some(&value) = values.iter().find(|v| !v.is_finite()) {
+                    let detection = self.selective.embedding_rows[index] as usize;
+                    return Err(Error::EmbeddingValue {
+                        row: self.dets.source(detection) as usize,
+                        value,
+                    });
+                }
+            }
+        }
+        self.stats.embedder_calls += 1;
+        self.stats.embedded_boxes += k as u64;
+        self.tracks.set_appearance_width(width);
+        let values = &self.selective.embedding_values;
+        let det = &mut self.selective.det_vectors;
+        det.dim = width;
+        det.present.clear();
+        det.present.resize(nd, false);
+        det.values.clear();
+        det.values.resize(nd * width, 0.0);
+        for (index, &detection) in self.selective.embedding_rows.iter().enumerate() {
+            let detection = detection as usize;
+            let source = &values[index * width..(index + 1) * width];
+            let target = &mut det.values[detection * width..(detection + 1) * width];
+            target.copy_from_slice(source);
+            det.present[detection] = normalize(target);
+        }
         Ok(())
     }
 
@@ -935,7 +1288,7 @@ impl Engine {
             },
             check_class,
             track_vectors: self.tracks.appearance(),
-            det_vectors: &self.det_vectors,
+            det_vectors: &self.selective.det_vectors,
             fade: &self.plan.fade,
             now: time,
             noise: self.plan.noise,
@@ -1006,7 +1359,7 @@ impl Engine {
             CompiledMotion::Stationary => self.tracks.follow(&self.rows, 0),
         }
         if let Some(memory) = self.plan.memory {
-            self.remember(memory);
+            self.remember(memory, time);
         }
         for (&row, &col) in self.rows.iter().zip(&self.cols) {
             let col = col as usize;
@@ -1042,7 +1395,7 @@ impl Engine {
 
     /// Mix the embeddings of this frame's strong matches into the memories of their
     /// tracks. Weak detections never change a memory.
-    fn remember(&mut self, memory: Memory) {
+    fn remember(&mut self, memory: Memory, time: f64) {
         let strong = self.strong();
         let per_class = self.plan.per_class.is_some();
         for (&row, &col) in self.rows.iter().zip(&self.cols) {
@@ -1053,7 +1406,7 @@ impl Engine {
             } else {
                 strong
             };
-            if score <= strong || !self.det_vectors.present[col] {
+            if score <= strong || !self.selective.det_vectors.present[col] {
                 continue;
             }
             let keep = memory.keep;
@@ -1064,8 +1417,12 @@ impl Engine {
             } else {
                 keep
             };
-            self.tracks
-                .mix_vector(row as usize, self.det_vectors.row(col), share);
+            if self
+                .tracks
+                .mix_vector(row as usize, self.selective.det_vectors.row(col), share)
+            {
+                self.tracks.set_last_embedded(row as usize, time);
+            }
         }
     }
 
@@ -1229,8 +1586,10 @@ impl Engine {
             }
         };
         // A new track takes the embedding of its detection.
-        if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
-            self.tracks.set_vector(row, self.det_vectors.row(i));
+        if self.selective.det_vectors.dim > 0 && self.selective.det_vectors.present[i] {
+            self.tracks
+                .set_vector(row, self.selective.det_vectors.row(i));
+            self.tracks.set_last_embedded(row, time);
         }
         if confirmed {
             self.tracks.state_mut()[row] = TrackState::Confirmed;

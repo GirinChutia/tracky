@@ -124,6 +124,19 @@ pub struct Memory {
     /// Whether the score of a strong detection changes the weight, as in Deep OC-SORT.
     /// The weight is then `keep` at the strong level and 1 at score 1 of `1 - keep`.
     pub by_score: bool,
+    /// Seconds a stored appearance memory stays fresh. A detection overlapping a single
+    /// track is embedded again once it is older than this. Finite, 0 or more.
+    pub refresh_s: f64,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            keep: 0.9,
+            by_score: false,
+            refresh_s: 1.0,
+        }
+    }
 }
 
 /// Pairs of similar appearance count at least as much as their similarity.
@@ -661,6 +674,11 @@ impl Plan {
         if let Some(memory) = spec.memory {
             if !(0.0..=1.0).contains(&memory.keep) {
                 return Err(Error::Keep { value: memory.keep });
+            }
+            if !(memory.refresh_s.is_finite() && memory.refresh_s >= 0.0) {
+                return Err(Error::RefreshSeconds {
+                    value: memory.refresh_s,
+                });
             }
         }
         let memory = match (uses_appearance, spec.memory) {

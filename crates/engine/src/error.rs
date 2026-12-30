@@ -111,8 +111,12 @@ pub enum Error {
     CameraCombined,
     /// `Memory.keep` outside 0 to 1.
     Keep { value: f32 },
+    /// `Memory.refresh_s` is negative, infinite or not a number.
+    RefreshSeconds { value: f64 },
     /// A stage uses appearance but no `Memory` was given.
     NoMemory,
+    /// The embedder failed.
+    Embedder { message: String },
     /// `AppearanceFloor.max_distance` outside its range.
     FloorDistance { stage: usize, value: f32 },
     /// `AppearanceFloor.min_iou` outside its range.
@@ -432,9 +436,14 @@ impl fmt::Display for Error {
             Self::Keep { value } => {
                 write!(f, "Memory.keep must be between 0 and 1, got {value:?}")
             }
+            Self::RefreshSeconds { value } => write!(
+                f,
+                "Memory.refresh_s must be a finite number of seconds, 0 or more, got {value:?}"
+            ),
             Self::NoMemory => f.write_str(
                 "a stage uses appearance, so the config needs Config.appearance (Memory)",
             ),
+            Self::Embedder { ref message } => write!(f, "embedder: {message}"),
             Self::FloorDistance { stage, value } => write!(
                 f,
                 "stages[{stage}].prefer: AppearanceFloor.max_distance must be between 0 and 2, \

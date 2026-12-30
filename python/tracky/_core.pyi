@@ -57,8 +57,9 @@ class _Engine:
         skip_bad_time: bool,
         image_size: tuple[float, float] | None = None,
         fps: float | None = None,
-        # (keep, by_score) of the appearance memory; None if no stage uses appearance.
-        appearance: tuple[float, bool] | None = None,
+        # (keep, by_score, refresh_s) of the appearance memory; None if no stage uses
+        # appearance.
+        appearance: tuple[float, bool, float] | None = None,
         # (class_id, strong, weak, new_track, confirm_hits, max_unseen_s, edge_unseen_s,
         # fade_s, fade_to, new_track_max_iou), with None where a field is not overridden.
         per_class: list[
@@ -126,8 +127,9 @@ class _Engine:
         drop_invalid: bool,
         skip_bad_time: bool,
         image_size: tuple[float, float] | None = None,
-        # (keep, by_score) of the appearance memory; None if no stage uses appearance.
-        appearance: tuple[float, bool] | None = None,
+        # (keep, by_score, refresh_s) of the appearance memory; None if no stage uses
+        # appearance.
+        appearance: tuple[float, bool, float] | None = None,
         # (class_id, strong, weak, new_track, confirm_hits, max_unseen_s, edge_unseen_s,
         # fade_s, fade_to, new_track_max_iou), with None where a field is not overridden.
         per_class: list[
@@ -164,8 +166,25 @@ class _Engine:
         npt.NDArray[np.float32],  # age_s [M]
         npt.NDArray[np.float32],  # unseen_s [M]
     ]: ...
+    def update_with_embedder(
+        self,
+        dets: npt.NDArray[np.float32],
+        time: float | None,
+        camera: npt.NDArray[np.float64] | None = None,  # [2, 3], any memory layout
+        image: object = None,
+        embedder: Callable[[object, npt.NDArray[np.float32]], npt.ArrayLike] | None = None,
+    ) -> tuple[
+        npt.NDArray[np.int64],  # ids [M]
+        npt.NDArray[np.float32],  # boxes [M, 4] or [M, 5] when oriented
+        npt.NDArray[np.float32],  # scores [M]
+        npt.NDArray[np.int32],  # class_ids [M]
+        npt.NDArray[np.int32],  # det_index [M]
+        npt.NDArray[np.uint8],  # states [M]
+        npt.NDArray[np.float32],  # age_s [M]
+        npt.NDArray[np.float32],  # unseen_s [M]
+    ]: ...
     def reset(self) -> None: ...
-    def stats(self) -> tuple[int, int, int, int, int, int, int]: ...
+    def stats(self) -> tuple[int, int, int, int, int, int, int, int, int]: ...
     def _save_state(self) -> tuple[bytes, bytes]: ...
     def _restore_state(self, state: bytes) -> None: ...
 

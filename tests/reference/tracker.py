@@ -24,9 +24,10 @@ It does not check the constructor's values, and it does not have the engine's
 safeguard that holds a velocity variance at its lower bound against rounding.
 """
 
+import copy
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -148,6 +149,7 @@ class Track:
     filter_at_last: tuple[FloatArray, FloatArray]
     misses: int = 0  # tracked frames since o[0]
     vector: FloatArray | None = None  # the appearance memory e: unit length, or None
+    last_embedded: float = 0.0  # time its memory was last set or mixed
     oriented: bool = False
 
     def box(self) -> FloatArray:
@@ -479,16 +481,18 @@ class ReferenceEngine:
         edge_margin: float,
         edge_unseen_s: float,
         image_size: tuple[float, float] | None = None,
-        appearance: tuple[float, bool] | None = None,
+        appearance: tuple[float, bool] | tuple[float, bool, float] | None = None,
         fade_s: float = 0.0,
         fade_to: float = 0.5,
         new_track_max_iou: float = 1.0,
         per_class: Sequence[ClassOverrideTuple] = (),
         class_groups: Sequence[Sequence[int]] = (),
         geometry: str = "axis_aligned",
+        refresh_s: float = 1.0,
     ) -> None:
-        """Start with no tracks and no time. ``appearance`` is ``(keep, by_score)``.
+        """Start with no tracks and no time.
 
+        ``appearance`` is ``(keep, by_score)`` or ``(keep, by_score, refresh_s)``.
         ``fade_s`` and ``fade_to`` are those of ``Lifecycle``; 0 seconds turns fading off.
         ``new_track_max_iou`` is that of ``Lifecycle``; 1 turns suppression off.
         """
@@ -563,7 +567,17 @@ class ReferenceEngine:
             for stage in stages
             for kind, *_ in stage[5]
         )
-        self.appearance = appearance if uses else None
+        if uses and appearance is not None:
+            if len(appearance) == 2:
+                keep, by_score = appearance
+                stored_refresh = refresh_s
+            else:
+                keep, by_score, stored_refresh = appearance
+            self.appearance: tuple[float, bool] | None = (keep, by_score)
+            self.refresh_s = float(stored_refresh)
+        else:
+            self.appearance = None
+            self.refresh_s = float(refresh_s)
         self.dim: int | None = None  # embedding width, from the first accepted frame
         # How often each rule applied, for the property test's report.
         self.fired: Counter[str] = Counter()
@@ -592,6 +606,8 @@ class ReferenceEngine:
         self.tracks_started = 0
         self.tracks_evicted = 0
         self.tracks_refused = 0
+        self.embedder_calls = 0
+        self.embedded_boxes = 0
         self.limits = self.adapted_limits(0)  # those of the latest tracked frame
 
     def override(self, class_id: int) -> dict[str, Any]:
@@ -674,19 +690,30 @@ class ReferenceEngine:
             return True
         return any(self.fade_for(class_id) is not None for class_id in self.per_class)
 
-    def update(  # noqa: PLR0912, PLR0915
+    def update(  # noqa: PLR0912, PLR0915, PLR0917
         self,
         dets: NDArray[np.float32],
         time: float,
         camera: npt.ArrayLike | None = None,
         embeddings: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[[object, NDArray[np.float32]], Any] | None = None,
     ) -> tuple[Any, ...]:
         """Track one frame of ``dets [N, 6]`` at ``time`` seconds.
 
         ``camera`` is the matrix ``[[a, b, tx], [c, d, ty]]`` from the frame of the
         previous call to this one, or None. ``embeddings`` is ``[N, D]``, one row per
-        detection, or None.
+        detection, or None. With ``embedder``, only the boxes a selective ReID needs are
+        passed to ``embedder(image, boxes)``.
         """
+        if embeddings is not None and embedder is not None:
+            raise ValueError("pass either embeddings= or embedder=, not both")
+        if image is not None and embedder is None:
+            raise ValueError("image= needs embedder=; pass both together")
+        if embedder is not None and image is None:
+            raise ValueError("embedder= needs image=; pass both together")
+        if embedder is not None and self.appearance is None:
+            raise ValueError(EMBEDDING_UNUSED)
         # Every check comes before any change: the time, then the camera, then the boxes.
         self.check_types(dets, time)
         skip = self.time is not None and time <= self.time
@@ -714,13 +741,15 @@ class ReferenceEngine:
             if not all(valid) and not self.drop_invalid:
                 first = valid.index(False)
                 raise ValueError(invalid_message(first, dets[first]))
-        vectors = self.embedding_vectors(embeddings, valid)
+        vectors = None if embedder is not None else self.embedding_vectors(embeddings, valid)
+        # An embedder error rolls the whole frame back, as the engine does.
+        saved = copy.deepcopy(self.__dict__) if embedder is not None else None
 
         # The frame is accepted.
         self.frames += 1
         self.invalid_boxes += valid.count(False)
         self.kept = None
-        self.vectors = vectors
+        self.vectors = [] if vectors is None else vectors
         # Tracks have no time before the first frame, so they have nothing to move then.
         if motion is not None:
             self.move_camera(motion)
@@ -733,6 +762,14 @@ class ReferenceEngine:
         above_weak = self.above_weak(rows, valid)
         self.limits = self.adapted_limits(len(above_weak))
         level = self.split(rows, above_weak)
+        if embedder is not None:
+            try:
+                vectors = self.selective_vectors(rows, valid, level, image, embedder)
+            except BaseException:
+                if saved is not None:
+                    self.__dict__.update(saved)
+                raise
+            self.vectors = vectors
         matches = self.match(rows, level)
         for t, i in matches.items():
             self.correct(self.tracks[t], rows[i], i, time)
@@ -742,7 +779,7 @@ class ReferenceEngine:
             if vector is None:
                 continue
             if self.score_of(rows[i]) > self.strong_for(self.class_of(rows[i])):
-                self.remember(self.tracks[t], vector, self.score_of(rows[i]))
+                self.remember(self.tracks[t], vector, self.score_of(rows[i]), time)
             else:
                 self.fired["weak match, memory kept"] += 1
         self.drop_unmatched(set(matches), time)
@@ -830,13 +867,143 @@ class ReferenceEngine:
             )
         return matrix
 
-    def remember(self, track: Track, vector: FloatArray, score: float) -> None:
-        """Update the memory ``e`` of a track with the embedding of a strong detection."""
+    def update_with_embedder(
+        self,
+        dets: NDArray[np.float32],
+        time: float,
+        camera: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[[object, NDArray[np.float32]], Any] | None = None,
+    ) -> tuple[Any, ...]:
+        """Track one frame with selective ReID, calling ``embedder(image, boxes)``."""
+        if image is None or embedder is None:
+            raise ValueError("update_with_embedder needs both image and embedder")
+        return self.update(dets, time, camera, image=image, embedder=embedder)
+
+    def selective_vectors(  # noqa: PLR0912, PLR0915
+        self,
+        rows: FloatArray,
+        valid: list[bool],
+        level: dict[int, int],
+        image: object,
+        embedder: Callable[[object, NDArray[np.float32]], Any],
+    ) -> list[FloatArray | None]:
+        """Embeddings of only the detections the selective ReID needs, or None.
+
+        The selection rule is the engine's: see the task specification and
+        ``crates/engine/src/engine.rs``.
+        """
+        count = len(rows)
+        vectors: list[FloatArray | None] = [None] * count
+        det_overlaps = [0] * count
+        det_first = [0] * count
+        track_overlaps = [0] * len(self.tracks)
+        track_boxes = [
+            oriented_aabb(track.box5()) if self.oriented else track.box() for track in self.tracks
+        ]
+        det_boxes: list[FloatArray | None] = [
+            (None if not valid[i] else oriented_aabb(rows[i, :5]) if self.oriented else rows[i, :4])
+            for i in range(count)
+        ]
+        for t, track_box in enumerate(track_boxes):
+            tx1, ty1, tx2, ty2 = (float(v) for v in track_box)
+            for i in range(count):
+                detection_box = det_boxes[i]
+                if detection_box is None:
+                    continue
+                dx1, dy1, dx2, dy2 = (float(v) for v in detection_box)
+                if min(tx2, dx2) - max(tx1, dx1) > 0.0 and min(ty2, dy2) - max(ty1, dy1) > 0.0:
+                    if det_overlaps[i] == 0:
+                        det_first[i] = t
+                    det_overlaps[i] += 1
+                    track_overlaps[t] += 1
+        appearance_can_match = any(
+            any(kind == APPEARANCE for kind, _ in stage[2])
+            and stage[0] & STRONG != 0
+            and any(track.state & stage[1] for track in self.tracks)
+            for stage in self.stages
+        )
+        selected: list[int] = []
+        for i in range(count):
+            if not valid[i] or level.get(i) != STRONG:
+                continue
+            overlaps = det_overlaps[i]
+            if overlaps == 0:
+                need = (
+                    self.score_of(rows[i]) > self.new_track_for(self.class_of(rows[i]))
+                    or appearance_can_match
+                )
+            elif overlaps == 1:
+                t = det_first[i]
+                track = self.tracks[t]
+                need = (
+                    track.state == LOST
+                    or track_overlaps[t] >= 2
+                    or track.vector is None
+                    or (self.time is not None and self.time - track.last_embedded > self.refresh_s)
+                )
+            else:
+                need = True
+            if need:
+                selected.append(i)
+        if not selected:
+            return vectors
+        boxes = np.ascontiguousarray(
+            [oriented_aabb(rows[i, :5]) if self.oriented else rows[i, :4] for i in selected],
+            dtype=np.float32,
+        )
+        with np.errstate(over="ignore"):
+            given = np.asarray(embedder(image, boxes), dtype=np.float32)
+        shape = given.shape
+        if given.ndim != 2:
+            raise ValueError(f"embedder must return [K, D], got shape {shape}")
+        width = shape[1]
+        if not 1 <= width <= MAX_EMBEDDING_WIDTH:
+            raise ValueError(
+                f"embeddings must have between 1 and {MAX_EMBEDDING_WIDTH} numbers per row, "
+                f"got {width}"
+            )
+        if given.size != len(selected) * width:
+            raise ValueError(
+                f"embeddings must be [N, D] with one row per detection, got {given.size} "
+                f"numbers for {len(selected)} detections"
+            )
+        if self.dim is not None and width != self.dim:
+            raise ValueError(
+                f"embeddings must keep the width of the first frame until reset(), "
+                f"{self.dim}, got {width}"
+            )
+        matrix = given.astype(np.float64)
+        for k, i in enumerate(selected):
+            row = matrix[k]
+            if not np.isfinite(row).all():
+                bad = row[~np.isfinite(row)][0]
+                raise ValueError(f"embeddings must hold finite numbers, got {bad} in row {i}")
+            peak = float(np.abs(row).max())
+            if peak == 0:
+                continue
+            unit = row / peak
+            vectors[i] = unit / np.linalg.norm(unit)
+        self.dim = width
+        self.embedder_calls += 1
+        self.embedded_boxes += len(selected)
+        return vectors
+
+    def remember(
+        self, track: Track, vector: FloatArray, score: float, time: float | None = None
+    ) -> bool:
+        """Update the memory ``e`` of a track with the embedding of a strong detection.
+
+        Returns whether the memory was created or mixed. Updates ``last_embedded`` when
+        ``time`` is given.
+        """
         assert self.appearance is not None
         if track.vector is None:
             self.fired["memory: first embedding"] += 1
             track.vector = vector.copy()
-            return
+            if time is not None:
+                track.last_embedded = time
+            return True
         keep, by_score = self.appearance
         share = keep  # the weight of e
         if by_score:
@@ -847,9 +1014,12 @@ class ReferenceEngine:
         length = float(np.linalg.norm(mixed))
         if length < ZERO_LENGTH:
             self.fired["memory: result of length 0, kept"] += 1
-            return  # e stays
+            return False  # e stays
         self.fired["memory: mixed"] += 1
         track.vector = mixed / length
+        if time is not None:
+            track.last_embedded = time
+        return True
 
     def cosine(self, track: Track, index: int) -> float | None:
         """The cosine of a track's memory and a detection's embedding, or None."""
@@ -1657,6 +1827,7 @@ class ReferenceEngine:
                     observations=[Observation(box, time, angle)],
                     filter_at_last=(x.copy(), p.copy()),
                     vector=None if (own := self.vectors[index]) is None else own.copy(),
+                    last_embedded=time if self.vectors[index] is not None else 0.0,
                     oriented=True,
                 )
             )
@@ -1686,6 +1857,7 @@ class ReferenceEngine:
                 observations=[Observation(row[:4].copy(), time)],
                 filter_at_last=(x.copy(), p.copy()),
                 vector=None if (own := self.vectors[index]) is None else own.copy(),
+                last_embedded=time if self.vectors[index] is not None else 0.0,
             )
         )
         self.next_id += 1
@@ -1715,8 +1887,11 @@ class ReferenceEngine:
         self.kept = None
         self.dim = None
 
-    def stats(self) -> tuple[int, int, int, int, int, int, int]:
-        """Frames, skipped, invalid, ignored, started, evicted and refused."""
+    def stats(self) -> tuple[int, int, int, int, int, int, int, int, int]:
+        """Frames, skipped, invalid, ignored, started, evicted, refused, embedder calls.
+
+        The last field is the number of embedded boxes.
+        """
         return (
             self.frames,
             self.skipped_frames,
@@ -1725,4 +1900,6 @@ class ReferenceEngine:
             self.tracks_started,
             self.tracks_evicted,
             self.tracks_refused,
+            self.embedder_calls,
+            self.embedded_boxes,
         )

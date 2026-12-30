@@ -69,12 +69,13 @@ def _check_appearance_options(
         return
     defaults = preset.__kwdefaults__ or {}
     for name, value in given.items():
-        # The memory weight also applies to the appearance-only re-identification stage.
-        if name == "appearance_keep" and reid and "reid" in defaults:
+        # The memory weight and refresh also apply to the appearance-only re-identification
+        # stage.
+        if name in ("appearance_keep", "appearance_refresh_s") and reid and "reid" in defaults:
             continue
         if value != defaults[name]:
             needs = f"{preset.__name__}(appearance=True)"
-            if name == "appearance_keep" and "reid" in defaults:
+            if name in ("appearance_keep", "appearance_refresh_s") and "reid" in defaults:
                 needs += f" or {preset.__name__}(reid=True)"
             raise ConfigError(
                 f"{name} ({value}) needs {needs}; without "
@@ -184,6 +185,7 @@ def boosttrack(
     appearance_weight: float = 0.75,
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
+    appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """BoostTrack++: Stanojevic and Todorovic, MVA 2024 (arXiv 2408.13003).
@@ -224,6 +226,8 @@ def boosttrack(
             From Deep OC-SORT.
         appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
             OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Ours.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
@@ -239,12 +243,14 @@ def boosttrack(
     weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
     _check_appearance_options(
         boosttrack,
         appearance,
         appearance_weight=weight,
         appearance_boost=boost,
         appearance_keep=keep,
+        appearance_refresh_s=refresh,
     )
     geometry = _geometry("geometry", geometry)
     prefer: list[Shape | Mahalanobis | AppearanceBonus] = []
@@ -267,7 +273,11 @@ def boosttrack(
         motion=ConstantVelocity(),
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
-        appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
+        appearance=(
+            AppearanceMemory(keep=keep, by_score=True, refresh_s=refresh)
+            if appearance
+            else AppearanceMemory()
+        ),
         geometry=geometry,
     )
 
@@ -286,6 +296,7 @@ def _two_stage(
     appearance_distance: float,
     appearance_min_iou: float,
     appearance_keep: float,
+    appearance_refresh_s: float,
     fade_s: float = 0.0,
     fade_to: float = 0.5,
     reid: bool = False,
@@ -306,6 +317,7 @@ def _two_stage(
     distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
     floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
     _check_appearance_options(
         preset,
         appearance,
@@ -313,6 +325,7 @@ def _two_stage(
         appearance_distance=distance,
         appearance_min_iou=floor_iou,
         appearance_keep=keep,
+        appearance_refresh_s=refresh,
     )
     geometry = _geometry("geometry", geometry)
     prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
@@ -335,7 +348,11 @@ def _two_stage(
             confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, fade_s=fade_s, fade_to=fade_to
         ),
         same_class=same_class,
-        appearance=AppearanceMemory(keep=keep) if appearance or reid else AppearanceMemory(),
+        appearance=(
+            AppearanceMemory(keep=keep, refresh_s=refresh)
+            if appearance or reid
+            else AppearanceMemory()
+        ),
         geometry=geometry,
     )
 
@@ -353,6 +370,7 @@ def botsort(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """BoT-SORT: Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022.
@@ -393,6 +411,8 @@ def botsort(
             From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
             From the paper, 0.9. Only strong detections change it.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Ours.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     return _two_stage(
@@ -408,6 +428,7 @@ def botsort(
         appearance_distance=appearance_distance,
         appearance_min_iou=appearance_min_iou,
         appearance_keep=appearance_keep,
+        appearance_refresh_s=appearance_refresh_s,
         geometry=geometry,
     )
 
@@ -427,6 +448,7 @@ def tracky(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    appearance_refresh_s: float = 1.0,
     reid: bool = False,
     reid_min_similarity: float = 0.75,
     geometry: Geometry = "axis_aligned",
@@ -470,6 +492,8 @@ def tracky(
             From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
             From the paper, 0.9. Allowed with ``appearance=True`` or ``reid=True``.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Allowed with ``appearance=True`` or ``reid=True``. Ours.
         reid: find lost people again by their looks alone, even in another place. True adds
             a final stage that matches lost tracks to strong detections by `Appearance`
             similarity, and takes ``embeddings`` in ``update``. False, the default, leaves
@@ -496,6 +520,7 @@ def tracky(
         appearance_distance=appearance_distance,
         appearance_min_iou=appearance_min_iou,
         appearance_keep=appearance_keep,
+        appearance_refresh_s=appearance_refresh_s,
         fade_s=fade,
         fade_to=fade_floor,
         reid=reid,
@@ -626,6 +651,7 @@ def deepocsort(
     appearance_weight: float = 0.75,
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
+    appearance_refresh_s: float = 1.0,
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
@@ -658,6 +684,8 @@ def deepocsort(
             The paper's value.
         appearance_keep: the weight of a track's old embedding, 0 to 1. The paper's
             value, 0.95, with the weight then adapted by the score of the detection.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Ours.
         confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
             probation, is ours.
         max_unseen_s: seconds a lost track is kept. Ours.
@@ -680,6 +708,7 @@ def deepocsort(
     weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
     first, second = base.stages
     stages = [
         replace(
@@ -691,7 +720,7 @@ def deepocsort(
     return replace(
         base,
         stages=stages,
-        appearance=AppearanceMemory(keep=keep, by_score=True),
+        appearance=AppearanceMemory(keep=keep, by_score=True, refresh_s=refresh),
     )
 
 
@@ -711,6 +740,7 @@ def hybridsort(
     appearance_weight: float = 0.75,
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
+    appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """Hybrid-SORT: Yang et al., AAAI 2024.
@@ -757,6 +787,8 @@ def hybridsort(
             From Deep OC-SORT.
         appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
             OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Ours.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
@@ -772,12 +804,14 @@ def hybridsort(
     weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
     _check_appearance_options(
         hybridsort,
         appearance,
         appearance_weight=weight,
         appearance_boost=boost,
         appearance_keep=keep,
+        appearance_refresh_s=refresh,
     )
     geometry = _geometry("geometry", geometry)
     similarity = IoU() * HeightOverlap()
@@ -807,7 +841,11 @@ def hybridsort(
         motion=ConstantVelocity(replay_gaps=True),
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
-        appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
+        appearance=(
+            AppearanceMemory(keep=keep, by_score=True, refresh_s=refresh)
+            if appearance
+            else AppearanceMemory()
+        ),
         geometry=geometry,
     )
 
@@ -826,6 +864,7 @@ def tracktrack(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """TrackTrack: Shim et al., CVPR 2025 (arXiv 2411.15838).
@@ -868,6 +907,8 @@ def tracktrack(
             0 to 1. From BoT-SORT (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to
             1. From BoT-SORT, 0.9. Only strong detections change it.
+        appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
+            finite and at least 0. Ours.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
@@ -881,12 +922,14 @@ def tracktrack(
     distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
     floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
     _check_appearance_options(
         tracktrack,
         appearance,
         appearance_distance=distance,
         appearance_min_iou=floor_iou,
         appearance_keep=keep,
+        appearance_refresh_s=refresh,
     )
     geometry = _geometry("geometry", geometry)
     similarity = IoU() * HeightOverlap()
@@ -934,7 +977,9 @@ def tracktrack(
             new_track_max_iou=max_iou,
         ),
         same_class=same_class,
-        appearance=AppearanceMemory(keep=keep) if appearance else AppearanceMemory(),
+        appearance=(
+            AppearanceMemory(keep=keep, refresh_s=refresh) if appearance else AppearanceMemory()
+        ),
         geometry=geometry,
     )
 

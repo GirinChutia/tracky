@@ -111,6 +111,7 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        appearance_refresh_s: float = 1.0,
         geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
@@ -137,6 +138,7 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        appearance_refresh_s: float = 1.0,
         reid: bool = False,
         reid_min_similarity: float = 0.75,
         geometry: Geometry = "axis_aligned",
@@ -201,6 +203,7 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+        appearance_refresh_s: float = 1.0,
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
@@ -231,6 +234,7 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+        appearance_refresh_s: float = 1.0,
         geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
@@ -258,6 +262,7 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+        appearance_refresh_s: float = 1.0,
         geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
@@ -283,6 +288,7 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        appearance_refresh_s: float = 1.0,
         geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
@@ -440,6 +446,8 @@ class Tracker:
         class_ids: npt.ArrayLike | None = None,
         camera: npt.ArrayLike | None = None,
         embeddings: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[[object, npt.NDArray[np.float32]], npt.ArrayLike] | None = None,
     ) -> Tracks:
         """Track one frame.
 
@@ -477,18 +485,19 @@ class Tracker:
                 strong detections are read. ``D`` is from 1 to 8192 and stays the same
                 until `reset`. A frame without detections takes ``[0, D]`` or an empty
                 list. Any array of numbers works; a contiguous ``float32`` array is the
-                fast path.
+                fast path. Cannot be combined with ``image`` and ``embedder``.
+            image: the frame handed to ``embedder`` unchanged. Required with
+                ``embedder``, and not allowed without it.
+            embedder: ``embedder(image, boxes)``, called with the boxes
+                ``[K, 4]`` (float32, x1, y1, x2, y2) of only the detections a selective
+                ReID needs, and returning ``[K, D]`` embeddings. When given, the existing
+                embeddings path is not used. Requires ``image``, and the tracker must use
+                appearance.
 
         Raises:
             ValueError: bad input or a bad time. Nothing changes then.
         """
-        if embeddings is not None and not self._uses_appearance:
-            raise ValueError(
-                "embeddings were given, but this tracker does not use appearance. Leave them "
-                "out, or use botsort(appearance=True), deepocsort, tracky(reid=True), an "
-                "Appearance similarity, or an AppearanceFloor or AppearanceBonus in a "
-                "Match.prefer"
-            )
+        _check_embedding_inputs(embeddings, image, embedder, self._uses_appearance)
         matrix = None if camera is None else _camera(camera)
         rounded = None
         width = 7 if self._config.geometry == "oriented" else 6
@@ -509,6 +518,10 @@ class Tracker:
         vectors = None if embeddings is None else _embeddings(embeddings, len(array))
         try:
             # The calls without embeddings are as before, so they cost no more.
+            if embedder is not None:
+                return Tracks(
+                    self._engine.update_with_embedder(array, timestamp, matrix, image, embedder)
+                )
             if vectors is not None:
                 return Tracks(self._engine.update(array, timestamp, matrix, vectors))
             if matrix is None:
@@ -746,6 +759,38 @@ class Tracker:
         self._include = new_include
 
 
+def _check_embedding_inputs(
+    embeddings: npt.ArrayLike | None,
+    image: object,
+    embedder: Callable[[object, npt.NDArray[np.float32]], npt.ArrayLike] | None,
+    uses_appearance: bool,
+) -> None:
+    """Check embeddings, image and embedder together before a frame is sent."""
+    if embeddings is not None and embedder is not None:
+        raise ValueError("pass either embeddings= or embedder=, not both")
+    if image is not None and embedder is None:
+        raise ValueError("image= needs embedder=; pass both together")
+    if embedder is not None:
+        if image is None:
+            raise ValueError("embedder= needs image=; pass both together")
+        if not callable(embedder):
+            raise ValueError(f"embedder must be callable, got {embedder!r}")
+        if not uses_appearance:
+            raise ValueError(
+                "an embedder was given, but this tracker does not use appearance. Leave "
+                "it out, or use botsort(appearance=True), deepocsort, tracky(reid=True), an "
+                "Appearance similarity, or an AppearanceFloor or AppearanceBonus in a "
+                "Match.prefer"
+            )
+    elif embeddings is not None and not uses_appearance:
+        raise ValueError(
+            "embeddings were given, but this tracker does not use appearance. Leave them "
+            "out, or use botsort(appearance=True), deepocsort, tracky(reid=True), an "
+            "Appearance similarity, or an AppearanceFloor or AppearanceBonus in a "
+            "Match.prefer"
+        )
+
+
 def _from_preset(name: str, options: dict[str, Any]) -> Config:
     preset = PRESETS.get(name)
     if preset is None:
@@ -871,7 +916,7 @@ def _engine_arguments(
         "fade_to": config.lifecycle.fade_to,
         "image_size": image_size,
         "appearance": (
-            (config.appearance.keep, config.appearance.by_score)
+            (config.appearance.keep, config.appearance.by_score, config.appearance.refresh_s)
             if uses_appearance(config)
             else None
         ),

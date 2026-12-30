@@ -77,7 +77,17 @@ def step(subject: ReferenceEngine, time: float, *rows: list[float]) -> Out:
 
 
 def stats(subject: ReferenceEngine) -> dict[str, int]:
-    names = ("frames", "skipped", "invalid", "ignored", "started", "evicted", "refused")
+    names = (
+        "frames",
+        "skipped",
+        "invalid",
+        "ignored",
+        "started",
+        "evicted",
+        "refused",
+        "embedder_calls",
+        "embedded_boxes",
+    )
     return dict(zip(names, subject.stats(), strict=True))
 
 

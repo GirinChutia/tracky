@@ -114,6 +114,7 @@ fn appearance_spec() -> Spec {
     s.memory = Some(Memory {
         keep: 0.85,
         by_score: true,
+        refresh_s: 1.0,
     });
     s
 }
@@ -303,7 +304,7 @@ fn malformed_and_corrupt_states_are_rejected() {
     // Time tag, kept tag and stats precede the tracks header.
     assert_eq!(good[0], 1, "time is Some");
     assert_eq!(good[9], 0, "kept is None");
-    let header = 1 + 8 + 1 + 7 * 8;
+    let header = 1 + 8 + 1 + 9 * 8;
     let mut bad_capacity = good.clone();
     bad_capacity[header..header + 4].copy_from_slice(&7_u32.to_le_bytes());
     assert!(decode_err(&spec, opts, &bad_capacity).is_err());

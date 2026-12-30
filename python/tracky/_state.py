@@ -19,7 +19,7 @@ from tracky.config import Config, ConfigError, _number, _sequence
 from tracky.presets import PRESETS
 
 MAGIC = b"TRKYSTAT"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 _HEADER = struct.Struct("<8sII")
 _U32 = struct.Struct("<I")

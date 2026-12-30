@@ -103,6 +103,7 @@ pub struct Tracks {
     hits: Vec<u32>,
     start_time: Vec<f64>,
     last_seen: Vec<f64>,
+    last_embedded: Vec<f64>,
     history: History,
     replay: Option<Replay>,
     /// The slot of each track's appearance memory, or [`NO_SLOT`]. Empty until
@@ -152,6 +153,7 @@ impl Tracks {
             hits: Vec::with_capacity(capacity),
             start_time: Vec::with_capacity(capacity),
             last_seen: Vec::with_capacity(capacity),
+            last_embedded: Vec::with_capacity(capacity),
             history: History::default(),
             replay: None,
             slot: Vec::with_capacity(capacity),
@@ -286,6 +288,23 @@ impl Tracks {
         &self.last_seen
     }
 
+    /// Time of each track's latest appearance embedding, in seconds. 0 for a track
+    /// that has not been embedded yet.
+    #[must_use]
+    pub fn last_embedded(&self) -> &[f64] {
+        &self.last_embedded
+    }
+
+    /// Record that track `row` was embedded at `time` seconds.
+    ///
+    /// # Panics
+    ///
+    /// If `row` is out of range.
+    pub fn set_last_embedded(&mut self, row: usize, time: f64) {
+        assert!(row < self.len(), "row {row} out of range");
+        self.last_embedded[row] = time;
+    }
+
     /// Remove all tracks. Ids are not reused afterwards.
     pub fn clear(&mut self) {
         self.keep.clear();
@@ -339,6 +358,7 @@ impl Tracks {
         fit_capacity(&mut self.hits, capacity);
         fit_capacity(&mut self.start_time, capacity);
         fit_capacity(&mut self.last_seen, capacity);
+        fit_capacity(&mut self.last_embedded, capacity);
         if self.memory.dim() > 0 {
             fit_capacity(&mut self.slot, capacity);
         }
@@ -410,13 +430,17 @@ impl Tracks {
     /// Mix the unit vector `f` into the memory of `row`:
     /// `e = normalized(share * e + (1 - share) * f)`. A row without memory takes
     /// `f`. A result of length 0 leaves the memory as it was.
-    pub fn mix_vector(&mut self, row: usize, f: &[f32], share: f32) {
+    ///
+    /// Returns whether the memory was created or mixed; `false` if the mix was
+    /// refused because it was too short.
+    #[must_use]
+    pub fn mix_vector(&mut self, row: usize, f: &[f32], share: f32) -> bool {
         let slot = self.slot[row];
         if slot == NO_SLOT {
             self.set_vector(row, f);
-            return;
+            return true;
         }
-        mix(self.memory.row_mut(slot), f, share);
+        mix(self.memory.row_mut(slot), f, share)
     }
 
     /// Add a tentative track from a detection box `[x1, y1, x2, y2]` in pixels
@@ -468,6 +492,7 @@ impl Tracks {
         self.hits.push(1);
         self.start_time.push(time);
         self.last_seen.push(time);
+        self.last_embedded.push(0.0);
         self.start_history(row, [x1, y1, x2, y2], time);
         if self.memory.dim() > 0 {
             // No vector yet: the caller stores one with `set_vector`, which takes a slot then.
@@ -546,6 +571,7 @@ impl Tracks {
         self.hits.push(1);
         self.start_time.push(time);
         self.last_seen.push(time);
+        self.last_embedded.push(0.0);
         self.start_history_oriented(row, [cx, cy, w, h, initial_angle], time);
         if self.memory.dim() > 0 {
             self.slot.push(NO_SLOT);
@@ -646,6 +672,7 @@ impl Tracks {
         f(&mut self.hits);
         f(&mut self.start_time);
         f(&mut self.last_seen);
+        f(&mut self.last_embedded);
         if self.history.depth > 0 {
             f(&mut self.history);
         }

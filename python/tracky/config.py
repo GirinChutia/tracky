@@ -494,12 +494,18 @@ class AppearanceMemory:
     memory keeps all of its weight at the strong level, and ``keep`` at score 1, so a
     surer detection moves the memory further. From Deep OC-SORT, whose value is
     ``keep=0.95``. False keeps ``keep`` for every match."""
+    refresh_s: float = 1.0
+    """Seconds a stored appearance memory stays fresh for selective ReID. A detection
+    overlapping one track is embedded again only when the track's last embedding is
+    older than this. Finite, at least 0."""
 
     def __post_init__(self) -> None:
         """Check the values."""
         keep = _number("AppearanceMemory.keep", self.keep, 0.0, 1.0)
         _instance("AppearanceMemory.by_score", self.by_score, bool)
+        refresh = _number("AppearanceMemory.refresh_s", self.refresh_s, 0.0)
         object.__setattr__(self, "keep", keep)
+        object.__setattr__(self, "refresh_s", refresh)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

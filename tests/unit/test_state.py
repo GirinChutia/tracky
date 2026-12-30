@@ -270,8 +270,8 @@ def test_bad_container_errors() -> None:
     with pytest.raises(ValueError, match="magic"):
         Tracker.from_state(b"BADMAGIC" + data[8:])
     newer = bytearray(data)
-    newer[8:12] = struct.pack("<I", 2)
-    with pytest.raises(ValueError, match=r"version 2"):
+    newer[8:12] = struct.pack("<I", 3)
+    with pytest.raises(ValueError, match=r"version 3"):
         Tracker.from_state(bytes(newer))
     with pytest.raises(ValueError, match="truncated"):
         Tracker.from_state(data[:-1])

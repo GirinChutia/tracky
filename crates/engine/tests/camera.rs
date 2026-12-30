@@ -27,8 +27,8 @@ fn verbose_skipping() -> Options {
 
 /// Filter state and stats of an engine, without the stats that count skips.
 fn tracks_of(engine: &tracky_engine::Engine) -> Vec<u64> {
-    // The first seven numbers of a snapshot are the stats.
-    snapshot(engine)[7..].to_vec()
+    // The first nine numbers of a snapshot are the stats.
+    snapshot(engine)[9..].to_vec()
 }
 
 #[test]

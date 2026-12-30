@@ -129,6 +129,7 @@ fn a_faded_lost_track_uses_the_appearance_floor_before_fading() {
             s.memory = Some(Memory {
                 keep: 0.9,
                 by_score: false,
+                refresh_s: 1.0,
             });
         }
         let mut e = engine(&s);
@@ -193,6 +194,7 @@ fn an_appearance_stage_does_not_fade_lost_tracks() {
     s.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
     let mut e = engine(&s);
     let look = [1.0_f32, 0.0];

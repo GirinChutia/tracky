@@ -501,6 +501,7 @@ fn every_oriented_stage_term_runs() {
     s.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
     s.lifecycle.max_unseen_s = 2.0;
     let mut e = engine(&s);

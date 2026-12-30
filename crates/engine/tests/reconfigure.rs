@@ -37,6 +37,7 @@ fn appearance_spec() -> Spec {
     s.memory = Some(Memory {
         keep: 0.85,
         by_score: true,
+        refresh_s: 1.0,
     });
     s
 }

@@ -12,8 +12,8 @@ use std::hint::black_box;
 use common::{ALL, KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, ClassOverride, Confidence, ConstantVelocity, Direction,
-    EmbeddingInput, Geometry, Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets,
-    states,
+    Embedder, EmbeddingInput, Geometry, Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage,
+    Term, dets, states,
 };
 
 thread_local! {
@@ -128,6 +128,7 @@ fn frames_do_not_allocate_after_warm_up() {
     appearing.memory = Some(Memory {
         keep: 0.95,
         by_score: true,
+        refresh_s: 1.0,
     });
 
     // Fading of lost tracks, on the same stages as `base`.
@@ -183,6 +184,7 @@ fn frames_do_not_allocate_after_warm_up() {
     reid.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
 
     // Track-Aware Initialization: candidates sorted in a reusable buffer.
@@ -237,6 +239,145 @@ fn frames_do_not_allocate_after_warm_up() {
         s.geometry = Geometry::Oriented;
         check(&s);
     }
+}
+
+/// A deterministic embedder that allocates nothing once `out` has grown.
+struct FixedEmbedder {
+    width: usize,
+}
+
+impl Embedder for FixedEmbedder {
+    fn embed(&mut self, boxes: &[[f32; 4]], out: &mut Vec<f32>) -> Result<usize, String> {
+        out.clear();
+        out.resize(boxes.len() * self.width, 0.0);
+        for (i, row) in out.chunks_exact_mut(self.width).enumerate() {
+            row[0] = 1.0;
+            if self.width > 1 {
+                row[1] = 0.1 * (i as f32 + 1.0);
+            }
+        }
+        Ok(self.width)
+    }
+}
+
+#[test]
+fn selective_reid_frames_do_not_allocate_after_warm_up() {
+    let mut every_frame = base();
+    every_frame.stages[0].floor = Some(AppearanceFloor {
+        max_distance: 0.25,
+        min_iou: 0.5,
+    });
+    every_frame.stages[0].bonus = Some(AppearanceBonus {
+        weight: 0.75,
+        boost: 0.5,
+    });
+    every_frame.memory = Some(Memory {
+        keep: 0.9,
+        by_score: true,
+        refresh_s: 0.0,
+    });
+
+    let mut refreshing = every_frame.clone();
+    refreshing.memory = Some(Memory {
+        keep: 0.9,
+        by_score: false,
+        refresh_s: 1.0,
+    });
+
+    let mut reid = refreshing.clone();
+    reid.stages.push(Stage {
+        dets: dets::STRONG,
+        tracks: states::LOST,
+        similarity: vec![Term::Appearance],
+        min_similarity: 0.75,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
+        confidence: None,
+        floor: None,
+        bonus: None,
+        shape: None,
+        mahalanobis: None,
+    });
+
+    for s in [&every_frame, &refreshing, &reid] {
+        check_selective(s);
+    }
+    for mut s in [every_frame, refreshing, reid] {
+        s.geometry = Geometry::Oriented;
+        check_selective(&s);
+    }
+}
+
+fn check_selective(s: &Spec) {
+    let oriented = s.geometry == Geometry::Oriented;
+    let options = Options {
+        include: states::TENTATIVE | states::LOST,
+        drop_invalid: true,
+        skip_bad_time: true,
+    };
+    let mut frames = scene(2, 120, 20, 3);
+    if oriented {
+        frames = frames
+            .into_iter()
+            .enumerate()
+            .map(|(frame, rows)| {
+                let mut out = Vec::with_capacity(rows.len() / 6 * 7);
+                for (i, row) in rows.chunks_exact(6).enumerate() {
+                    let [x1, y1, x2, y2, score, class] = row.try_into().expect("six columns");
+                    let cx = f32::midpoint(x1, x2);
+                    let cy = f32::midpoint(y1, y2);
+                    let w = x2 - x1;
+                    let h = y2 - y1;
+                    let angle = (((i * 37 + frame * 13) % 628) as f32) / 100.0 - 3.0;
+                    out.extend([cx, cy, w, h, angle, score, class]);
+                }
+                out
+            })
+            .collect();
+    }
+    for rows in frames.iter_mut().step_by(7) {
+        if oriented {
+            rows.extend([0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+        } else {
+            rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+        }
+    }
+    let pans = [
+        Matrix::new([1.0, 0.0, 1.5, 0.0, 1.0, -0.5]),
+        Matrix::new([1.0, 0.0, -2.0, 0.0, 1.0, 0.25]),
+    ];
+    let zoom = Matrix::new([1.01, 0.0, 0.0, 0.0, 0.99, 0.0]);
+    let mut embedder = FixedEmbedder { width: 8 };
+    let mut engine = with_options(s, options);
+    // Warm-up: one full run, so every buffer, including the rollback snapshot, has grown.
+    for (f, rows) in frames.iter().enumerate() {
+        let time = f as f64 / 30.0;
+        engine
+            .update_with_embedder(rows, time, Some(pans[f % 2].input()), &mut embedder)
+            .unwrap();
+        engine
+            .update_with_embedder(rows, time, Some(zoom.input()), &mut embedder)
+            .unwrap();
+    }
+    engine.reset();
+
+    for (f, rows) in frames.iter().enumerate() {
+        let time = f as f64 / 30.0;
+        let before = allocations();
+        engine
+            .update_with_embedder(rows, time, Some(pans[f % 2].input()), &mut embedder)
+            .unwrap();
+        engine
+            .update_with_embedder(rows, time, Some(zoom.input()), &mut embedder)
+            .unwrap();
+        assert_eq!(allocations() - before, 0, "frame {f}");
+    }
+    let stats = engine.stats();
+    assert!(
+        stats.embedder_calls > 0 && stats.embedded_boxes > 0,
+        "{stats:?}"
+    );
+    assert!(stats.invalid_boxes > 0 && stats.skipped_frames > 0);
 }
 
 fn check(s: &Spec) {

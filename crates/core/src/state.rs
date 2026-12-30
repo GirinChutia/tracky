@@ -62,6 +62,11 @@ impl Writer {
         self.bytes
     }
 
+    /// Empty the writer, keeping its capacity for reuse.
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
     /// Write one byte.
     pub fn u8(&mut self, value: u8) {
         self.bytes.push(value);

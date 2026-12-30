@@ -29,7 +29,7 @@ mod stage;
 
 pub use camera::CameraInput;
 pub use custom::{CustomDetections, CustomDets, CustomFactor, CustomPairs, CustomTracks};
-pub use engine::{Engine, Frame, Options, Output, ReconfigurePlan, Stats};
+pub use engine::{Embedder, Engine, Frame, Options, Output, ReconfigurePlan, Stats};
 pub use error::Error;
 pub use input::EmbeddingInput;
 pub use plan::{

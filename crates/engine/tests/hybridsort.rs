@@ -88,6 +88,7 @@ fn invalid_height_overlap_and_confidence_are_rejected() {
     s.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
     assert_eq!(
         Plan::new(&s).err(),
@@ -122,6 +123,7 @@ fn invalid_height_overlap_and_confidence_are_rejected() {
     s.memory = Some(Memory {
         keep: 0.9,
         by_score: false,
+        refresh_s: 1.0,
     });
     assert!(Plan::new(&s).is_ok());
     s.stages[0].floor = Some(AppearanceFloor {

@@ -115,6 +115,9 @@ impl Tracks {
         for &value in &self.last_seen {
             writer.f64(value);
         }
+        for &value in &self.last_embedded {
+            writer.f64(value);
+        }
 
         self.history.encode_state(writer);
         if let Some(replay) = &self.replay {
@@ -275,6 +278,12 @@ impl Tracks {
         }
         read_f64_into(reader, len, &mut tracks.start_time, "track start times")?;
         read_f64_into(reader, len, &mut tracks.last_seen, "track last seen times")?;
+        read_f64_into(
+            reader,
+            len,
+            &mut tracks.last_embedded,
+            "track last embedded times",
+        )?;
 
         tracks.history = History::decode_state(reader, len, capacity, depth)?;
         let present = reader.u8()?;
