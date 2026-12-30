@@ -6,6 +6,7 @@ use tracky_core::state::{Reader, StateError, Writer};
 use tracky_core::tracks::{Affine, TrackState, Tracks};
 
 use crate::camera::{self, CameraInput};
+use crate::custom::CustomFactor;
 use crate::error::Error;
 use crate::input::{Detections, EmbeddingInput, LARGEST_COORDINATE, MOST_WIDTH};
 use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Memory, Plan, Spec, dets, states};
@@ -137,10 +138,54 @@ impl<'a> Frame<'a> {
     }
 
     /// Track the frame and return what it reports.
+    ///
+    /// # Panics
+    ///
+    /// If the plan has a custom similarity factor, which needs
+    /// [`Frame::run_with_custom`] to supply a hook.
     #[allow(clippy::must_use_candidate)] // Tracking is the point.
     pub fn run(self) -> &'a Output {
-        self.engine.step(self.time, self.camera);
-        &self.engine.out
+        self.run_with_custom(None)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Track the frame with `custom` for any custom similarity factors, and
+    /// return what it reports.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Custom`] or [`Error::CustomMissing`] if a custom factor fails or
+    /// no hook was given. The frame then changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// If restoring the internal snapshot of a frame whose custom factor failed
+    /// fails, which cannot happen for a state the engine just encoded.
+    #[allow(clippy::must_use_candidate)] // Tracking is the point.
+    pub fn run_with_custom(
+        self,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<&'a Output, Error> {
+        let time = self.time;
+        let camera = self.camera;
+        let engine = self.engine;
+        if !engine.plan.custom {
+            engine.step(time, camera, custom)?;
+            return Ok(&engine.out);
+        }
+        let mut writer = Writer::new();
+        engine.encode_state(&mut writer);
+        let snapshot = writer.into_bytes();
+        match engine.step(time, camera, custom) {
+            Ok(()) => Ok(&engine.out),
+            Err(error) => {
+                let mut reader = Reader::new(&snapshot);
+                engine
+                    .restore_state(&mut reader)
+                    .expect("a snapshot restores");
+                Err(error)
+            }
+        }
     }
 }
 
@@ -467,7 +512,8 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// As [`Engine::load`].
+    /// As [`Engine::load`], and [`Error::CustomMissing`] if the plan has a custom
+    /// similarity factor.
     pub fn update(
         &mut self,
         rows: &[f32],
@@ -475,8 +521,29 @@ impl Engine {
         camera: Option<CameraInput<'_>>,
         embeddings: Option<EmbeddingInput<'_>>,
     ) -> Result<&Output, Error> {
+        self.update_with_custom(rows, time, camera, embeddings, None)
+    }
+
+    /// [`Engine::update`] with `custom` for any custom similarity factors.
+    ///
+    /// The hook is called at most once per custom factor of each stage and frame,
+    /// only when the stage has candidate pairs. Without any custom factor in the
+    /// plan, this takes the same path as [`Engine::update`]. If the hook fails,
+    /// the frame is rolled back and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::update`], and [`Error::Custom`] if a custom factor fails.
+    pub fn update_with_custom(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+        embeddings: Option<EmbeddingInput<'_>>,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<&Output, Error> {
         if let Some(frame) = self.load(rows, time, camera, embeddings)? {
-            frame.run();
+            frame.run_with_custom(custom)?;
         } else {
             self.out.clear();
         }
@@ -561,7 +628,12 @@ impl Engine {
         Ok(())
     }
 
-    fn step(&mut self, time: f64, camera: Option<Affine>) {
+    fn step(
+        &mut self,
+        time: f64,
+        camera: Option<Affine>,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<(), Error> {
         self.stats.frames += 1;
         self.stats.invalid_boxes += self.dets.dropped as u64;
         self.kept = None;
@@ -571,11 +643,12 @@ impl Engine {
         self.predict(time, camera);
         self.time = Some(time);
         self.split_detections();
-        self.match_stages(time);
+        self.match_stages(time, custom)?;
         self.apply_matches(time);
         self.remove_unseen(time);
         self.start_tracks(time);
         self.write_output(time);
+        Ok(())
     }
 
     /// Move every track by the camera, then to `time`, and drop those that stopped
@@ -735,7 +808,11 @@ impl Engine {
             as f32
     }
 
-    fn match_stages(&mut self, time: f64) {
+    fn match_stages<'custom, 'object>(
+        &mut self,
+        time: f64,
+        mut custom: Option<&'custom mut (dyn CustomFactor + 'object)>,
+    ) -> Result<(), Error> {
         self.track_bits.clear();
         self.track_bits
             .extend(self.tracks.state().iter().map(|&s| 1 << s as u8));
@@ -775,9 +852,10 @@ impl Engine {
             now: time,
             noise: self.plan.noise,
         };
-        for stage in &self.plan.stages {
+        for (stage_index, stage) in self.plan.stages.iter().enumerate() {
             let min = self.minimum(stage);
             self.matcher.run(
+                stage_index,
                 stage,
                 min,
                 &sides,
@@ -785,8 +863,10 @@ impl Engine {
                 &mut self.det_bits,
                 &mut self.rows,
                 &mut self.cols,
-            );
+                custom.as_deref_mut(),
+            )?;
         }
+        Ok(())
     }
 
     /// Correct the matched tracks and move every track to its new state.

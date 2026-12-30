@@ -16,6 +16,8 @@ use tracky_core::pairs::{
 };
 use tracky_core::tracks::{TrackState, Tracks};
 
+use crate::custom::{CustomDetections, CustomFactor, CustomPairs, CustomTracks};
+use crate::error::Error;
 use crate::plan::{CompiledStage, Factor, FadeMode, Measure};
 
 /// What the stages of one frame read.
@@ -74,6 +76,10 @@ pub(crate) struct Matcher {
     bonus: BonusScratch,
     /// Values the floor would raise each candidate to, from the similarity before fading.
     floor: Vec<f32>,
+    /// Track row of each candidate pair, for a custom factor.
+    custom_rows: Vec<u32>,
+    /// Factors returned by a custom factor, one per candidate pair.
+    custom_factors: Vec<f32>,
     assigner: Assigner,
     pairs: Vec<(u32, u32)>,
 }
@@ -90,6 +96,10 @@ struct Subset {
     class_key: Vec<u64>,
     /// Scores, only filled when a term needs them.
     score: Vec<f32>,
+    /// Ids, only filled for a custom factor.
+    id: Vec<i64>,
+    /// States as bytes, only filled for a custom factor.
+    states: Vec<u8>,
 }
 
 /// Which members of one side a stage takes.
@@ -281,8 +291,9 @@ impl Matcher {
     /// its bits are cleared, so later stages do not see it. `min` is the
     /// stage's minimum similarity for this frame.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Each is a different buffer.
-    pub(crate) fn run(
+    pub(crate) fn run<'custom, 'object>(
         &mut self,
+        stage_index: usize,
         stage: &CompiledStage,
         min: f32,
         sides: &Sides<'_>,
@@ -290,15 +301,16 @@ impl Matcher {
         det_bits: &mut [u8],
         rows: &mut Vec<u32>,
         cols: &mut Vec<u32>,
-    ) {
+        mut custom: Option<&'custom mut (dyn CustomFactor + 'object)>,
+    ) -> Result<(), Error> {
         let source = sides.track_side(stage.measure);
         let take_tracks = self.tracks.select(track_bits, stage.tracks, source);
         if take_tracks == Take::None {
-            return;
+            return Ok(());
         }
         let take_dets = self.dets.select(det_bits, stage.dets, sides.det_boxes);
         if take_dets == Take::None {
-            return;
+            return Ok(());
         }
         let all_tracks = take_tracks == Take::All;
         let all_dets = take_dets == Take::All;
@@ -342,6 +354,119 @@ impl Matcher {
                 }
                 Factor::HeightOverlap => {
                     multiply_height_overlap(track_boxes, det_boxes, &mut self.candidates);
+                }
+                Factor::Custom { index } => {
+                    if self.candidates.gain.is_empty() {
+                        continue;
+                    }
+                    let track_ids: &[i64] = if all_tracks {
+                        sides.tracks.id()
+                    } else {
+                        gather(sides.tracks.id(), &self.tracks.index, &mut self.tracks.id);
+                        &self.tracks.id
+                    };
+                    let track_scores: &[f32] = if all_tracks {
+                        sides.tracks.score()
+                    } else {
+                        gather(
+                            sides.tracks.score(),
+                            &self.tracks.index,
+                            &mut self.tracks.score,
+                        );
+                        &self.tracks.score
+                    };
+                    let track_classes: &[i32] = if all_tracks {
+                        sides.tracks.class_id()
+                    } else {
+                        gather(
+                            sides.tracks.class_id(),
+                            &self.tracks.index,
+                            &mut self.tracks.class_id,
+                        );
+                        &self.tracks.class_id
+                    };
+                    let states = sides.tracks.state();
+                    self.tracks.states.clear();
+                    if all_tracks {
+                        self.tracks
+                            .states
+                            .extend(states.iter().map(|&state| state as u8));
+                    } else {
+                        self.tracks
+                            .states
+                            .extend(self.tracks.index.iter().map(|&i| states[i as usize] as u8));
+                    }
+                    let det_scores: &[f32] = if all_dets {
+                        sides.det_score
+                    } else {
+                        gather(sides.det_score, &self.dets.index, &mut self.dets.score);
+                        &self.dets.score
+                    };
+                    let det_classes: &[i32] = if all_dets {
+                        sides.det_class
+                    } else {
+                        gather(sides.det_class, &self.dets.index, &mut self.dets.class_id);
+                        &self.dets.class_id
+                    };
+                    self.custom_rows.clear();
+                    for row in 0..self.candidates.rows() {
+                        let start = self.candidates.row_start[row] as usize;
+                        let end = self.candidates.row_start[row + 1] as usize;
+                        self.custom_rows
+                            .extend(std::iter::repeat_n(row as u32, end - start));
+                    }
+                    let count = self.candidates.gain.len();
+                    self.custom_factors.resize(count, 0.0);
+                    let Some(hook) = custom.as_deref_mut() else {
+                        return Err(Error::CustomMissing {
+                            stage: stage_index,
+                            factor_index: index,
+                        });
+                    };
+                    let tracks = CustomTracks {
+                        ids: track_ids,
+                        boxes: track_boxes,
+                        scores: track_scores,
+                        class_ids: track_classes,
+                        states: &self.tracks.states,
+                    };
+                    let dets = CustomDetections {
+                        boxes: det_boxes,
+                        scores: det_scores,
+                        class_ids: det_classes,
+                    };
+                    let pairs = CustomPairs {
+                        tracks: &self.custom_rows,
+                        dets: &self.candidates.col,
+                    };
+                    hook.evaluate(
+                        stage_index,
+                        index,
+                        tracks,
+                        dets,
+                        pairs,
+                        &mut self.custom_factors,
+                    )
+                    .map_err(|message| Error::Custom {
+                        stage: stage_index,
+                        factor_index: index,
+                        message,
+                    })?;
+                    for (i, &value) in self.custom_factors.iter().enumerate() {
+                        if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                            return Err(Error::Custom {
+                                stage: stage_index,
+                                factor_index: index,
+                                message: format!(
+                                    "value {i} must be finite and between 0 and 1, got {value:?}"
+                                ),
+                            });
+                        }
+                    }
+                    let factors = &self.custom_factors;
+                    for (gain, &factor) in self.candidates.gain.iter_mut().zip(factors) {
+                        *gain *= factor;
+                    }
                 }
             }
         }
@@ -446,6 +571,7 @@ impl Matcher {
             rows.push(row);
             cols.push(col);
         }
+        Ok(())
     }
 }
 

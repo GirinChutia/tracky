@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 
@@ -72,6 +75,7 @@ class _Engine:
         ] = ...,
         class_groups: list[list[int]] = ...,
         meta: bytes | None = None,
+        custom: list[Callable[..., Any]] = ...,
     ) -> None: ...
     def _reconfigure(
         self,
@@ -138,6 +142,7 @@ class _Engine:
         ] = ...,
         class_groups: list[list[int]] = ...,
         meta: bytes,
+        custom: list[Callable[..., Any]] = ...,
     ) -> None: ...
     def update(
         self,

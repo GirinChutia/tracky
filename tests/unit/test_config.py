@@ -499,11 +499,6 @@ def test_product_with_other_things(other: object) -> None:
         IoU() * other  # type: ignore[operator]
 
 
-def test_later_names_raise() -> None:
-    with pytest.raises(AttributeError, match=r"comes in v0.2"):
-        _ = tracky.Custom  # type: ignore[attr-defined]
-
-
 def test_per_class_is_stored_as_a_sorted_hashable_tuple() -> None:
     override = ClassOverride(max_unseen_s=3)
     config = valid_config(
@@ -690,5 +685,7 @@ def test_exports() -> None:
     assert all(hasattr(tracky, name) for name in tracky.__all__)
     assert "ClassOverride" in config.__all__
     assert "ClassOverride" in tracky.__all__
+    assert "Custom" in config.__all__
+    assert "Custom" in tracky.__all__
     assert "calibrate" in tracky.__all__
     assert callable(tracky.calibrate)

@@ -4,8 +4,6 @@
 x1, y1, x2, y2, score, class.
 """
 
-from typing import TYPE_CHECKING, Never
-
 from tracky import presets
 from tracky._core import __version__
 from tracky.calibrate import calibrate
@@ -22,6 +20,7 @@ from tracky.config import (
     Config,
     ConfigError,
     ConstantVelocity,
+    Custom,
     Direction,
     HeightOverlap,
     IoU,
@@ -50,6 +49,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "ConstantVelocity",
+    "Custom",
     "Direction",
     "HeightOverlap",
     "IoU",
@@ -71,11 +71,3 @@ __all__ = [
     "presets",
     "tracktrack",
 ]
-
-# Hidden from type checkers, which would otherwise accept any attribute name.
-if not TYPE_CHECKING:
-
-    def __getattr__(name: str) -> Never:
-        if name == "Custom":
-            raise AttributeError(f"tracky.{name} comes in v0.2")
-        raise AttributeError(f"module 'tracky' has no attribute {name!r}")

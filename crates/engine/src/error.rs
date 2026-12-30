@@ -9,7 +9,7 @@ const MOST_WIDTH: usize = crate::input::MOST_WIDTH;
 /// nothing.
 ///
 /// `stage` counts from 0, `row` is a row of the input.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[allow(missing_docs)] // The variant docs and `Display` say what the fields are.
 pub enum Error {
     /// A score level outside 0 to 1.
@@ -186,6 +186,22 @@ pub enum Error {
     ClassGroupDuplicate { group: usize, class_id: i32 },
     /// A class ID that appears in more than one class group.
     ClassGroupOverlap { class_id: i32 },
+    /// A custom similarity factor failed or returned an invalid value.
+    Custom {
+        /// Stage number, counting from 0.
+        stage: usize,
+        /// Index of the custom factor in the stage's similarity.
+        factor_index: usize,
+        /// Why the custom factor failed.
+        message: String,
+    },
+    /// A custom similarity factor is in the plan but no hook was given.
+    CustomMissing {
+        /// Stage number, counting from 0.
+        stage: usize,
+        /// Index of the custom factor in the stage's similarity.
+        factor_index: usize,
+    },
     /// A `reconfigure()` change that only a new tracker can make.
     NeedsNewTracker {
         /// The field that cannot change.
@@ -532,6 +548,19 @@ impl fmt::Display for Error {
             Self::ClassGroupOverlap { class_id } => {
                 write!(f, "class {class_id} appears in more than one class group")
             }
+            Self::Custom {
+                stage,
+                factor_index,
+                ref message,
+            } => write!(f, "stages[{stage}] custom factor {factor_index}: {message}"),
+            Self::CustomMissing {
+                stage,
+                factor_index,
+            } => write!(
+                f,
+                "stages[{stage}] custom factor {factor_index} needs a custom hook: use \
+                 Engine::update_with_custom"
+            ),
             Self::NeedsNewTracker { field, reason } => {
                 write!(f, "{field} needs a new tracker: {reason}")
             }

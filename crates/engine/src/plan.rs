@@ -190,7 +190,8 @@ pub struct Stage {
     /// Which tracks, as [`states`] bits, by their state when the frame began.
     pub tracks: u8,
     /// Terms that are multiplied. Exactly one must be an `IoU`, `BBSI` or
-    /// `Appearance`. `HeightOverlap` can appear once with a spatial measure.
+    /// `Appearance`. `HeightOverlap` can appear once with a spatial measure, and
+    /// `Custom` factors lower the value by their factor in `0..=1`.
     pub similarity: Vec<Term>,
     /// A pair must be above this, in `[0, 1)`, and at least 1/3 with `BBSI`.
     pub min_similarity: f32,
@@ -272,6 +273,11 @@ pub enum Term {
     Appearance,
     /// Vertical overlap of the two boxes, 0 to 1. A factor of a spatial stage.
     HeightOverlap,
+    /// A custom similarity factor, indexing the caller's custom hook.
+    Custom {
+        /// Index passed back to the [`crate::CustomFactor`] hook.
+        index: usize,
+    },
 }
 
 /// When tracks are confirmed and removed.
@@ -331,6 +337,8 @@ pub struct Plan {
     pub(crate) class_groups: Option<ClassGroups>,
     /// Whether new-track suppression can apply to any class.
     pub(crate) track_aware: bool,
+    /// Whether any stage has a custom similarity factor.
+    pub(crate) custom: bool,
 }
 
 /// The checked overrides of each class, sorted by class ID.
@@ -519,6 +527,7 @@ impl CompiledStage {
 pub(crate) enum Factor {
     Score,
     HeightOverlap,
+    Custom { index: usize },
 }
 
 impl Plan {
@@ -632,6 +641,9 @@ impl Plan {
         let uses_appearance = stages.iter().any(|s| {
             matches!(s.measure, Measure::Appearance) || s.floor.is_some() || s.bonus.is_some()
         });
+        let custom = stages
+            .iter()
+            .any(|s| s.factors.iter().any(|f| matches!(f, Factor::Custom { .. })));
         if let Some(memory) = spec.memory {
             if !(0.0..=1.0).contains(&memory.keep) {
                 return Err(Error::Keep { value: memory.keep });
@@ -660,6 +672,7 @@ impl Plan {
             per_class,
             class_groups,
             track_aware,
+            custom,
         })
     }
 
@@ -1066,6 +1079,7 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
                 factors.push(Factor::HeightOverlap);
             }
             Term::Score => factors.push(Factor::Score),
+            Term::Custom { index } => factors.push(Factor::Custom { index }),
         }
     }
     if measures != 1 {

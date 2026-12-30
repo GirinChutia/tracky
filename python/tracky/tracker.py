@@ -1,7 +1,7 @@
 """The tracker: checks and converts input, and runs the native engine."""
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Literal, Self, cast, overload
 
 import numpy as np
@@ -17,6 +17,7 @@ from tracky.config import (
     Config,
     ConfigError,
     ConstantVelocity,
+    Custom,
     Direction,
     IoU,
     Mahalanobis,
@@ -24,6 +25,7 @@ from tracky.config import (
     _number,
     _sequence,
     uses_appearance,
+    uses_custom,
 )
 from tracky.presets import PRESETS
 from tracky.tracks import Stats, Tracks
@@ -39,6 +41,7 @@ _DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
 _STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
 _TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3, "Appearance": 4, "HeightOverlap": 5}
 _LAST_SEEN_IOU = 2
+_CUSTOM_TERM = 6
 # The largest float32 below 1. A higher limit would round to 1, and a similarity is
 # above one exactly if it is above the other.
 _HIGHEST_MIN_SIMILARITY = 1 - 2**-24
@@ -387,15 +390,19 @@ class Tracker:
         self._include = tuple(s for s in _STATE_BITS if s in states)
         from tracky import _state  # noqa: PLC0415 (not needed until a tracker is made)
 
-        meta = _state.encode_metadata(
-            config,
-            fps=fps,
-            invalid=invalid,
-            on_bad_time=on_bad_time,
-            include=self._include,
-            image_size=image_size,
-            preset=preset,
-            preset_options=preset_options,
+        meta = (
+            b""
+            if uses_custom(config)
+            else _state.encode_metadata(
+                config,
+                fps=fps,
+                invalid=invalid,
+                on_bad_time=on_bad_time,
+                include=self._include,
+                image_size=image_size,
+                preset=preset,
+                preset_options=preset_options,
+            )
         )
         self._engine = _compile(
             config, self._include, invalid, on_bad_time, fps, image_size=image_size, meta=meta
@@ -513,6 +520,8 @@ class Tracker:
         `Tracker.from_state` restores a tracker whose later `update` calls give
         bit-identical results.
         """
+        if uses_custom(self._config):
+            raise ConfigError("Config with Custom(...) cannot be saved to dict/TOML/JSON")
         from tracky import _state  # noqa: PLC0415
 
         meta, state = self._engine._save_state()
@@ -686,15 +695,19 @@ class Tracker:
         new_uses_appearance = uses_appearance(new_config)
         from tracky import _state  # noqa: PLC0415 (not needed until a tracker is made)
 
-        meta = _state.encode_metadata(
-            new_config,
-            fps=self._fps,
-            invalid=new_invalid,
-            on_bad_time=new_on_bad_time,
-            include=new_include,
-            image_size=new_image_size,
-            preset=new_preset,
-            preset_options=new_preset_options,
+        meta = (
+            b""
+            if uses_custom(new_config)
+            else _state.encode_metadata(
+                new_config,
+                fps=self._fps,
+                invalid=new_invalid,
+                on_bad_time=new_on_bad_time,
+                include=new_include,
+                image_size=new_image_size,
+                preset=new_preset,
+                preset_options=new_preset_options,
+            )
         )
         arguments = _engine_arguments(
             new_config,
@@ -796,28 +809,30 @@ def _engine_arguments(
     meta: bytes,
 ) -> dict[str, Any]:
     stages = []
+    custom: list[Callable[..., Any]] = []
     for stage in config.stages:
         terms = getattr(stage.similarity, "terms", (stage.similarity,))
+        encoded: list[tuple[int, float]] = []
+        for term in terms:
+            if isinstance(term, Custom):
+                encoded.append((_CUSTOM_TERM, float(len(custom))))
+                custom.append(term.fn)
+            elif isinstance(term, IoU) and term.track_box == "last_seen":
+                encoded.append((_LAST_SEEN_IOU, term.buffer))
+            else:
+                encoded.append((_TERM_KINDS[type(term).__name__], getattr(term, "buffer", 0.0)))
         stages.append(
             (
                 _DETECTION_BITS[stage.dets],
                 sum(_STATE_BITS[s] for s in stage.tracks),
-                [
-                    (
-                        _LAST_SEEN_IOU
-                        if isinstance(t, IoU) and t.track_box == "last_seen"
-                        else _TERM_KINDS[type(t).__name__],
-                        getattr(t, "buffer", 0.0),
-                    )
-                    for t in terms
-                ],
+                encoded,
                 min(stage.min_similarity, _HIGHEST_MIN_SIMILARITY),
                 stage.min_similarity_per_tenfold,
                 [_preference(p) for p in stage.prefer],
             )
         )
     assert config.scores.new_track is not None
-    return {
+    arguments: dict[str, Any] = {
         "strong": config.scores.strong,
         "weak": config.scores.weak,
         "new_track": config.scores.new_track,
@@ -853,6 +868,9 @@ def _engine_arguments(
         "class_groups": [list(group) for group in config.class_groups],
         "meta": meta,
     }
+    if custom:
+        arguments["custom"] = custom
+    return arguments
 
 
 def _compile(

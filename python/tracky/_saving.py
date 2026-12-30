@@ -37,6 +37,7 @@ from tracky.config import (
     Shape,
     Similarity,
     Stationary,
+    uses_custom,
 )
 
 SCHEMA = 2
@@ -79,6 +80,8 @@ def _fields(cls: type) -> list[str]:
 
 def to_dict(config: Config) -> dict[str, Any]:
     """See `Config.to_dict`."""
+    if uses_custom(config):
+        raise ConfigError("Config with Custom(...) cannot be saved to dict/TOML/JSON")
     overrides = cast(tuple[tuple[int, ClassOverride], ...], config.per_class)
     return {
         "schema": SCHEMA,

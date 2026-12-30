@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral, Real
 from typing import Any, Literal, cast
+
+import numpy as np
+import numpy.typing as npt
 
 __all__ = [
     "BBSI",
@@ -24,6 +27,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "ConstantVelocity",
+    "Custom",
     "Direction",
     "HeightOverlap",
     "IoU",
@@ -136,6 +140,13 @@ def uses_appearance(config: Config) -> bool:
     )
 
 
+def uses_custom(config: Config) -> bool:
+    """Whether some stage of ``config`` uses a `Custom` similarity."""
+    return any(
+        isinstance(term, Custom) for stage in config.stages for term in _terms(stage.similarity)
+    )
+
+
 def _sequence(name: str, value: object) -> tuple[Any, ...]:
     if isinstance(value, str | bytes) or not isinstance(value, Sequence):
         raise ConfigError(f"{name} must be a list or tuple, got {value!r}")
@@ -226,8 +237,45 @@ class Score(Similarity):
     """
 
 
+@dataclass(frozen=True, slots=True)
+class Custom(Similarity):
+    """A Python function scaling candidate pairs, called once per stage and frame.
+
+    The function is called as ``fn(tracks, dets, pairs)`` only when the stage has
+    candidate pairs, never once per pair. It returns one factor per pair, finite
+    and in ``[0, 1]``, which multiplies the pair's similarity. A `Custom` term
+    must be multiplied with an `IoU`, `BBSI` or `Appearance`, optionally with
+    `HeightOverlap` and `Score`.
+
+    ``tracks`` has ``ids`` (int64 ``[T]``), ``boxes`` (float32 ``[T, 4]``, x1,
+    y1, x2, y2), ``scores`` (float32 ``[T]``), ``class_ids`` (int32 ``[T]``) and
+    ``states`` (uint8 ``[T]``). ``dets`` has ``boxes`` (float32 ``[D, 4]``),
+    ``scores`` (float32 ``[D]``) and ``class_ids`` (int32 ``[D]``). ``pairs`` is
+    int32 ``[K, 2]``, column 0 a row into ``tracks`` and column 1 a column into
+    ``dets``. The returned array-like must become a 1D float32 array of length
+    ``K`` with values in ``[0, 1]``.
+    """
+
+    fn: Callable[[Any, Any, npt.NDArray[np.int32]], npt.ArrayLike]
+    """The callback ``fn(tracks, dets, pairs)``; see the class description."""
+
+    def __post_init__(self) -> None:
+        """Check that the callback is callable."""
+        if not callable(self.fn):
+            raise ConfigError(f"Custom.fn must be callable, got {self.fn!r}")
+
+    def __repr__(self) -> str:
+        """Show the callback by name when it has one."""
+        name = getattr(self.fn, "__name__", None)
+        if isinstance(name, str):
+            return f"Custom({name})"
+        return f"Custom({self.fn!r})"
+
+
 def _term_order(term: Similarity) -> int:
-    """The canonical place of a term in a product: measure, HeightOverlap, Score."""
+    """The canonical place of a term in a product: measure, HeightOverlap, Score, Custom."""
+    if isinstance(term, Custom):
+        return 3
     if isinstance(term, Score):
         return 2
     return 1 if isinstance(term, HeightOverlap) else 0
@@ -239,16 +287,17 @@ class Product(Similarity):
 
     terms: tuple[Similarity, ...]
     """The factors, at least two, each an `IoU`, a `BBSI`, an `Appearance`, a
-    `HeightOverlap` or a `Score`. A measure comes first, then `HeightOverlap`, then
-    `Score`, so that the order of multiplication does not matter."""
+    `HeightOverlap`, a `Score` or a `Custom`. A measure comes first, then
+    `HeightOverlap`, then `Score`, then `Custom`, so that the order of
+    multiplication does not matter."""
 
     def __post_init__(self) -> None:
         """Check the values and put the terms in order."""
         for term in self.terms:
-            if not isinstance(term, IoU | BBSI | Appearance | HeightOverlap | Score):
+            if not isinstance(term, IoU | BBSI | Appearance | HeightOverlap | Score | Custom):
                 raise ConfigError(
-                    "a similarity term must be IoU, BBSI, Appearance, HeightOverlap or Score, "
-                    f"got {term!r}"
+                    "a similarity term must be IoU, BBSI, Appearance, HeightOverlap, Score "
+                    f"or Custom, got {term!r}"
                 )
         heights = sum(isinstance(term, HeightOverlap) for term in self.terms)
         if heights > 1:
@@ -570,9 +619,9 @@ class Match:
     """Which tracks, by their state when the frame began: one or more of
     ``"tentative"``, ``"confirmed"`` and ``"lost"``. Stored as a tuple in that order."""
     similarity: Similarity = field(default_factory=IoU)
-    """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `HeightOverlap` and/or
-    `Score`, with exactly one measure. `HeightOverlap` needs a spatial measure (`IoU` or
-    `BBSI`) and can appear once. 0 to 1."""
+    """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `HeightOverlap`,
+    `Score` and/or `Custom`, with exactly one measure. `HeightOverlap` needs a spatial
+    measure (`IoU` or `BBSI`) and can appear once. 0 to 1."""
     min_similarity: float = 0.2
     """A pair must have a similarity above this to match. At least 0, or 1/3 with
     `BBSI`, and below 1."""

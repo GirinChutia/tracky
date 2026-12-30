@@ -7,11 +7,12 @@ use numpy::{
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict};
 use tracky_engine::{
-    AppearanceBonus, AppearanceFloor, CameraInput, ClassOverride, Confidence, ConstantVelocity,
-    Direction, EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options,
-    Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
+    AppearanceBonus, AppearanceFloor, BoxesRef, CameraInput, ClassOverride, Confidence,
+    ConstantVelocity, CustomDetections, CustomFactor, CustomPairs, CustomTracks, Direction,
+    EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options, Output, Plan,
+    Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -236,6 +237,21 @@ fn stage(
             3 => Ok(Term::Bbsi),
             4 => Ok(Term::Appearance),
             5 => Ok(Term::HeightOverlap),
+            6 => {
+                if !parameter.is_finite()
+                    || parameter < 0.0
+                    || parameter.fract() != 0.0
+                    || parameter > 16_777_216.0
+                {
+                    return Err(PyValueError::new_err(format!(
+                        "Custom similarity index must be a non-negative whole number, got \
+                         {parameter}"
+                    )));
+                }
+                Ok(Term::Custom {
+                    index: parameter as usize,
+                })
+            }
             _ => Err(PyValueError::new_err(format!(
                 "unknown similarity term {kind}"
             ))),
@@ -257,10 +273,167 @@ fn stage(
     })
 }
 
+/// The tracks view passed to a Python custom similarity callback.
+#[pyclass(frozen, name = "_CustomTracks", module = "tracky._core")]
+struct PyCustomTracks {
+    #[pyo3(get)]
+    ids: Py<PyArray1<i64>>,
+    #[pyo3(get)]
+    boxes: Py<PyArray2<f32>>,
+    #[pyo3(get)]
+    scores: Py<PyArray1<f32>>,
+    #[pyo3(get)]
+    class_ids: Py<PyArray1<i32>>,
+    #[pyo3(get)]
+    states: Py<PyArray1<u8>>,
+}
+
+/// The detections view passed to a Python custom similarity callback.
+#[pyclass(frozen, name = "_CustomDetections", module = "tracky._core")]
+struct PyCustomDetections {
+    #[pyo3(get)]
+    boxes: Py<PyArray2<f32>>,
+    #[pyo3(get)]
+    scores: Py<PyArray1<f32>>,
+    #[pyo3(get)]
+    class_ids: Py<PyArray1<i32>>,
+}
+
+/// Boxes as a contiguous `[N, 4]` float32 array.
+fn box_array<'py>(py: Python<'py>, boxes: BoxesRef<'_>) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let count = boxes.len();
+    let array = PyArray2::<f32>::zeros(py, [count, 4], false);
+    let mut writable = array.readwrite();
+    let slice = writable.as_slice_mut()?;
+    for i in 0..count {
+        let row = &mut slice[i * 4..i * 4 + 4];
+        row[0] = boxes.x1[i];
+        row[1] = boxes.y1[i];
+        row[2] = boxes.x2[i];
+        row[3] = boxes.y2[i];
+    }
+    drop(writable);
+    Ok(array)
+}
+
+fn tracks_view(py: Python<'_>, tracks: CustomTracks<'_>) -> PyResult<Py<PyAny>> {
+    let value = PyCustomTracks {
+        ids: PyArray1::from_slice(py, tracks.ids).unbind(),
+        boxes: box_array(py, tracks.boxes)?.unbind(),
+        scores: PyArray1::from_slice(py, tracks.scores).unbind(),
+        class_ids: PyArray1::from_slice(py, tracks.class_ids).unbind(),
+        states: PyArray1::from_slice(py, tracks.states).unbind(),
+    };
+    Ok(Py::new(py, value)?.into_any())
+}
+
+fn detections_view(py: Python<'_>, dets: CustomDetections<'_>) -> PyResult<Py<PyAny>> {
+    let value = PyCustomDetections {
+        boxes: box_array(py, dets.boxes)?.unbind(),
+        scores: PyArray1::from_slice(py, dets.scores).unbind(),
+        class_ids: PyArray1::from_slice(py, dets.class_ids).unbind(),
+    };
+    Ok(Py::new(py, value)?.into_any())
+}
+
+fn pairs_array<'py>(
+    py: Python<'py>,
+    pairs: CustomPairs<'_>,
+) -> PyResult<Bound<'py, PyArray2<i32>>> {
+    let mut flat = Vec::with_capacity(pairs.len() * 2);
+    for (&row, &col) in pairs.tracks.iter().zip(pairs.dets) {
+        let row = i32::try_from(row)
+            .map_err(|_| PyValueError::new_err("custom pair track row is out of range"))?;
+        let col = i32::try_from(col)
+            .map_err(|_| PyValueError::new_err("custom pair detection column is out of range"))?;
+        flat.push(row);
+        flat.push(col);
+    }
+    PyArray1::from_vec(py, flat).reshape([pairs.len(), 2])
+}
+
+/// Adapter that calls a Python custom similarity callback.
+struct PyCustomFactor<'py, 'a> {
+    py: Python<'py>,
+    callables: &'a [Py<PyAny>],
+    error: Option<PyErr>,
+}
+
+impl PyCustomFactor<'_, '_> {
+    fn run(
+        &self,
+        stage: usize,
+        factor_index: usize,
+        tracks: CustomTracks<'_>,
+        dets: CustomDetections<'_>,
+        pairs: CustomPairs<'_>,
+        out: &mut [f32],
+    ) -> PyResult<()> {
+        let Some(callable) = self.callables.get(factor_index) else {
+            return Err(PyValueError::new_err(format!(
+                "stages[{stage}] custom factor {factor_index} has no Python callable"
+            )));
+        };
+        let tracks = tracks_view(self.py, tracks)?;
+        let dets = detections_view(self.py, dets)?;
+        let pairs = pairs_array(self.py, pairs)?;
+        let result =
+            callable
+                .bind(self.py)
+                .call1((tracks.bind(self.py), dets.bind(self.py), pairs))?;
+        let numpy = self.py.import("numpy")?;
+        let kwargs = PyDict::new(self.py);
+        kwargs.set_item("dtype", numpy.getattr("float32")?)?;
+        let array = numpy.getattr("asarray")?.call((result,), Some(&kwargs))?;
+        let array = array.cast::<PyArrayDyn<f32>>().map_err(|_| {
+            PyValueError::new_err(format!(
+                "stages[{stage}] custom callback result must hold numbers"
+            ))
+        })?;
+        let array = array.readonly();
+        let shape = array.shape();
+        if shape.len() != 1 || shape[0] != out.len() {
+            return Err(PyValueError::new_err(format!(
+                "stages[{stage}] custom callback must return a 1D array of length {}, got shape \
+                 {shape:?}",
+                out.len()
+            )));
+        }
+        if let Ok(slice) = array.as_slice() {
+            out.copy_from_slice(slice);
+        } else {
+            for (slot, value) in out.iter_mut().zip(array.as_array().iter()) {
+                *slot = *value;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl CustomFactor for PyCustomFactor<'_, '_> {
+    fn evaluate(
+        &mut self,
+        stage: usize,
+        factor_index: usize,
+        tracks: CustomTracks<'_>,
+        dets: CustomDetections<'_>,
+        pairs: CustomPairs<'_>,
+        out: &mut [f32],
+    ) -> Result<(), String> {
+        if let Err(error) = self.run(stage, factor_index, tracks, dets, pairs, out) {
+            let message = error.to_string();
+            self.error = Some(error);
+            return Err(message);
+        }
+        Ok(())
+    }
+}
+
 struct Built {
     spec: Spec,
     options: Options,
     all_pairs: bool,
+    has_custom: bool,
 }
 
 /// Build the checked plan inputs from the arguments of `_Engine` and `_reconfigure`.
@@ -295,6 +468,9 @@ fn build(
     let all_pairs = stages.iter().any(|stage| {
         stage.2.iter().any(|&(kind, _)| kind == 4) || stage.5.iter().any(|&(kind, ..)| kind == 2)
     });
+    let has_custom = stages
+        .iter()
+        .any(|stage| stage.2.iter().any(|&(kind, _)| kind == 6));
     let spec = Spec {
         scores: ScoreLevels {
             strong,
@@ -337,6 +513,7 @@ fn build(
         spec,
         options,
         all_pairs,
+        has_custom,
     })
 }
 
@@ -363,6 +540,10 @@ struct Stream {
     /// Whether a stage compares every pair of tracks and detections: the appearance
     /// bonus and an `Appearance` stage do.
     all_pairs: bool,
+    /// Whether any stage has a Python custom similarity factor.
+    has_custom: bool,
+    /// Python callables for the plan's custom similarity factors.
+    custom: Vec<Py<PyAny>>,
 }
 
 impl PyEngine {
@@ -388,7 +569,7 @@ impl PyEngine {
         motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
         edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
         skip_bad_time, image_size=None, fps=None, appearance=None, per_class=Vec::new(),
-        class_groups=Vec::new(), meta=None))]
+        class_groups=Vec::new(), meta=None, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -417,11 +598,13 @@ impl PyEngine {
         per_class: Vec<ClassTuple>,
         class_groups: Vec<Vec<i32>>,
         meta: Option<Vec<u8>>,
+        custom: Vec<Py<PyAny>>,
     ) -> PyResult<Self> {
         let Built {
             spec,
             options,
             all_pairs,
+            has_custom,
         } = build(
             strong,
             weak,
@@ -456,6 +639,8 @@ impl PyEngine {
                 frame: 0,
                 meta: meta.unwrap_or_default(),
                 all_pairs,
+                has_custom,
+                custom,
             }),
             fps,
         })
@@ -466,7 +651,7 @@ impl PyEngine {
         motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
         edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
         skip_bad_time, image_size=None, appearance=None, per_class=Vec::new(),
-        class_groups=Vec::new(), meta))]
+        class_groups=Vec::new(), meta, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn _reconfigure(
         &self,
@@ -495,11 +680,13 @@ impl PyEngine {
         per_class: Vec<ClassTuple>,
         class_groups: Vec<Vec<i32>>,
         meta: Vec<u8>,
+        custom: Vec<Py<PyAny>>,
     ) -> PyResult<()> {
         let Built {
             spec,
             options,
             all_pairs,
+            has_custom,
         } = build(
             strong,
             weak,
@@ -533,6 +720,8 @@ impl PyEngine {
             .map_err(value_error)?;
         stream.meta = meta;
         stream.all_pairs = all_pairs;
+        stream.has_custom = has_custom;
+        stream.custom = custom;
         Ok(())
     }
 
@@ -540,6 +729,7 @@ impl PyEngine {
     /// given exactly if the engine has no `fps`. `camera` is the `[2, 3]` matrix from
     /// the previous call to this one, or None. `embeddings` is `[N, D]`, or None.
     #[pyo3(signature = (dets, time, camera=None, embeddings=None))]
+    #[allow(clippy::too_many_lines)] // The fast path stays inline.
     fn update<'py>(
         &self,
         py: Python<'py>,
@@ -571,6 +761,8 @@ impl PyEngine {
             frame: count,
             meta: _,
             all_pairs,
+            has_custom,
+            custom,
         } = &mut *stream;
         // Counted under the lock, so that every frame gets its own time.
         let time = match (time, self.fps) {
@@ -641,12 +833,28 @@ impl PyEngine {
         let frame = engine
             .load(dets.as_slice()?, time, input, embedding_input)
             .map_err(value_error)?;
-        *count += 1;
         // The array is read; other threads may now change it.
         drop(dets);
         let Some(frame) = frame else {
+            *count += 1;
             return arrays(py, &Output::default());
         };
+        if *has_custom {
+            // A Python callback needs the interpreter lock held.
+            let mut adapter = PyCustomFactor {
+                py,
+                callables: custom.as_slice(),
+                error: None,
+            };
+            let out = match frame.run_with_custom(Some(&mut adapter)) {
+                Ok(out) => out,
+                Err(error) => {
+                    return Err(adapter.error.take().unwrap_or_else(|| value_error(error)));
+                }
+            };
+            *count += 1;
+            return arrays(py, out);
+        }
         // The lock is kept for small frames, where taking it back from another thread would
         // cost more than the frame. Large appearance work releases it too.
         let detach = size >= DETACH_FROM
@@ -658,6 +866,7 @@ impl PyEngine {
         } else {
             frame.run()
         };
+        *count += 1;
         arrays(py, out)
     }
 

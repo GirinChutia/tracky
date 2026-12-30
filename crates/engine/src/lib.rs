@@ -19,6 +19,7 @@
 //! After warm-up nothing allocates, unless a frame is larger than any before it.
 
 mod camera;
+mod custom;
 mod engine;
 mod error;
 mod input;
@@ -26,6 +27,7 @@ mod plan;
 mod stage;
 
 pub use camera::CameraInput;
+pub use custom::{CustomDetections, CustomDets, CustomFactor, CustomPairs, CustomTracks};
 pub use engine::{Engine, Frame, Options, Output, ReconfigurePlan, Stats};
 pub use error::Error;
 pub use input::EmbeddingInput;
@@ -34,4 +36,5 @@ pub use plan::{
     Lifecycle, Mahalanobis, Memory, Motion, Plan, ScoreLevels, Shape, Spec, Stage, Term, dets,
     states,
 };
+pub use tracky_core::boxes::BoxesRef;
 pub use tracky_core::state::{Reader, StateError, Writer};
