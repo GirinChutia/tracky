@@ -82,6 +82,15 @@ def test_missing_stage_is_marked() -> None:
             ["replay_gaps           True", "prefer                Direction(per_radian=0.2"],
         ),
         (
+            "hybridsort",
+            [
+                "replay_gaps           True",
+                "similarity            IoU(buffer=0.0) * HeightOverlap()",
+                "prefer                Direction(per_radian=0.2, steps=3, "
+                "min_shift=1.0), Confidence(weight=0.2)",
+            ],
+        ),
+        (
             "cbiou",
             ["type                  AverageVelocity", "similarity            IoU(buffer=0.5)"],
         ),
@@ -117,6 +126,9 @@ def test_turning_a_setting_off_is_marked() -> None:
     )
     text = Tracker("ocsort", direction_min_shift=0).explain()
     assert "min_shift=0.0)" in text
+    text = Tracker("hybridsort", appearance=True).explain()
+    assert "appearance" in text
+    assert "AppearanceBonus(weight=0.75, boost=0.5)" in text
 
 
 def test_another_motion_model_is_marked_once() -> None:

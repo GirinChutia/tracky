@@ -9,10 +9,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
-use common::{KALMAN, Matrix, scene, spec, stage, with_options};
+use common::{ALL, KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
-    AppearanceBonus, AppearanceFloor, ConstantVelocity, Direction, EmbeddingInput, Memory, Motion,
-    Options, Spec, Stage, Term, dets, states,
+    AppearanceBonus, AppearanceFloor, Confidence, ConstantVelocity, Direction, EmbeddingInput,
+    Memory, Motion, Options, Spec, Stage, Term, dets, states,
 };
 
 thread_local! {
@@ -133,6 +133,20 @@ fn frames_do_not_allocate_after_warm_up() {
     fading.lifecycle.fade_s = 0.5;
     fading.lifecycle.fade_to = 0.3;
 
+    // Those of `hybridsort`: HeightOverlap in every stage and Confidence after pruning.
+    let mut hybrid = base();
+    hybrid.motion = Motion::ConstantVelocity(ConstantVelocity {
+        replay_gaps: true,
+        ..KALMAN
+    });
+    hybrid.stages[0].similarity = vec![Term::Iou { buffer: 0.0 }, Term::HeightOverlap];
+    hybrid.stages[0].confidence = Some(Confidence { weight: 0.2 });
+    hybrid.stages[1].similarity = vec![Term::Iou { buffer: 0.0 }, Term::HeightOverlap];
+    hybrid.stages[1].confidence = Some(Confidence { weight: 0.2 });
+    let mut recovery = stage(dets::STRONG, ALL, 0.2);
+    recovery.similarity = vec![Term::IouLastSeen { buffer: 0.0 }, Term::HeightOverlap];
+    hybrid.stages.push(recovery);
+
     // An appearance-only re-identification stage for lost tracks, with a memory.
     let mut reid = base();
     reid.stages.push(Stage {
@@ -142,6 +156,7 @@ fn frames_do_not_allocate_after_warm_up() {
         min_similarity: 0.75,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        confidence: None,
         floor: None,
         bonus: None,
     });
@@ -150,7 +165,16 @@ fn frames_do_not_allocate_after_warm_up() {
         by_score: false,
     });
 
-    for s in [base(), observed, averaged, still, appearing, fading, reid] {
+    for s in [
+        base(),
+        observed,
+        averaged,
+        still,
+        appearing,
+        fading,
+        hybrid,
+        reid,
+    ] {
         check(&s);
     }
 }

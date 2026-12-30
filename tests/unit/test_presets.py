@@ -10,12 +10,15 @@ import tracky
 from tracky import (
     BBSI,
     Appearance,
+    AppearanceBonus,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -77,6 +80,86 @@ def test_ocsort() -> None:
         motion=ConstantVelocity(replay_gaps=True),
         lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
     )
+
+
+def test_hybridsort() -> None:
+    similarity = IoU() * HeightOverlap()
+    assert presets.hybridsort() == Config(
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        stages=[
+            Match(
+                dets="strong",
+                similarity=similarity,
+                min_similarity=0.3,
+                prefer=[
+                    Direction(per_radian=0.2, steps=3, min_shift=1.0),
+                    Confidence(weight=0.2),
+                ],
+            ),
+            Match(
+                dets="weak",
+                similarity=similarity,
+                min_similarity=0.3,
+                prefer=[Confidence(weight=0.2)],
+            ),
+            Match(
+                dets="strong",
+                similarity=IoU(track_box="last_seen") * HeightOverlap(),
+                min_similarity=0.3,
+            ),
+        ],
+        motion=ConstantVelocity(replay_gaps=True),
+        lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
+        same_class=True,
+    )
+    assert presets.hybridsort() == presets.hybridsort(appearance=False)
+    assert presets.hybridsort().appearance == AppearanceMemory()
+    with_appearance = presets.hybridsort(appearance=True)
+    assert with_appearance.stages[0].prefer[-1] == AppearanceBonus(weight=0.75, boost=0.5)
+    assert with_appearance.stages[1] == presets.hybridsort().stages[1]
+    assert with_appearance.appearance == AppearanceMemory(keep=0.95, by_score=True)
+
+
+def test_hybridsort_options() -> None:
+    config = presets.hybridsort(
+        strong_score=0.7,
+        weak_score=0.2,
+        new_track_score=0.8,
+        min_iou=0.2,
+        confirm_hits=3,
+        max_unseen_s=2,
+        direction_weight=1,
+        direction_steps=4,
+        confidence_weight=0.5,
+        same_class=False,
+    )
+    assert config.scores == ScoreLevels(strong=0.7, weak=0.2, new_track=0.8)
+    assert [s.min_similarity for s in config.stages] == [0.2, 0.2, 0.2]
+    assert config.stages[0].prefer == (
+        Direction(per_radian=1, steps=4, min_shift=1.0),
+        Confidence(weight=0.5),
+    )
+    assert config.stages[1].prefer == (Confidence(weight=0.5),)
+    assert config.motion == ConstantVelocity(replay_gaps=True)
+    assert config.lifecycle == Lifecycle(confirm_hits=3, max_unseen_s=2)
+    assert config.same_class is False
+    # Each preference can be turned off, and without weak detections there is no weak stage.
+    plain = presets.hybridsort(direction_weight=0, confidence_weight=0)
+    assert plain.stages[0].prefer == ()
+    assert plain.stages[1].prefer == ()
+    assert len(presets.hybridsort(weak_score=0.6).stages) == 2
+
+
+def test_hybridsort_appearance_options_need_appearance() -> None:
+    for name, value in [
+        ("appearance_weight", 0.5),
+        ("appearance_boost", 0.25),
+        ("appearance_keep", 0.5),
+    ]:
+        with pytest.raises(
+            ConfigError, match=rf"{name} \({value}\) needs hybridsort\(appearance=True\)"
+        ):
+            presets.hybridsort(**{name: value})
 
 
 def test_cbiou() -> None:
@@ -333,7 +416,7 @@ def test_unknown_option_message() -> None:
 
 
 def test_unknown_preset() -> None:
-    allowed = "botsort, bytetrack, cbiou, deepocsort, ocsort, sfsort, sort, tracky"
+    allowed = "botsort, bytetrack, cbiou, deepocsort, hybridsort, ocsort, sfsort, sort, tracky"
     with pytest.raises(ConfigError, match=rf"unknown preset 'deepsort'\. Allowed: {allowed}"):
         Tracker("deepsort")
 
@@ -418,6 +501,18 @@ def test_options_need_a_preset_name() -> None:
             {"weak_score": 0.9},
             "strong_score (0.82, the default) must not be below weak_score (0.9)",
         ),
+        (
+            "hybridsort",
+            {"confidence_weight": 1.1},
+            "confidence_weight must be between 0 and 1, got 1.1",
+        ),
+        (
+            "hybridsort",
+            {"direction_weight": 11},
+            "direction_weight must be between 0 and 10, got 11.0",
+        ),
+        ("hybridsort", {"direction_steps": 0}, "direction_steps must be between 1 and 30, got 0"),
+        ("hybridsort", {"appearance": 1}, "appearance must be a bool, got 1"),
     ],
 )
 def test_option_errors_name_the_option(name: str, options: dict[str, object], message: str) -> None:

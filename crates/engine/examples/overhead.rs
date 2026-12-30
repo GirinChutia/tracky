@@ -53,6 +53,7 @@ fn engine() -> Engine {
         min_similarity: MIN_IOU,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        confidence: None,
         floor: None,
         bonus: None,
     };

@@ -19,10 +19,12 @@ __all__ = [
     "AppearanceFloor",
     "AppearanceMemory",
     "AverageVelocity",
+    "Confidence",
     "Config",
     "ConfigError",
     "ConstantVelocity",
     "Direction",
+    "HeightOverlap",
     "IoU",
     "Lifecycle",
     "Match",
@@ -179,6 +181,18 @@ class Appearance(Similarity):
 
 
 @dataclass(frozen=True, slots=True)
+class HeightOverlap(Similarity):
+    """Vertical overlap of the track's box and the detection, 0 to 1.
+
+    The length of their intersection along ``y`` over the length of their union along
+    ``y``; 0 when the boxes do not overlap vertically. It only lowers a similarity, so
+    it is multiplied with a spatial measure, `IoU` or `BBSI`, optionally with `Score`.
+    It uses the same track box as that measure: the predicted box, or the last-seen one
+    with ``IoU(track_box="last_seen")``. It cannot be used with `Appearance`.
+    """
+
+
+@dataclass(frozen=True, slots=True)
 class Score(Similarity):
     """The detection's score, 0 to 1.
 
@@ -186,22 +200,40 @@ class Score(Similarity):
     """
 
 
+def _term_order(term: Similarity) -> int:
+    """The canonical place of a term in a product: measure, HeightOverlap, Score."""
+    if isinstance(term, Score):
+        return 2
+    return 1 if isinstance(term, HeightOverlap) else 0
+
+
 @dataclass(frozen=True, slots=True)
 class Product(Similarity):
     """Several similarity terms multiplied, as made by ``*``."""
 
     terms: tuple[Similarity, ...]
-    """The factors, at least two, each an `IoU`, a `BBSI`, an `Appearance` or a `Score`.
-    `Score` terms come last, so that the order of multiplication does not matter."""
+    """The factors, at least two, each an `IoU`, a `BBSI`, an `Appearance`, a
+    `HeightOverlap` or a `Score`. A measure comes first, then `HeightOverlap`, then
+    `Score`, so that the order of multiplication does not matter."""
 
     def __post_init__(self) -> None:
         """Check the values and put the terms in order."""
         for term in self.terms:
-            if not isinstance(term, IoU | BBSI | Appearance | Score):
+            if not isinstance(term, IoU | BBSI | Appearance | HeightOverlap | Score):
                 raise ConfigError(
-                    f"a similarity term must be IoU, BBSI, Appearance or Score, got {term!r}"
+                    "a similarity term must be IoU, BBSI, Appearance, HeightOverlap or Score, "
+                    f"got {term!r}"
                 )
-        ordered = sorted(self.terms, key=lambda term: isinstance(term, Score))
+        heights = sum(isinstance(term, HeightOverlap) for term in self.terms)
+        if heights > 1:
+            raise ConfigError(
+                f"a similarity product can hold only one HeightOverlap, got {heights}"
+            )
+        if heights and any(isinstance(term, Appearance) for term in self.terms):
+            raise ConfigError(
+                "HeightOverlap cannot be combined with Appearance: an Appearance stage has no boxes"
+            )
+        ordered = sorted(self.terms, key=_term_order)
         object.__setattr__(self, "terms", tuple(ordered))
 
     def __repr__(self) -> str:
@@ -366,7 +398,28 @@ class AppearanceBonus:
         object.__setattr__(self, "boost", boost)
 
 
-_PREFERENCES = (Direction, AppearanceFloor, AppearanceBonus)
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Confidence:
+    """A preference for detections whose score is close to the track's latest match.
+
+    Used in ``Match.prefer``. It never changes which pairs are allowed. Each allowed
+    pair's value gains ``weight * (1 - abs(track_score - det_score))`` in the assignment,
+    where ``track_score`` is the score of the track's latest matched detection and
+    ``det_score`` is the detection's score. A perfect score match gains ``weight``; a
+    score difference of 1 gains 0. From Hybrid-SORT's confidence cue (TCM, Yang et al.,
+    AAAI 2024).
+    """
+
+    weight: float = 0.2
+    """How much a perfect score match adds, 0 to 1."""
+
+    def __post_init__(self) -> None:
+        """Check the values."""
+        weight = _number("Confidence.weight", self.weight, 0.0, 1.0)
+        object.__setattr__(self, "weight", weight)
+
+
+_PREFERENCES = (Direction, Confidence, AppearanceFloor, AppearanceBonus)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -379,18 +432,19 @@ class Match:
     """Which tracks, by their state when the frame began: one or more of
     ``"tentative"``, ``"confirmed"`` and ``"lost"``. Stored as a tuple in that order."""
     similarity: Similarity = field(default_factory=IoU)
-    """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `Score`, with exactly one
-    of them. 0 to 1."""
+    """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `HeightOverlap` and/or
+    `Score`, with exactly one measure. `HeightOverlap` needs a spatial measure (`IoU` or
+    `BBSI`) and can appear once. 0 to 1."""
     min_similarity: float = 0.2
     """A pair must have a similarity above this to match. At least 0, or 1/3 with
     `BBSI`, and below 1."""
     min_similarity_per_tenfold: float = 0.0
     """Added to ``min_similarity`` for every tenfold increase in the number of objects
     in the frame, -1 to 1. The result stays in the range above."""
-    prefer: Sequence[Direction | AppearanceFloor | AppearanceBonus] = ()
-    """What to prefer among the allowed pairs: any of one `Direction`, one
-    `AppearanceFloor` and one `AppearanceBonus`, in any order. The order they are applied
-    in is fixed. `AppearanceFloor` and `AppearanceBonus` cannot be used with an
+    prefer: Sequence[Direction | Confidence | AppearanceFloor | AppearanceBonus] = ()
+    """What to prefer among the allowed pairs: any of one `Direction`, one `Confidence`,
+    one `AppearanceFloor` and one `AppearanceBonus`, in any order. The order they are
+    applied in is fixed. `AppearanceFloor` and `AppearanceBonus` cannot be used with an
     `Appearance` similarity. Stored as a tuple."""
 
     def __post_init__(self) -> None:
@@ -408,13 +462,21 @@ class Match:
                 f"each once, got {self.tracks!r}"
             )
         _instance("Match.similarity", self.similarity, Similarity)
-        measures = [
-            term for term in _terms(self.similarity) if isinstance(term, IoU | BBSI | Appearance)
-        ]
+        terms = _terms(self.similarity)
+        measures = [term for term in terms if isinstance(term, IoU | BBSI | Appearance)]
         if len(measures) != 1:
             raise ConfigError(
                 "Match.similarity needs exactly one IoU, BBSI or Appearance, got "
                 f"{self.similarity!r}"
+            )
+        heights = [term for term in terms if isinstance(term, HeightOverlap)]
+        if len(heights) > 1:
+            raise ConfigError(
+                f"Match.similarity can hold only one HeightOverlap, got {len(heights)}"
+            )
+        if heights and isinstance(measures[0], Appearance):
+            raise ConfigError(
+                "HeightOverlap cannot be combined with Appearance: an Appearance stage has no boxes"
             )
         minimum = _number("Match.min_similarity", self.min_similarity, 0.0, 1.0, below_high=True)
         if isinstance(measures[0], BBSI) and minimum < _MIN_BBSI:
@@ -426,7 +488,7 @@ class Match:
         for i, preference in enumerate(prefer):
             if not isinstance(preference, _PREFERENCES):
                 raise ConfigError(
-                    f"Match.prefer[{i}] must be a Direction, AppearanceFloor or "
+                    f"Match.prefer[{i}] must be a Direction, Confidence, AppearanceFloor or "
                     f"AppearanceBonus, got {preference!r}"
                 )
         for kind in _PREFERENCES:

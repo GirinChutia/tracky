@@ -9,7 +9,9 @@ use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
 use tracky_core::candidates::Candidates;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
-use tracky_core::pairs::{DirectionScratch, add_direction, bbsi};
+use tracky_core::pairs::{
+    DirectionScratch, add_confidence, add_direction, bbsi, multiply_height_overlap,
+};
 use tracky_core::tracks::{TrackState, Tracks};
 
 use crate::plan::{CompiledStage, Factor, Fade, Measure};
@@ -246,7 +248,7 @@ impl Matcher {
     /// the stage set. Each match is appended to `rows` and `cols`, and both of
     /// its bits are cleared, so later stages do not see it. `min` is the
     /// stage's minimum similarity for this frame.
-    #[allow(clippy::too_many_arguments)] // Each is a different buffer.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Each is a different buffer.
     pub(crate) fn run(
         &mut self,
         stage: &CompiledStage,
@@ -306,6 +308,9 @@ impl Matcher {
                         *gain *= score[col as usize];
                     }
                 }
+                Factor::HeightOverlap => {
+                    multiply_height_overlap(track_boxes, det_boxes, &mut self.candidates);
+                }
             }
         }
 
@@ -352,6 +357,16 @@ impl Matcher {
                 det_boxes,
                 direction,
                 &mut self.direction,
+                &mut self.candidates,
+            );
+        }
+        if let Some(confidence) = stage.confidence {
+            add_confidence(
+                sides.tracks.score(),
+                (!all_tracks).then_some(&self.tracks.index[..]),
+                sides.det_score,
+                (!all_dets).then_some(&self.dets.index[..]),
+                confidence.weight,
                 &mut self.candidates,
             );
         }

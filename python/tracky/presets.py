@@ -14,10 +14,12 @@ from tracky.config import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -34,6 +36,7 @@ __all__ = [
     "bytetrack",
     "cbiou",
     "deepocsort",
+    "hybridsort",
     "ocsort",
     "sfsort",
     "sort",
@@ -557,6 +560,119 @@ def deepocsort(
     )
 
 
+def hybridsort(
+    *,
+    strong_score: float = 0.6,
+    weak_score: float = 0.1,
+    new_track_score: float = 0.7,
+    min_iou: float = 0.3,
+    confirm_hits: int = 1,
+    max_unseen_s: float = 1.0,
+    direction_weight: float = 0.2,
+    direction_steps: int = 3,
+    confidence_weight: float = 0.2,
+    same_class: bool = True,
+    appearance: bool = False,
+    appearance_weight: float = 0.75,
+    appearance_boost: float = 0.5,
+    appearance_keep: float = 0.95,
+) -> Config:
+    """Hybrid-SORT: Yang et al., AAAI 2024.
+
+    The paper is "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking".
+
+    It is ``ocsort`` with the weak-cue association of Hybrid-SORT. Strong detections
+    are matched first on the product of `IoU` and `HeightOverlap`, which multiplies in
+    the vertical overlap of the boxes; then weak detections are matched on the same
+    product; then strong detections left over are matched with the last-seen box, as in
+    ``ocsort``. The first two stages also prefer detections whose score is close to the
+    track's latest matched score, with `Confidence`. Motion uses a Kalman filter that
+    replays missed frames.
+
+    With ``appearance=True``, the first stage also gives a bonus to pairs whose
+    embeddings stand out (Deep OC-SORT, section 3.4), and each track's embedding is
+    updated with a weight that depends on the detection's score (Deep OC-SORT, section
+    3.3). ``update`` then needs ``embeddings=``. See ``docs/config.md``.
+
+    Args:
+        strong_score: a detection above this score is strong, 0 to 1. Ours.
+        weak_score: above this, and not strong, a detection is weak, 0 to
+            ``strong_score``. Ours. Equal to ``strong_score``, there is no weak stage.
+        new_track_score: an unmatched strong detection above this starts a track,
+            ``strong_score`` to 1. Ours.
+        min_iou: a pair must have a similarity above this in every stage, at least 0 and
+            below 1. From ``ocsort``.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. From
+            ``ocsort``: no probation.
+        max_unseen_s: seconds a lost track is kept. From ``ocsort``.
+        direction_weight: how much the direction counts in the first stage, per radian,
+            0 to 10. 0 turns it off. From ``ocsort``.
+        direction_steps: how many earlier matches a direction spans, 1 to 30. From
+            ``ocsort``.
+        confidence_weight: how much a perfect score match adds in the first two stages,
+            0 to 1. 0 turns it off. Ours, from Hybrid-SORT's confidence cue.
+        same_class: only match detections of the track's class. Ours.
+        appearance: prefer pairs with similar embeddings in the first stage, and take
+            ``embeddings`` in ``update``. False, the default, uses boxes only, as the
+            other ``appearance_`` options then have no effect and must be left alone.
+        appearance_weight: the constant part of the appearance bonus, 0 to 10. From
+            Deep OC-SORT.
+        appearance_boost: the largest gap in cosine that counts for the bonus, 0 to 2.
+            From Deep OC-SORT.
+        appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
+            OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+    """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(hybridsort, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(hybridsort, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    direction = _number("direction_weight", direction_weight, 0.0, 10.0)
+    steps = _count("direction_steps", direction_steps, 30)
+    confidence = _number("confidence_weight", confidence_weight, 0.0, 1.0)
+    _instance("appearance", appearance, bool)
+    weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
+    boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    _check_appearance_options(
+        hybridsort,
+        appearance,
+        appearance_weight=weight,
+        appearance_boost=boost,
+        appearance_keep=keep,
+    )
+    similarity = IoU() * HeightOverlap()
+    prefer: list[Direction | Confidence | AppearanceBonus] = []
+    if direction:
+        prefer.append(Direction(per_radian=direction, steps=steps))
+    if confidence:
+        prefer.append(Confidence(weight=confidence))
+    if appearance:
+        prefer.append(AppearanceBonus(weight=weight, boost=boost))
+    stages = [Match(dets="strong", similarity=similarity, min_similarity=min_iou, prefer=prefer)]
+    if weak < strong:
+        weak_prefer = [Confidence(weight=confidence)] if confidence else []
+        stages.append(
+            Match(dets="weak", similarity=similarity, min_similarity=min_iou, prefer=weak_prefer)
+        )
+    stages.append(
+        Match(
+            dets="strong",
+            similarity=IoU(track_box="last_seen") * HeightOverlap(),
+            min_similarity=min_iou,
+        )
+    )
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=stages,
+        motion=ConstantVelocity(replay_gaps=True),
+        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        same_class=same_class,
+        appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
+    )
+
+
 def cbiou(
     *,
     min_score: float = 0.6,
@@ -708,6 +824,7 @@ PRESETS: dict[str, Callable[..., Config]] = {
     "bytetrack": bytetrack,
     "cbiou": cbiou,
     "deepocsort": deepocsort,
+    "hybridsort": hybridsort,
     "ocsort": ocsort,
     "sfsort": sfsort,
     "sort": sort,

@@ -8,9 +8,9 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tracky_engine::{
-    AppearanceBonus, AppearanceFloor, CameraInput, ConstantVelocity, Direction, EmbeddingInput,
-    Engine, Error, Lifecycle, Memory, Motion, Options, Output, Plan, ScoreLevels, Spec, Stage,
-    Term,
+    AppearanceBonus, AppearanceFloor, CameraInput, Confidence, ConstantVelocity, Direction,
+    EmbeddingInput, Engine, Error, Lifecycle, Memory, Motion, Options, Output, Plan, ScoreLevels,
+    Spec, Stage, Term,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -31,10 +31,11 @@ const DETACH_PAIRS: usize = 1_500_000;
 
 /// `(detection bits, track-state bits, [(term, parameter)], min_similarity,
 /// min_similarity_per_tenfold, [(kind, a, b, c)])`. A term is an `IoU` `(0, buffer)`,
-/// a `Score` `(1, 0)`, an `IoULastSeen` `(2, buffer)`, a `BBSI` `(3, 0)` or an
-/// `Appearance` `(4, 0)`. A preference is a `Direction` `(0, per_radian, steps,
-/// min_shift)`, an `AppearanceFloor` `(1, max_distance, min_iou, 0)` or an
-/// `AppearanceBonus` `(2, weight, boost, 0)`.
+/// a `Score` `(1, 0)`, an `IoULastSeen` `(2, buffer)`, a `BBSI` `(3, 0)`, an
+/// `Appearance` `(4, 0)` or a `HeightOverlap` `(5, 0)`. A preference is a `Direction`
+/// `(0, per_radian, steps, min_shift)`, an `AppearanceFloor` `(1, max_distance,
+/// min_iou, 0)`, an `AppearanceBonus` `(2, weight, boost, 0)` or a `Confidence`
+/// `(3, weight, 0, 0)`.
 type StageTuple = (
     i64,
     i64,
@@ -42,6 +43,13 @@ type StageTuple = (
     f32,
     f32,
     Vec<(i64, f64, f64, f64)>,
+);
+
+type StagePreferences = (
+    Vec<Direction>,
+    Option<Confidence>,
+    Option<AppearanceFloor>,
+    Option<AppearanceBonus>,
 );
 
 type OutputTuple<'py> = (
@@ -113,15 +121,8 @@ fn steps(value: f64, name: &str) -> PyResult<u32> {
 }
 
 /// The preferences of one stage, sorted by kind. At most one of each.
-fn preferences(
-    stage: usize,
-    list: Vec<(i64, f64, f64, f64)>,
-) -> PyResult<(
-    Vec<Direction>,
-    Option<AppearanceFloor>,
-    Option<AppearanceBonus>,
-)> {
-    let (mut direction, mut floor, mut bonus) = (Vec::new(), None, None);
+fn preferences(stage: usize, list: Vec<(i64, f64, f64, f64)>) -> PyResult<StagePreferences> {
+    let (mut direction, mut confidence, mut floor, mut bonus) = (Vec::new(), None, None, None);
     for (kind, a, b, c) in list {
         let duplicate = |name: &str| {
             PyValueError::new_err(format!(
@@ -146,14 +147,18 @@ fn preferences(
                     boost: b as f32,
                 });
             }
+            3 if confidence.is_none() => {
+                confidence = Some(Confidence { weight: a as f32 });
+            }
             1 => return Err(duplicate("AppearanceFloor")),
             2 => return Err(duplicate("AppearanceBonus")),
+            3 => return Err(duplicate("Confidence")),
             _ => {
                 return Err(PyValueError::new_err(format!("unknown preference {kind}")));
             }
         }
     }
-    Ok((direction, floor, bonus))
+    Ok((direction, confidence, floor, bonus))
 }
 
 fn stage(
@@ -168,12 +173,13 @@ fn stage(
             2 => Ok(Term::IouLastSeen { buffer: parameter }),
             3 => Ok(Term::Bbsi),
             4 => Ok(Term::Appearance),
+            5 => Ok(Term::HeightOverlap),
             _ => Err(PyValueError::new_err(format!(
                 "unknown similarity term {kind}"
             ))),
         })
         .collect::<PyResult<_>>()?;
-    let (prefer, floor, bonus) = preferences(stage_index, prefer)?;
+    let (prefer, confidence, floor, bonus) = preferences(stage_index, prefer)?;
     Ok(Stage {
         dets: integer(dets, "stage dets")?,
         tracks: integer(tracks, "stage tracks")?,
@@ -181,6 +187,7 @@ fn stage(
         min_similarity,
         min_similarity_per_tenfold,
         prefer,
+        confidence,
         floor,
         bonus,
     })

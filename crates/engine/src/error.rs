@@ -38,6 +38,12 @@ pub enum Error {
     SimilarityTerms { stage: usize, count: usize },
     /// A minimum similarity below 1/3 with `BBSI`.
     BbsiMinimum { stage: usize, value: f32 },
+    /// `HeightOverlap` combined with `Appearance`.
+    HeightOverlapAppearance { stage: usize },
+    /// More than one `HeightOverlap` in one stage.
+    HeightOverlapDuplicate { stage: usize },
+    /// `Confidence.weight` outside its range.
+    ConfidenceWeight { stage: usize, value: f32 },
     /// A step of the minimum similarity outside -1 to 1.
     MinSimilarityStep { stage: usize, value: f32 },
     /// More than one `Direction`.
@@ -176,6 +182,19 @@ impl fmt::Display for Error {
             Self::BbsiMinimum { stage, value } => write!(
                 f,
                 "stages[{stage}].min_similarity must be at least 1/3 with BBSI, got {value:?}"
+            ),
+            Self::HeightOverlapAppearance { stage } => write!(
+                f,
+                "stages[{stage}].similarity cannot combine HeightOverlap with Appearance: an \
+                 Appearance stage has no boxes"
+            ),
+            Self::HeightOverlapDuplicate { stage } => write!(
+                f,
+                "stages[{stage}].similarity may hold at most one HeightOverlap"
+            ),
+            Self::ConfidenceWeight { stage, value } => write!(
+                f,
+                "stages[{stage}].prefer: Confidence.weight must be between 0 and 1, got {value:?}"
             ),
             Self::MinSimilarityStep { stage, value } => write!(
                 f,

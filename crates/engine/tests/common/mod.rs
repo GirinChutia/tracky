@@ -20,6 +20,7 @@ pub fn stage(dets: u8, tracks: u8, min_similarity: f32) -> Stage {
         min_similarity,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        confidence: None,
         floor: None,
         bonus: None,
     }

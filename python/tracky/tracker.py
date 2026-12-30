@@ -11,6 +11,7 @@ from tracky.config import (
     AppearanceBonus,
     AppearanceFloor,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
@@ -32,7 +33,7 @@ Include = Sequence[Literal["tentative", "lost"]]
 _FLOAT32 = np.dtype(np.float32)
 _DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
 _STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
-_TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3, "Appearance": 4}
+_TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3, "Appearance": 4, "HeightOverlap": 5}
 _LAST_SEEN_IOU = 2
 # The largest float32 below 1. A higher limit would round to 1, and a similarity is
 # above one exactly if it is above the other.
@@ -45,8 +46,8 @@ class Tracker:
 
     Args:
         config: a `Config`, or the name of a preset: ``"botsort"``, ``"bytetrack"``,
-            ``"cbiou"``, ``"deepocsort"``, ``"ocsort"``, ``"sfsort"``, ``"sort"`` or
-            ``"tracky"``.
+            ``"cbiou"``, ``"deepocsort"``, ``"hybridsort"``, ``"ocsort"``, ``"sfsort"``,
+            ``"sort"`` or ``"tracky"``.
         fps: frames per second, above 0. With it, call `update` for every frame,
             including empty ones, and pass no timestamps.
         invalid: ``"raise"`` on an invalid detection, or ``"drop"`` and count it.
@@ -189,6 +190,32 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        config: Literal["hybridsort"],
+        *,
+        fps: float | None = None,
+        invalid: Invalid = "raise",
+        on_bad_time: OnBadTime = "raise",
+        include: Include = (),
+        image_size: tuple[float, float] | None = None,
+        strong_score: float = 0.6,
+        weak_score: float = 0.1,
+        new_track_score: float = 0.7,
+        min_iou: float = 0.3,
+        confirm_hits: int = 1,
+        max_unseen_s: float = 1.0,
+        direction_weight: float = 0.2,
+        direction_steps: int = 3,
+        confidence_weight: float = 0.2,
+        same_class: bool = True,
+        appearance: bool = False,
+        appearance_weight: float = 0.75,
+        appearance_boost: float = 0.5,
+        appearance_keep: float = 0.95,
     ) -> None: ...
 
     @overload
@@ -534,11 +561,13 @@ def _compile(
 
 
 def _preference(
-    preference: Direction | AppearanceFloor | AppearanceBonus,
+    preference: Direction | Confidence | AppearanceFloor | AppearanceBonus,
 ) -> tuple[int, float, float, float]:
     """A preference as the engine's ``(kind, a, b, c)``."""
     if isinstance(preference, Direction):
         return (0, preference.per_radian, float(preference.steps), preference.min_shift)
+    if isinstance(preference, Confidence):
+        return (3, preference.weight, 0.0, 0.0)
     if isinstance(preference, AppearanceFloor):
         return (1, preference.max_distance, preference.min_iou, 0.0)
     return (2, preference.weight, preference.boost, 0.0)

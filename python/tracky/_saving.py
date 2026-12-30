@@ -20,10 +20,12 @@ from tracky.config import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -50,9 +52,16 @@ _MOTIONS: dict[str, type] = {
     "average_velocity": AverageVelocity,
     "stationary": Stationary,
 }
-_TERMS: dict[str, type] = {"iou": IoU, "bbsi": BBSI, "score": Score, "appearance": Appearance}
+_TERMS: dict[str, type] = {
+    "iou": IoU,
+    "bbsi": BBSI,
+    "score": Score,
+    "appearance": Appearance,
+    "height_overlap": HeightOverlap,
+}
 _PREFERENCES: dict[str, type] = {
     "direction": Direction,
+    "confidence": Confidence,
     "appearance_floor": AppearanceFloor,
     "appearance_bonus": AppearanceBonus,
 }

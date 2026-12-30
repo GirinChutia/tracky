@@ -49,6 +49,8 @@ const LARGEST_DISTANCE: f32 = 2.0;
 const LARGEST_WEIGHT: f32 = 10.0;
 /// Largest `AppearanceBonus.boost`: the gap between two cosines.
 const LARGEST_BOOST: f32 = 2.0;
+/// Largest `Confidence.weight`.
+const LARGEST_CONFIDENCE: f32 = 1.0;
 
 /// A tracker config as plain data. [`Plan::new`] checks it.
 #[derive(Clone, Debug)]
@@ -155,7 +157,7 @@ pub struct Stage {
     /// Which tracks, as [`states`] bits, by their state when the frame began.
     pub tracks: u8,
     /// Terms that are multiplied. Exactly one must be an `IoU`, `BBSI` or
-    /// `Appearance`.
+    /// `Appearance`. `HeightOverlap` can appear once with a spatial measure.
     pub similarity: Vec<Term>,
     /// A pair must be above this, in `[0, 1)`, and at least 1/3 with `BBSI`.
     pub min_similarity: f32,
@@ -165,10 +167,20 @@ pub struct Stage {
     /// Changes which allowed pairs are chosen, never which are allowed. At most
     /// one.
     pub prefer: Vec<Direction>,
+    /// Prefers detections whose score is close to the track's latest matched
+    /// detection. Changes which allowed pairs are chosen, never which are allowed.
+    pub confidence: Option<Confidence>,
     /// Raises pairs of similar appearance. Needs [`Spec::memory`].
     pub floor: Option<AppearanceFloor>,
     /// Raises pairs of appearance that stands out. Needs [`Spec::memory`].
     pub bonus: Option<AppearanceBonus>,
+}
+
+/// Prefer a detection whose score is close to the track's latest matched detection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Confidence {
+    /// Added when the two scores are equal; 0 to 1.
+    pub weight: f32,
 }
 
 /// Prefer a pair that moves on in the direction of the track.
@@ -205,6 +217,8 @@ pub enum Term {
     /// embedding, clamped to 0 to 1. A pair without a vector on either side never
     /// matches.
     Appearance,
+    /// Vertical overlap of the two boxes, 0 to 1. A factor of a spatial stage.
+    HeightOverlap,
 }
 
 /// When tracks are confirmed and removed.
@@ -314,6 +328,7 @@ pub(crate) struct CompiledStage {
     pub(crate) min_similarity: f32,
     pub(crate) per_tenfold: f32,
     pub(crate) prefer: Option<pairs::Direction>,
+    pub(crate) confidence: Option<Confidence>,
     pub(crate) floor: Option<appearance::Floor>,
     pub(crate) bonus: Option<appearance::Bonus>,
 }
@@ -350,6 +365,7 @@ impl CompiledStage {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Factor {
     Score,
+    HeightOverlap,
 }
 
 impl Plan {
@@ -623,6 +639,7 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         });
     }
     let (mut measure, mut measures, mut factors) = (Measure::Bbsi, 0, Vec::new());
+    let mut height_overlaps = 0;
     for &term in &s.similarity {
         match term {
             Term::Iou { buffer } | Term::IouLastSeen { buffer } => {
@@ -644,6 +661,10 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
                 measure = Measure::Appearance;
                 measures += 1;
             }
+            Term::HeightOverlap => {
+                height_overlaps += 1;
+                factors.push(Factor::HeightOverlap);
+            }
             Term::Score => factors.push(Factor::Score),
         }
     }
@@ -652,6 +673,12 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
             stage,
             count: measures,
         });
+    }
+    if matches!(measure, Measure::Appearance) && height_overlaps > 0 {
+        return Err(Error::HeightOverlapAppearance { stage });
+    }
+    if height_overlaps > 1 {
+        return Err(Error::HeightOverlapDuplicate { stage });
     }
     if matches!(measure, Measure::Bbsi) && s.min_similarity < BBSI_WITHOUT_OVERLAP {
         return Err(Error::BbsiMinimum {
@@ -670,6 +697,10 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         });
     }
     let prefer = compile_direction(stage, &s.prefer)?;
+    let confidence = s
+        .confidence
+        .map(|c| compile_confidence(stage, c))
+        .transpose()?;
     let floor = s.floor.map(|f| compile_floor(stage, f)).transpose()?;
     let bonus = s.bonus.map(|b| compile_bonus(stage, b)).transpose()?;
     Ok(CompiledStage {
@@ -680,9 +711,21 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
         min_similarity: s.min_similarity,
         per_tenfold,
         prefer,
+        confidence,
         floor,
         bonus,
     })
+}
+
+/// The confidence preference of a stage, checked.
+fn compile_confidence(stage: usize, confidence: Confidence) -> Result<Confidence, Error> {
+    if !(0.0..=LARGEST_CONFIDENCE).contains(&confidence.weight) {
+        return Err(Error::ConfidenceWeight {
+            stage,
+            value: confidence.weight,
+        });
+    }
+    Ok(confidence)
 }
 
 /// The appearance floor of a stage, checked.

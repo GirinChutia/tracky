@@ -16,10 +16,12 @@ from tracky.config import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -27,6 +29,7 @@ from tracky.config import (
     ScoreLevels,
     Stationary,
 )
+from tracky.presets import hybridsort
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
@@ -38,10 +41,12 @@ __all__ = [
     "AppearanceMemory",
     "AverageVelocity",
     "CameraMotion",
+    "Confidence",
     "Config",
     "ConfigError",
     "ConstantVelocity",
     "Direction",
+    "HeightOverlap",
     "IoU",
     "Lifecycle",
     "Match",
@@ -53,6 +58,7 @@ __all__ = [
     "Tracker",
     "Tracks",
     "__version__",
+    "hybridsort",
     "presets",
 ]
 

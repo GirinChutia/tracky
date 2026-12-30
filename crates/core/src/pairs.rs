@@ -1,5 +1,6 @@
-//! Values computed for candidate pairs only: the box similarity of `SFSORT` and
-//! the direction penalty of `OC-SORT`.
+//! Values computed for candidate pairs only: the box similarity of `SFSORT`,
+//! the vertical overlap of `Hybrid-SORT`, the direction penalty of `OC-SORT`
+//! and the confidence cue of `Hybrid-SORT`.
 //!
 //! Rows of [`Candidates`] are tracks and columns detections, as made by
 //! [`crate::overlap::iou_candidates`].
@@ -42,6 +43,61 @@ pub fn bbsi(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, c: &mut Candidates) {
             let apart = (f32::midpoint(x1, x2) - f32::midpoint(u1, u2)).abs()
                 + (f32::midpoint(y1, y2) - f32::midpoint(v1, v2)).abs();
             *gain = (*gain - apart / (cw + ch) + sh + sw) / 3.0;
+        }
+        start = end;
+    }
+}
+
+/// Multiply each pair's value by the vertical overlap of its two boxes: the
+/// length of their intersection along `y` over the length of their union along
+/// `y`, both clamped to 0 and 1. This is `HIoU` of `Hybrid-SORT`.
+///
+/// Because the factor is at most 1, multiplying only lowers a pair; a pair
+/// that falls to or below a stage's minimum must then be pruned.
+pub fn multiply_height_overlap(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, c: &mut Candidates) {
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let (ty1, ty2) = (tracks.y1[row], tracks.y2[row]);
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let (dy1, dy2) = (dets.y1[j], dets.y2[j]);
+            let overlap = (ty2.min(dy2) - ty1.max(dy1)).max(0.0);
+            let union = ty2.max(dy2) - ty1.min(dy1);
+            let hiou = if union > 0.0 {
+                (overlap / union).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            *gain *= hiou;
+        }
+        start = end;
+    }
+}
+
+/// Add the confidence cue of `Hybrid-SORT` to each candidate pair:
+/// `weight * (1 - abs(track_score - det_score))`.
+///
+/// `track_rows[i]` is the row in `track_scores` of candidate row `i`; `None`
+/// means they are the same. `det_rows[j]` is the row in `det_scores` of
+/// column `j`; `None` means they are the same. Only the candidate pairs are
+/// touched, so this never changes which pairs are allowed. Allocates nothing.
+pub fn add_confidence(
+    track_scores: &[f32],
+    track_rows: Option<&[u32]>,
+    det_scores: &[f32],
+    det_rows: Option<&[u32]>,
+    weight: f32,
+    c: &mut Candidates,
+) {
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let track = track_rows.map_or(row, |rows| rows[row] as usize);
+        let track_score = track_scores[track];
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let det = det_rows.map_or(col as usize, |rows| rows[col as usize] as usize);
+            *gain += weight * (1.0 - (track_score - det_scores[det]).abs());
         }
         start = end;
     }
@@ -251,6 +307,81 @@ mod tests {
                 assert!((f64::from(c.gain[k]) - expected).abs() < 1e-5);
             }
         }
+    }
+
+    /// The vertical overlap of the contract, in f64.
+    fn height_overlap_f64(a: [f32; 4], b: [f32; 4]) -> f64 {
+        let (b1, b2, b3, b4) = (a[1], a[3], b[1], b[3]);
+        let inter = f64::from((b2.min(b4) - b1.max(b3)).max(0.0));
+        let union = f64::from(b2.max(b4) - b1.min(b3));
+        if union <= 0.0 {
+            0.0
+        } else {
+            (inter / union).clamp(0.0, 1.0)
+        }
+    }
+
+    #[test]
+    fn height_overlap_matches_f64() {
+        let mut rng = Rng(3);
+        let (tracks, a) = boxes(&mut rng, 40);
+        let (dets, b) = boxes(&mut rng, 50);
+        let mut c = pairs(&tracks, &dets);
+        let before = c.gain.clone();
+        multiply_height_overlap(tracks.as_ref(), dets.as_ref(), &mut c);
+        assert!(c.col.len() > 100);
+        for (row, &a) in a.iter().enumerate() {
+            for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
+                let hiou = height_overlap_f64(a, b[c.col[k] as usize]);
+                let expected = f64::from(before[k]) * hiou;
+                assert!((f64::from(c.gain[k]) - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn height_overlap_is_zero_when_boxes_do_not_share_y() {
+        let tracks = Boxes {
+            x1: vec![0.0],
+            y1: vec![0.0],
+            x2: vec![10.0],
+            y2: vec![10.0],
+        };
+        let dets = Boxes {
+            x1: vec![0.0],
+            y1: vec![20.0],
+            x2: vec![10.0],
+            y2: vec![30.0],
+        };
+        let mut c = pairs(&tracks, &dets);
+        // IoU has no pair either, so make one by hand.
+        c.reset(1);
+        c.col.push(0);
+        c.gain.push(0.5);
+        c.finish_row();
+        multiply_height_overlap(tracks.as_ref(), dets.as_ref(), &mut c);
+        assert_eq!(c.gain, [0.0]);
+    }
+
+    #[test]
+    fn confidence_adds_the_score_gap_and_follows_row_maps() {
+        let mut c = Candidates::default();
+        c.reset(2);
+        c.col.extend([0, 1]);
+        c.gain.extend([0.4, 0.5]);
+        c.finish_row();
+        // Candidate row 0 is track row 1, whose score is 0.9. Detection columns
+        // map to detection rows 1 and 0, with scores 0.6 and 0.9.
+        add_confidence(
+            &[0.2, 0.9],
+            Some(&[1]),
+            &[0.9, 0.6],
+            Some(&[1, 0]),
+            0.25,
+            &mut c,
+        );
+        assert!((c.gain[0] - (0.4 + 0.25 * (1.0 - 0.3))).abs() < 1e-7);
+        assert!((c.gain[1] - 0.75).abs() < 1e-7);
     }
 
     #[test]

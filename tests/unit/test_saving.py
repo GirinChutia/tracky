@@ -20,10 +20,12 @@ from tracky import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -65,8 +67,10 @@ def configs(draw: st.DrawFn) -> Config:
         min_shift=floats(0, 100),
     )
     # At most one of each kind, as the config allows.
+    confidence = st.none() | st.builds(Confidence, weight=floats(0, 1))
     prefer = st.tuples(
         direction,
+        confidence,
         st.none() | st.builds(AppearanceFloor, max_distance=floats(0, 2), min_iou=floats(0, 0.99)),
         st.none() | st.builds(AppearanceBonus, weight=floats(0, 10), boost=floats(0, 2)),
     ).map(lambda kinds: [kind for kind in kinds if kind is not None])
@@ -216,6 +220,38 @@ def test_appearance_term_round_trips(tmp_path: Path) -> None:
     assert Config.from_dict(weighted.to_dict()).stages[0].similarity == Appearance() * Score()
 
 
+def test_height_overlap_and_confidence_round_trip(tmp_path: Path) -> None:
+    config = Config(
+        scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+        stages=[
+            Match(
+                similarity=IoU() * HeightOverlap() * Score(),
+                min_similarity=0.3,
+                prefer=[Confidence(weight=0.4)],
+            ),
+            Match(dets="weak", similarity=IoU() * HeightOverlap(), min_similarity=0.3),
+        ],
+    )
+    data = config.to_dict()
+    assert data["stages"][0]["similarity"] == [
+        {"type": "iou", "buffer": 0.0, "track_box": "predicted"},
+        {"type": "height_overlap"},
+        {"type": "score"},
+    ]
+    assert data["stages"][0]["prefer"] == [{"type": "confidence", "weight": 0.4}]
+    for name in ("config.toml", "config.json"):
+        path = tmp_path / name
+        config.save(path)
+        assert Config.load(path) == config
+    assert config.to_dict() == Config.from_dict(data).to_dict()
+    # The hybridsort preset also survives a round trip.
+    hybrid = presets.hybridsort(appearance=True)
+    for name in ("hybrid.toml", "hybrid.json"):
+        path = tmp_path / name
+        hybrid.save(path)
+        assert Config.load(path) == hybrid
+
+
 def test_toml_strings_are_escaped() -> None:
     nasty = 'a"b\\c\n\t\x00\x1f\x7f é \U0001f600'
     text = f"x = {_saving._toml_value(nasty)}"
@@ -305,8 +341,8 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"], "giou"),
-            r"^stages\[0\].similarity\[0\].type must be 'iou', 'bbsi', 'score' or "
-            r"'appearance', got 'giou'",
+            r"^stages\[0\].similarity\[0\].type must be 'iou', 'bbsi', 'score', "
+            r"'appearance' or 'height_overlap', got 'giou'",
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"]),
@@ -335,8 +371,8 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         (changed(["stages", 0, "prefer"], {}), r"^stages\[0\].prefer must be a list"),
         (
             changed(["stages", 0, "prefer"], [{"type": "speed"}]),
-            r"^stages\[0\].prefer\[0\].type must be 'direction', 'appearance_floor' or "
-            r"'appearance_bonus', got 'speed'",
+            r"^stages\[0\].prefer\[0\].type must be 'direction', 'confidence', "
+            r"'appearance_floor' or 'appearance_bonus', got 'speed'",
         ),
         (
             changed(["stages", 0, "prefer"], [{"type": "direction", "per_radian": 1}]),

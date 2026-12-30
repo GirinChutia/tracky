@@ -81,6 +81,29 @@ def bbsi_matrix(a: FloatArray, b: FloatArray) -> FloatArray:
     return result
 
 
+def height_overlap(box_a: FloatArray, box_b: FloatArray) -> float:
+    """Vertical overlap (HIoU) of two ``[4]`` boxes: their intersection over union along ``y``.
+
+    Zero when they do not overlap vertically, clamped to 0 to 1.
+    """
+    ay1, ay2 = float(box_a[1]), float(box_a[3])
+    by1, by2 = float(box_b[1]), float(box_b[3])
+    intersection = max(0.0, min(ay2, by2) - max(ay1, by1))
+    union = max(ay2, by2) - min(ay1, by1)
+    if union <= 0.0:
+        return 0.0
+    return min(max(intersection / union, 0.0), 1.0)
+
+
+def height_overlap_matrix(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Vertical overlap of every box in ``a [N, 4]`` with every box in ``b [M, 4]``."""
+    result = np.zeros((len(a), len(b)), dtype=np.float64)
+    for i in range(len(a)):
+        for j in range(len(b)):
+            result[i, j] = height_overlap(a[i], b[j])
+    return result
+
+
 def angle(u: FloatArray, v: FloatArray) -> float:
     """The angle between two directions ``[x, y]``, 0 to pi. 0 if either has length 0."""
     if not u.any() or not v.any():

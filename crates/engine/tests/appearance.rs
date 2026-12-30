@@ -317,6 +317,7 @@ fn with_reid(min_similarity: f32, similarity: Vec<Term>) -> Spec {
         min_similarity,
         min_similarity_per_tenfold: 0.0,
         prefer: Vec::new(),
+        confidence: None,
         floor: None,
         bonus: None,
     });

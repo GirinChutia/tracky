@@ -20,10 +20,12 @@ from tracky import (
     AppearanceFloor,
     AppearanceMemory,
     AverageVelocity,
+    Confidence,
     Config,
     ConfigError,
     ConstantVelocity,
     Direction,
+    HeightOverlap,
     IoU,
     Lifecycle,
     Match,
@@ -67,6 +69,7 @@ def test_every_new_block_is_off_by_default() -> None:
     assert IoU().track_box == "predicted"
     assert Direction() == Direction(per_radian=0.2, steps=3, min_shift=1.0)
     assert Direction(min_shift=0).min_shift == 0.0
+    assert Confidence() == Confidence(weight=0.2)
     assert AverageVelocity() == AverageVelocity(steps=5)
 
 
@@ -135,7 +138,9 @@ def test_new_track_follows_strong() -> None:
         IoU,
         BBSI,
         Appearance,
+        HeightOverlap,
         Score,
+        Confidence,
     ],
 )
 def test_frozen_and_slotted(cls: type) -> None:
@@ -157,6 +162,7 @@ def test_frozen_and_slotted(cls: type) -> None:
         AverageVelocity,
         Stationary,
         Direction,
+        Confidence,
     ],
 )
 def test_keyword_only(cls: type) -> None:
@@ -266,8 +272,27 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Match(prefer=Direction()), "Match.prefer must be a list or tuple"),
         (lambda: Match(prefer=[IoU()]), r"Match.prefer\[0\] must be a Direction"),
         (lambda: Match(prefer=[Direction()] * 2), "Match.prefer can hold only one Direction"),
+        (
+            lambda: Match(prefer=[Confidence()] * 2),
+            "Match.prefer can hold only one Confidence",
+        ),
+        (lambda: Confidence(weight=-0.1), "Confidence.weight must be between 0 and 1, got -0.1"),
+        (lambda: Confidence(weight=1.1), "Confidence.weight must be between 0 and 1, got 1.1"),
+        (lambda: Confidence(weight=float("nan")), "Confidence.weight must be finite"),
         (lambda: Direction(per_radian=11), "Direction.per_radian must be between 0 and 10"),
         (lambda: Direction(steps=31), "Direction.steps must be between 1 and 30, got 31"),
+        (
+            lambda: IoU() * HeightOverlap() * HeightOverlap(),
+            "only one HeightOverlap, got 2",
+        ),
+        (
+            lambda: Appearance() * HeightOverlap(),
+            "HeightOverlap cannot be combined with Appearance",
+        ),
+        (
+            lambda: Match(similarity=HeightOverlap()),
+            "Match.similarity needs exactly one IoU, BBSI or Appearance",
+        ),
         (lambda: AverageVelocity(steps=0), "AverageVelocity.steps must be between 1 and 30"),
         (lambda: AverageVelocity(steps=2.0), "AverageVelocity.steps must be a whole number"),
         (lambda: ConstantVelocity(replay_gaps=1), "ConstantVelocity.replay_gaps must be a bool"),
@@ -276,7 +301,7 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Lifecycle(edge_margin=0.5), "Lifecycle.edge_margin must be at least 0 and below"),
         (lambda: Lifecycle(edge_unseen_s=-1), "Lifecycle.edge_unseen_s must be at least 0"),
     ],
-    ids=range(57),
+    ids=range(64),
 )
 def test_rejects(build: Callable[[], object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
@@ -368,6 +393,27 @@ def test_products_work_in_any_order() -> None:
     assert longer == Score() * (Score() * IoU())
     assert Match(similarity=longer).similarity == longer
     assert repr(Score() * IoU(0.1)) == "IoU(buffer=0.1) * Score()"
+
+
+def test_height_overlap_is_a_spatial_factor() -> None:
+    assert repr(HeightOverlap()) == "HeightOverlap()"
+    assert IoU() * HeightOverlap() == HeightOverlap() * IoU()
+    assert repr(IoU() * HeightOverlap() * Score()) == (
+        "IoU(buffer=0.0) * HeightOverlap() * Score()"
+    )
+    assert repr(Score() * HeightOverlap() * BBSI()) == "BBSI() * HeightOverlap() * Score()"
+    stage = Match(similarity=IoU(track_box="last_seen") * HeightOverlap())
+    assert stage.similarity == IoU(track_box="last_seen") * HeightOverlap()
+    assert Match(similarity=HeightOverlap() * BBSI(), min_similarity=1 / 3).similarity == (
+        BBSI() * HeightOverlap()
+    )
+
+
+def test_confidence_is_a_preference() -> None:
+    stage = Match(prefer=[Confidence(), Direction()])
+    assert stage.prefer == (Confidence(), Direction())
+    assert hash(stage) == hash(Match(prefer=(Confidence(), Direction())))
+    assert Match(similarity=Appearance(), prefer=[Confidence()]).prefer == (Confidence(),)
 
 
 @pytest.mark.parametrize("other", [2, None, "score"])

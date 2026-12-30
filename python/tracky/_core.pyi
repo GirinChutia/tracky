@@ -22,10 +22,11 @@ class _Engine:
         replay_gaps: bool,  # only with motion 0
         # (detection bits, track state bits, terms, min_similarity,
         # min_similarity_per_tenfold, prefer). Terms are (0, buffer) IoU predicted,
-        # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI, (4, 0.0) Appearance.
+        # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI, (4, 0.0) Appearance,
+        # (5, 0.0) HeightOverlap.
         # prefer holds (kind, a, b, c): 0 Direction (per_radian, steps, min_shift),
         # 1 AppearanceFloor (max_distance, min_iou, 0), 2 AppearanceBonus
-        # (weight, boost, 0). At most one of each kind.
+        # (weight, boost, 0), 3 Confidence (weight, 0, 0). At most one of each kind.
         stages: list[
             tuple[
                 int,

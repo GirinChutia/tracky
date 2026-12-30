@@ -72,8 +72,10 @@ from reference.tracker import (
     APPEARANCE_FLOOR,
     AVERAGE_VELOCITY,
     BBSI,
+    CONFIDENCE,
     CONSTANT_VELOCITY,
     DIRECTION,
+    HEIGHT_OVERLAP,
     IOU,
     IOU_LAST_SEEN,
     LOST,
@@ -202,6 +204,8 @@ def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage
     kind = int(rng.choice(kinds))
     buffer = 0.0 if kind in (3, 4) else float(rng.choice([0, 0, 0.1, 0.5, 2.0]))
     terms = [(kind, buffer)] + [(1, 0.0)] * int(rng.integers(0, 3))
+    if new and kind != APPEARANCE and rng.random() < 0.5:
+        terms.append((HEIGHT_OVERLAP, 0.0))
     rng.shuffle(terms)
     minimum = float(rng.choice([0, 0.1, 0.2, 0.5, 0.9]))
     if kind == 3:
@@ -215,6 +219,9 @@ def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage
         min_shift = float(rng.choice([0, 0.05, 0.1, 0.25, 1]))
         steps = float(rng.choice([1, 2, 3, 3, 5, 30]))
         prefer.append((DIRECTION, per_radian, steps, min_shift))
+    if new and rng.random() < 0.5:
+        weight = float(rng.choice([0.0, 0.2, 0.5, 1.0]))
+        prefer.append((CONFIDENCE, weight, 0.0, 0.0))
     if appearance and kind != APPEARANCE:
         if rng.random() < 0.6:
             distance = float(rng.choice([0.05, 0.25, 0.5, 1.0, 2.0]))
@@ -265,6 +272,7 @@ def random_config(rng: np.random.Generator, width: float, appearance: bool) -> d
         or any(kind in (APPEARANCE_FLOOR, APPEARANCE_BONUS) for kind, *_ in stage[5])
         for stage in stages
     ):
+        # Keep at least one appearance preference so the memory is used.
         first = stages[0]
         stages[0] = (*first[:5], [*first[5], (APPEARANCE_FLOOR, 0.25, 0.5, 0.0)])
     noise = np.array([0.35, 0.75, 0.05, 0.05, 1.0])  # the defaults
@@ -1162,6 +1170,58 @@ def floor_without_min_iou(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
+def height_overlap_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def product(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            return super().product(
+                tracks, rows, dets, [(kind, b) for kind, b in terms if kind != HEIGHT_OVERLAP]
+            )
+
+    return Mistake
+
+
+def confidence_wrong_sign(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray | None = None,
+        ) -> FloatArray:
+            flipped = [(kind, -a if kind == CONFIDENCE else a, b, c) for kind, a, b, c in prefer]
+            return super().adjusted(tracks, rows, dets, similarity, flipped, before=before)
+
+    return Mistake
+
+
+def confidence_ignored(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def adjusted(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            similarity: FloatArray,
+            prefer: list[tuple[int, float, float, float]],
+            *,
+            before: FloatArray | None = None,
+        ) -> FloatArray:
+            gone = [(kind, 0.0 if kind == CONFIDENCE else a, b, c) for kind, a, b, c in prefer]
+            return super().adjusted(tracks, rows, dets, similarity, gone, before=before)
+
+    return Mistake
+
+
 def zero_rows_are_vectors(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
         def embedding_vectors(
@@ -1466,6 +1526,9 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "missing appearance vectors match": missing_vectors_match,
     "appearance minimum is inclusive": appearance_threshold_inclusive,
     "appearance cosine uses absolute value": appearance_absolute_cosine,
+    "height overlap ignored": height_overlap_ignored,
+    "confidence cue has the wrong sign": confidence_wrong_sign,
+    "confidence cue ignored": confidence_ignored,
 }
 
 

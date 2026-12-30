@@ -34,7 +34,13 @@ import numpy.typing as npt
 from numpy.typing import NDArray
 
 from reference.assignment import best_matching
-from reference.geometry import angle, bbsi_matrix, centre, iou_matrix
+from reference.geometry import (
+    angle,
+    bbsi_matrix,
+    centre,
+    height_overlap_matrix,
+    iou_matrix,
+)
 from reference.kalman import initial_state, predict, update
 
 FloatArray = NDArray[np.float64]
@@ -45,11 +51,11 @@ STRONG, WEAK = 1, 2
 TENTATIVE, CONFIRMED, LOST = 1, 2, 4
 STATE_NUMBER = {TENTATIVE: 0, CONFIRMED: 1, LOST: 2}
 # Similarity terms.
-IOU, SCORE, IOU_LAST_SEEN, BBSI, APPEARANCE = 0, 1, 2, 3, 4
+IOU, SCORE, IOU_LAST_SEEN, BBSI, APPEARANCE, HEIGHT_OVERLAP = 0, 1, 2, 3, 4, 5
 # Motion models.
 CONSTANT_VELOCITY, AVERAGE_VELOCITY, STATIONARY = 0, 1, 2
 # Preferences, as (kind, a, b, c). Each stage holds at most one of each kind.
-DIRECTION, APPEARANCE_FLOOR, APPEARANCE_BONUS = 0, 1, 2
+DIRECTION, APPEARANCE_FLOOR, APPEARANCE_BONUS, CONFIDENCE = 0, 1, 2, 3
 MAX_EMBEDDING_WIDTH = 8192
 # A memory result shorter than this is taken as length 0, and e stays. A mix this short
 # comes from two nearly opposite looks, so its direction is mostly rounding noise, and each
@@ -339,7 +345,7 @@ class ReferenceEngine:
         # The memory exists if some stage matches by appearance or prefers an appearance floor
         # or bonus.
         uses = any(kind == APPEARANCE for stage in stages for kind, _buffer in stage[2]) or any(
-            kind != DIRECTION for stage in stages for kind, *_ in stage[5]
+            kind not in (DIRECTION, CONFIDENCE) for stage in stages for kind, *_ in stage[5]
         )
         self.appearance = appearance if uses else None
         self.dim: int | None = None  # embedding width, from the first accepted frame
@@ -714,6 +720,11 @@ class ReferenceEngine:
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
         detections = rows[dets, :4]
+        # HeightOverlap uses the same track box as the stage's spatial measure.
+        measure = next(
+            kind for kind, _buffer in terms if kind in (IOU, IOU_LAST_SEEN, BBSI, APPEARANCE)
+        )
+        overlap_tracks = last_seen if measure == IOU_LAST_SEEN else predicted
         result = np.ones((len(tracks), len(dets)))
         for kind, buffer in terms:
             if kind == IOU:
@@ -734,6 +745,8 @@ class ReferenceEngine:
                             continue
                         cos[a, b] = clamp(float(vector @ other), 0.0, 1.0)
                 result *= cos
+            elif kind == HEIGHT_OVERLAP:
+                result *= height_overlap_matrix(overlap_tracks, detections)
             else:
                 assert kind == SCORE
                 result *= rows[dets, 4]
@@ -751,10 +764,10 @@ class ReferenceEngine:
     ) -> FloatArray:
         """What each pair counts in the assignment, in the order of the design.
 
-        The similarity, then the appearance floor, then the appearance bonus, then the
-        direction. Each step works on the value the step before left. The floor's test
-        reads ``before``, the similarity before fading (the same as ``similarity`` without
-        fading); the value it raises is the faded one.
+        The similarity, then the appearance floor and bonus, then the direction, then the
+        confidence cue. Each step works on the value the step before left. The floor's
+        test reads ``before``, the similarity before fading (the same as ``similarity``
+        without fading); the value it raises is the faded one.
         """
         if before is None:
             before = similarity
@@ -782,7 +795,26 @@ class ReferenceEngine:
                     value = values[a, b]
                     floor = max(value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
                     values[a, b] = max(value - per_radian * turn, floor)
+        if CONFIDENCE in kinds:
+            weight, _, _ = kinds[CONFIDENCE]
+            values = self.confidence(tracks, rows, dets, values, weight)
         return values
+
+    def confidence(
+        self,
+        tracks: list[int],
+        rows: FloatArray,
+        dets: list[int],
+        values: FloatArray,
+        weight: float,
+    ) -> FloatArray:
+        """Add Hybrid-SORT's confidence cue to every pair."""
+        out = values.copy()
+        for a, t in enumerate(tracks):
+            track_score = self.tracks[t].score
+            for b, i in enumerate(dets):
+                out[a, b] = values[a, b] + weight * (1.0 - abs(track_score - rows[i, 4]))
+        return out
 
     def bonus(
         self, tracks: list[int], dets: list[int], values: FloatArray, weight: float, boost: float
