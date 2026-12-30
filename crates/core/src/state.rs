@@ -155,6 +155,17 @@ impl<'a> Reader<'a> {
         Ok(&self.data[start..self.offset])
     }
 
+    /// Peek the next little-endian `u32` without consuming it.
+    pub(crate) fn peek_u32(&self) -> Option<u32> {
+        let end = self.offset.checked_add(4)?;
+        if end > self.data.len() {
+            return None;
+        }
+        let mut bytes = [0_u8; 4];
+        bytes.copy_from_slice(&self.data[self.offset..end]);
+        Some(u32::from_le_bytes(bytes))
+    }
+
     /// Read one byte.
     ///
     /// # Errors

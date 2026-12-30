@@ -121,6 +121,75 @@ impl Coord {
         }
     }
 
+    /// Move every row forward by `dt` seconds with unit box size.
+    ///
+    /// This is [`Coord::predict`] with `size[i] == 1.0` for every row: the
+    /// process noise is not scaled by any box size. Used for continuous,
+    /// unwrapped angles in radians.
+    ///
+    /// Precondition: `dt` is finite and not negative.
+    pub fn predict_unit(&mut self, dt: f32, noise: Noise) {
+        debug_assert!(dt >= 0.0 && dt.is_finite(), "dt must be >= 0, got {dt}");
+        let n = self.pos.len();
+        let pos = &mut self.pos[..n];
+        let vel = &self.vel[..n];
+        let p_pp = &mut self.p_pp[..n];
+        let p_pv = &mut self.p_pv[..n];
+        let p_vv = &mut self.p_vv[..n];
+        let q_pp = noise.q_pos * dt + noise.q_vel * (dt * dt * dt / 3.0);
+        let q_pv = noise.q_vel * (dt * dt / 2.0);
+        let q_vv = noise.q_vel * dt;
+        for i in 0..n {
+            pos[i] += vel[i] * dt;
+            p_pp[i] += dt * (2.0 * p_pv[i] + dt * p_vv[i]) + q_pp;
+            p_pv[i] += dt * p_vv[i] + q_pv;
+            p_vv[i] += q_vv;
+        }
+    }
+
+    /// Correct the rows in `rows` with angle measurements of unit box size.
+    ///
+    /// This is [`Coord::correct`] with `size[k] == 1.0` for every measurement: the
+    /// measurement variance is `noise.r * r_scale[k]`. Entry `k` of `z` and
+    /// `r_scale` belongs to row `rows[k]`.
+    ///
+    /// Precondition: the rows are unique.
+    ///
+    /// # Panics
+    ///
+    /// If the slice lengths differ or a row is out of range.
+    pub fn correct_unit(&mut self, rows: &[u32], z: &[f32], r_scale: &[f32], noise: Noise) {
+        let m = rows.len();
+        assert!(
+            z.len() == m && r_scale.len() == m,
+            "rows, z and r_scale must have the same length"
+        );
+        let n = self.pos.len();
+        let pos = &mut self.pos[..n];
+        let vel = &mut self.vel[..n];
+        let p_pp = &mut self.p_pp[..n];
+        let p_pv = &mut self.p_pv[..n];
+        let p_vv = &mut self.p_vv[..n];
+        let (z, r_scale) = (&z[..m], &r_scale[..m]);
+        for k in 0..m {
+            let i = rows[k] as usize;
+            let r = measurement_variance(noise.r, 1.0, r_scale[k]);
+            debug_assert!(r > 0.0, "measurement variance must be positive");
+            let (pp, pv, vv) = (p_pp[i], p_pv[i], p_vv[i]);
+            let inv = 1.0 / (pp + r);
+            let a = r * inv;
+            let gain_vel = pv * inv;
+            let innovation = z[k] - pos[i];
+            pos[i] += pp * inv * innovation;
+            vel[i] += gain_vel * innovation;
+            p_pp[i] = pp * a;
+            p_pv[i] = pv * a;
+            let reduced = vv - gain_vel * pv;
+            let bound = vv * a;
+            p_vv[i] = if reduced > bound { reduced } else { bound };
+        }
+    }
+
     /// Correct the rows in `rows` with position measurements. Entry `k` of each
     /// slice belongs to row `rows[k]`: the measurement `z` and box size `size` in
     /// pixels, and `r_scale`, a positive factor on the measurement variance

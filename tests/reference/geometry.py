@@ -111,3 +111,169 @@ def angle(u: FloatArray, v: FloatArray) -> float:
     cross = float(u[0] * v[1] - u[1] * v[0])
     dot = float(u[0] * v[0] + u[1] * v[1])
     return math.atan2(abs(cross), dot)
+
+
+def normalize_angle(a: float) -> float:
+    """Normalize ``a`` in radians into ``[-pi/2, pi/2)``."""
+    wrapped = ((float(a) + math.pi / 2) % math.pi) - math.pi / 2
+    if wrapped >= math.pi / 2:
+        wrapped = -math.pi / 2
+    return wrapped
+
+
+def align_oriented(
+    target_angle: float, w: float, h: float, angle: float
+) -> tuple[float, float, float]:
+    """Align ``(w, h, angle)`` to the continuous ``target_angle``.
+
+    Returns ``(w, h, aligned_angle)``, swapping width and height on every odd quarter
+    turn so the angle innovation lies in ``[-pi/4, pi/4]``.
+    """
+    k = math.floor((float(target_angle) - float(angle)) / (math.pi / 2) + 0.5)
+    aligned = float(angle) + k * (math.pi / 2)
+    if k % 2 != 0:
+        return float(h), float(w), aligned
+    return float(w), float(h), aligned
+
+
+def oriented_corners(box: FloatArray) -> FloatArray:
+    """The four corners of an oriented ``[cx, cy, w, h, angle]`` box, shape ``[4, 2]``."""
+    cx, cy, w, h, angle = (float(v) for v in box)
+    sin, cos = math.sin(angle), math.cos(angle)
+    ux, uy = 0.5 * w * cos, -0.5 * w * sin
+    vx, vy = 0.5 * h * sin, 0.5 * h * cos
+    return np.array(
+        [
+            [cx - ux - vx, cy - uy - vy],
+            [cx + ux - vx, cy + uy - vy],
+            [cx + ux + vx, cy + uy + vy],
+            [cx - ux + vx, cy - uy + vy],
+        ],
+        dtype=np.float64,
+    )
+
+
+def oriented_aabb(box: FloatArray) -> FloatArray:
+    """Axis-aligned bounds ``[x1, y1, x2, y2]`` of an oriented box."""
+    cx, cy, w, h, angle = (float(v) for v in box)
+    cos, sin = math.cos(angle), math.sin(angle)
+    hx = 0.5 * (w * abs(cos) + h * abs(sin))
+    hy = 0.5 * (w * abs(sin) + h * abs(cos))
+    return np.array([cx - hx, cy - hy, cx + hx, cy + hy], dtype=np.float64)
+
+
+def _enlarge_oriented(box: FloatArray, buffer: float) -> FloatArray:
+    scale = 1.0 + 2.0 * buffer
+    out = np.asarray(box, dtype=np.float64).copy()
+    out[2] *= scale
+    out[3] *= scale
+    return out
+
+
+def _points_of(box: FloatArray) -> list[tuple[float, float]]:
+    corners = oriented_corners(box)
+    return [(float(row[0]), float(row[1])) for row in corners]
+
+
+def _clip_convex(
+    subject: list[tuple[float, float]], clipper: list[tuple[float, float]]
+) -> list[tuple[float, float]]:
+    output = subject
+    for i in range(len(clipper)):
+        if not output:
+            break
+        start = clipper[i]
+        end = clipper[(i + 1) % len(clipper)]
+        ex = end[0] - start[0]
+        ey = end[1] - start[1]
+        source = output
+        output = []
+        prev = source[-1]
+        d_prev = ex * (prev[1] - start[1]) - ey * (prev[0] - start[0])
+        prev_in = d_prev >= 0.0
+        for cur in source:
+            d_cur = ex * (cur[1] - start[1]) - ey * (cur[0] - start[0])
+            cur_in = d_cur >= 0.0
+            if prev_in != cur_in and d_prev != 0.0 and d_cur != 0.0:
+                t = d_prev / (d_prev - d_cur)
+                output.append(
+                    (
+                        prev[0] + t * (cur[0] - prev[0]),
+                        prev[1] + t * (cur[1] - prev[1]),
+                    )
+                )
+            if cur_in:
+                output.append(cur)
+            prev = cur
+            d_prev = d_cur
+            prev_in = cur_in
+    return output
+
+
+def _polygon_area(points: list[tuple[float, float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    twice = 0.0
+    for i, point in enumerate(points):
+        nxt = points[(i + 1) % len(points)]
+        twice += point[0] * nxt[1] - point[1] * nxt[0]
+    return 0.5 * abs(twice)
+
+
+def _oriented_intersection(a: FloatArray, b: FloatArray) -> list[tuple[float, float]]:
+    return _clip_convex(_points_of(a), _points_of(b))
+
+
+def oriented_iou(a: FloatArray, b: FloatArray, buffer: float = 0.0) -> float:
+    """Exact intersection over union of two ``[cx, cy, w, h, angle]`` boxes."""
+    box_a = _enlarge_oriented(a, buffer) if buffer > 0.0 else np.asarray(a, dtype=np.float64)
+    box_b = _enlarge_oriented(b, buffer) if buffer > 0.0 else np.asarray(b, dtype=np.float64)
+    polygon = _oriented_intersection(box_a, box_b)
+    inter = _polygon_area(polygon)
+    if inter <= 0.0:
+        return 0.0
+    union = float(box_a[2] * box_a[3] + box_b[2] * box_b[3] - inter)
+    return inter / union if union > 0.0 else 0.0
+
+
+def oriented_iou_matrix(tracks: FloatArray, dets: FloatArray, buffer: float = 0.0) -> FloatArray:
+    """IoU of every oriented box in ``tracks [N, 5]`` with ``dets [M, 5]``."""
+    a = np.asarray(tracks, dtype=np.float64)
+    b = np.asarray(dets, dtype=np.float64)
+    result = np.zeros((len(a), len(b)), dtype=np.float64)
+    for i in range(len(a)):
+        for j in range(len(b)):
+            result[i, j] = oriented_iou(a[i], b[j], buffer)
+    return result
+
+
+def _oriented_bbsi(box_a: FloatArray, box_b: FloatArray) -> float:
+    polygon = _oriented_intersection(box_a, box_b)
+    inter = _polygon_area(polygon)
+    if inter <= 0.0:
+        return 0.0
+    union = float(box_a[2] * box_a[3] + box_b[2] * box_b[3] - inter)
+    iou_value = inter / union if union > 0.0 else 0.0
+    xs = [point[0] for point in polygon]
+    ys = [point[1] for point in polygon]
+    ow = max(xs) - min(xs)
+    oh = max(ys) - min(ys)
+    aabb_a = oriented_aabb(box_a)
+    aabb_b = oriented_aabb(box_b)
+    cw = float(max(aabb_a[2], aabb_b[2]) - min(aabb_a[0], aabb_b[0]))
+    ch = float(max(aabb_a[3], aabb_b[3]) - min(aabb_a[1], aabb_b[1]))
+    sw = ow / (ow + abs(float(box_a[2]) - float(box_b[2])))
+    sh = oh / (oh + abs(float(box_a[3]) - float(box_b[3])))
+    apart = abs(float(box_a[0]) - float(box_b[0])) + abs(float(box_a[1]) - float(box_b[1]))
+    return (iou_value - apart / (cw + ch) + sh + sw) / 3.0
+
+
+def oriented_bbsi_matrix(tracks: FloatArray, dets: FloatArray) -> FloatArray:
+    """Oriented BBSI of every box in ``tracks [N, 5]`` with ``dets [M, 5]``."""
+    a = np.asarray(tracks, dtype=np.float64)
+    b = np.asarray(dets, dtype=np.float64)
+    result = np.zeros((len(a), len(b)), dtype=np.float64)
+    for i in range(len(a)):
+        for j in range(len(b)):
+            result[i, j] = _oriented_bbsi(a[i], b[j])
+    return result

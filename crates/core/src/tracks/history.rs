@@ -2,16 +2,23 @@
 //!
 //! Nothing here costs anything for a storage made by [`Tracks::new`].
 
+use std::f64::consts::FRAC_PI_2;
+
 use super::camera::{Affine, move_box};
 use super::{Column, MIN_SIZE, Tracks, at_least_min, clamp_size, fit_capacity, predict_box};
-use crate::boxes::{Boxes, BoxesRef};
+use crate::boxes::{Boxes, BoxesRef, OrientedBoxes, OrientedBoxesRef};
 use crate::filter::{Coord, Noise};
+use crate::oriented::normalize_angle;
 use crate::state::{Reader, StateError, Writer};
 
 /// A replay steps through at most this many missed frames.
 const MOST_REPLAYED: u32 = 1000;
 
 /// A matched detection: its box exactly as given, and the time of its frame.
+///
+/// For an oriented track, `bbox` holds the unrotated centre-and-size edges
+/// `[cx - w/2, cy - h/2, cx + w/2, cy + h/2]` and the angle is stored beside it in
+/// the history ring.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Observation {
     /// `[x1, y1, x2, y2]` in pixels.
@@ -20,21 +27,87 @@ pub struct Observation {
     pub time: f64,
 }
 
+/// Detection boxes accepted by [`Tracks::rewind`].
+pub trait RewindBoxes {
+    /// Box `j` as `[cx, cy, w, h, angle]`, with angle 0 for axis-aligned boxes.
+    fn box5(&self, j: usize) -> [f32; 5];
+}
+
+impl RewindBoxes for BoxesRef<'_> {
+    fn box5(&self, j: usize) -> [f32; 5] {
+        let (x1, y1, x2, y2) = (self.x1[j], self.y1[j], self.x2[j], self.y2[j]);
+        [
+            f32::midpoint(x1, x2),
+            f32::midpoint(y1, y2),
+            x2 - x1,
+            y2 - y1,
+            0.0,
+        ]
+    }
+}
+
+impl RewindBoxes for OrientedBoxesRef<'_> {
+    fn box5(&self, j: usize) -> [f32; 5] {
+        [self.cx[j], self.cy[j], self.w[j], self.h[j], self.angle[j]]
+    }
+}
+
+impl<T: RewindBoxes + ?Sized> RewindBoxes for &T {
+    fn box5(&self, j: usize) -> [f32; 5] {
+        (**self).box5(j)
+    }
+}
+
+fn oriented_edges([cx, cy, w, h, _angle]: [f32; 5]) -> [f32; 4] {
+    [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h]
+}
+
+fn align64(target: f64, w: f64, h: f64, angle: f64) -> (f64, f64, f64) {
+    let k = ((target - angle) / FRAC_PI_2 + 0.5).floor() as i64;
+    let aligned = angle + k as f64 * FRAC_PI_2;
+    if k.rem_euclid(2) != 0 {
+        (h, w, aligned)
+    } else {
+        (w, h, aligned)
+    }
+}
+
 /// The latest `depth` observations of every track, a ring per row. A depth of 0
 /// stores nothing.
 #[derive(Debug, Default)]
 pub(super) struct History {
     pub(super) depth: usize,
+    oriented: bool,
     /// `depth` slots per track.
     slots: Vec<Observation>,
+    /// Angle of each slot when oriented, parallel to `slots`.
+    angles: Vec<f32>,
     /// Observations of each track so far. Says where its ring begins.
     count: Vec<u32>,
 }
 
 impl History {
-    fn push(&mut self, row: usize, observation: Observation) {
+    pub(super) fn new(depth: usize, capacity: usize, oriented: bool) -> Self {
+        Self {
+            depth,
+            oriented,
+            slots: Vec::with_capacity(capacity * depth),
+            angles: if oriented {
+                Vec::with_capacity(capacity * depth)
+            } else {
+                Vec::new()
+            },
+            count: Vec::with_capacity(if depth > 0 { capacity } else { 0 }),
+        }
+    }
+
+    fn push(&mut self, row: usize, observation: Observation, angle: Option<f32>) {
         let slot = self.count[row] as usize % self.depth;
-        self.slots[row * self.depth + slot] = observation;
+        let index = row * self.depth + slot;
+        self.slots[index] = observation;
+        if self.oriented {
+            self.angles[index] = angle.unwrap_or(0.0);
+        }
         self.count[row] = self.count[row].saturating_add(1);
     }
 
@@ -45,21 +118,39 @@ impl History {
         self.slots[row * self.depth + (count - 1 - k) % self.depth]
     }
 
+    fn get_angle(&self, row: usize, k: usize) -> f32 {
+        assert!(self.oriented, "observation has no angle");
+        let count = self.count[row] as usize;
+        assert!(k < count.min(self.depth), "observation {k} is not stored");
+        self.angles[row * self.depth + (count - 1 - k) % self.depth]
+    }
+
     /// Change the ring depth and capacity after a live reconfigure. When growing, every
     /// stored observation is kept, which the caller has checked is possible.
     pub(super) fn reconfigure(&mut self, depth: usize, capacity: usize) {
         if depth == self.depth {
             if depth > 0 {
                 fit_capacity(&mut self.slots, capacity * depth);
+                if self.oriented {
+                    fit_capacity(&mut self.angles, capacity * depth);
+                }
                 fit_capacity(&mut self.count, capacity);
             }
             return;
         }
         let rows = self.count.len();
         let mut slots = Vec::with_capacity(capacity * depth);
+        let mut angles = if self.oriented {
+            Vec::with_capacity(capacity * depth)
+        } else {
+            Vec::new()
+        };
         let mut count = Vec::with_capacity(if depth > 0 { capacity } else { 0 });
         if depth > 0 {
             slots.resize(rows * depth, Observation::default());
+            if self.oriented {
+                angles.resize(rows * depth, 0.0);
+            }
             for row in 0..rows {
                 let total = self.count[row] as usize;
                 let stored = total.min(self.depth).min(depth);
@@ -67,22 +158,28 @@ impl History {
                     let observation = self.get(row, k);
                     let slot = (total - 1 - k) % depth;
                     slots[row * depth + slot] = observation;
+                    if self.oriented {
+                        angles[row * depth + slot] = self.get_angle(row, k);
+                    }
                 }
                 count.push(self.count[row]);
             }
         }
         self.depth = depth;
         self.slots = slots;
+        self.angles = angles;
         self.count = count;
     }
-}
 
-impl History {
-    /// Move every stored observation by the camera. Slots that are not used yet are
-    /// moved as well; nothing reads them.
     pub(super) fn move_by(&mut self, m: &Affine) {
         for observation in &mut self.slots {
             observation.bbox = move_box(observation.bbox, m);
+        }
+        if self.oriented {
+            let rot = (m.b - m.c).atan2(m.a + m.d) as f32;
+            for angle in &mut self.angles {
+                *angle = normalize_angle(*angle + rot);
+            }
         }
     }
 
@@ -101,6 +198,31 @@ impl History {
             }
             writer.f64(observation.time);
         }
+    }
+
+    pub(super) fn encode_angles(&self, writer: &mut Writer) {
+        if self.oriented {
+            for &angle in &self.angles {
+                writer.f32(angle);
+            }
+        }
+    }
+
+    pub(super) fn decode_angles(&mut self, reader: &mut Reader<'_>) -> Result<(), StateError> {
+        let count = self.slots.len();
+        reader.expect(
+            count
+                .checked_mul(4)
+                .ok_or_else(|| StateError::new("invalid state: history angles are too large"))?,
+            "history angles",
+        )?;
+        self.angles.clear();
+        self.angles.reserve(count);
+        for _ in 0..count {
+            self.angles.push(reader.finite_f32()?);
+        }
+        self.oriented = true;
+        Ok(())
     }
 
     /// Read and check a history for `rows` tracks.
@@ -156,7 +278,9 @@ impl History {
         }
         Ok(Self {
             depth,
+            oriented: false,
             slots,
+            angles: Vec::new(),
             count,
         })
     }
@@ -165,6 +289,9 @@ impl History {
 impl Column for History {
     fn remove(&mut self, row: usize) {
         self.slots.drain(row * self.depth..(row + 1) * self.depth);
+        if self.oriented {
+            self.angles.drain(row * self.depth..(row + 1) * self.depth);
+        }
         self.count.remove(row);
     }
 
@@ -173,8 +300,15 @@ impl Column for History {
             let from = old as usize * self.depth;
             self.slots
                 .copy_within(from..from + self.depth, new * self.depth);
+            if self.oriented {
+                self.angles
+                    .copy_within(from..from + self.depth, new * self.depth);
+            }
         }
         self.slots.truncate(keep.len() * self.depth);
+        if self.oriented {
+            self.angles.truncate(keep.len() * self.depth);
+        }
         self.count.gather(keep, first);
     }
 }
@@ -187,15 +321,19 @@ type State = [[f32; 5]; 4];
 pub(super) struct Replay {
     /// State of each track right after its latest correction.
     pub(super) snapshot: Vec<State>,
+    /// Angle state of each track when oriented.
+    pub(super) angle_snapshot: Vec<[f32; 5]>,
     /// Tracked frames without a match since then.
     pub(super) missed: Vec<u32>,
+    pub(super) oriented: bool,
     /// A filter of one row, which the replay runs on.
     filter: [Coord; 4],
+    filter_angle: Option<Coord>,
     size: [Vec<f32>; 2],
 }
 
 impl Replay {
-    pub(super) fn new(capacity: usize) -> Self {
+    pub(super) fn new(capacity: usize, oriented: bool) -> Self {
         let one = || {
             let mut c = Coord::default();
             for v in [
@@ -211,8 +349,15 @@ impl Replay {
         };
         Self {
             snapshot: Vec::with_capacity(capacity),
+            angle_snapshot: if oriented {
+                Vec::with_capacity(capacity)
+            } else {
+                Vec::new()
+            },
             missed: Vec::with_capacity(capacity),
+            oriented,
             filter: [one(), one(), one(), one()],
+            filter_angle: oriented.then(one),
             size: [Vec::with_capacity(1), Vec::with_capacity(1)],
         }
     }
@@ -220,6 +365,9 @@ impl Replay {
     /// Make room for `capacity` tracks after a live reconfigure.
     pub(super) fn fit_capacity(&mut self, capacity: usize) {
         fit_capacity(&mut self.snapshot, capacity);
+        if self.oriented {
+            fit_capacity(&mut self.angle_snapshot, capacity);
+        }
         fit_capacity(&mut self.missed, capacity);
     }
 
@@ -237,6 +385,54 @@ impl Replay {
         }
     }
 
+    pub(super) fn encode_angles(&self, writer: &mut Writer) {
+        if self.oriented {
+            for state in &self.angle_snapshot {
+                for &value in state {
+                    writer.f32(value);
+                }
+            }
+        }
+    }
+
+    pub(super) fn decode_angles(
+        &mut self,
+        reader: &mut Reader<'_>,
+        rows: usize,
+    ) -> Result<(), StateError> {
+        let bytes = rows
+            .checked_mul(20)
+            .ok_or_else(|| StateError::new("invalid state: replay angles are too large"))?;
+        reader.expect(bytes, "replay angles")?;
+        self.oriented = true;
+        self.angle_snapshot.clear();
+        self.angle_snapshot.reserve(rows);
+        for _ in 0..rows {
+            let state = [
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+                reader.finite_f32()?,
+            ];
+            self.angle_snapshot.push(state);
+        }
+        if self.filter_angle.is_none() {
+            let mut c = Coord::default();
+            for v in [
+                &mut c.pos,
+                &mut c.vel,
+                &mut c.p_pp,
+                &mut c.p_pv,
+                &mut c.p_vv,
+            ] {
+                v.push(0.0);
+            }
+            self.filter_angle = Some(c);
+        }
+        Ok(())
+    }
+
     /// Read and check a replay for `rows` tracks.
     pub(super) fn decode_state(
         reader: &mut Reader<'_>,
@@ -247,7 +443,7 @@ impl Replay {
             .checked_mul(20 * 4)
             .ok_or_else(|| StateError::new("invalid state: replay snapshot is too large"))?;
         reader.expect(snapshot_bytes, "replay snapshots")?;
-        let mut replay = Self::new(capacity);
+        let mut replay = Self::new(capacity, false);
         replay.snapshot.clear();
         for _ in 0..rows {
             let mut state = [[0.0_f32; 5]; 4];
@@ -306,6 +502,71 @@ impl Replay {
         }
         std::array::from_fn(|k| state_of(&self.filter[k], 0))
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_oriented(
+        &mut self,
+        state: [[f32; 5]; 5],
+        from: [f32; 5],
+        to: [f32; 5],
+        steps: u32,
+        dt: f32,
+        noise: Noise,
+    ) -> [[f32; 5]; 5] {
+        for (c, [pos, vel, p_pp, p_pv, p_vv]) in self.filter.iter_mut().zip(&state[..4]) {
+            (c.pos[0], c.vel[0]) = (*pos, *vel);
+            (c.p_pp[0], c.p_pv[0], c.p_vv[0]) = (*p_pp, *p_pv, *p_vv);
+        }
+        let angle_filter = self
+            .filter_angle
+            .as_mut()
+            .expect("oriented replay needs an angle filter");
+        let [pos, vel, p_pp, p_pv, p_vv] = state[4];
+        (angle_filter.pos[0], angle_filter.vel[0]) = (pos, vel);
+        (
+            angle_filter.p_pp[0],
+            angle_filter.p_pv[0],
+            angle_filter.p_vv[0],
+        ) = (p_pp, p_pv, p_vv);
+        let [size_w, size_h] = &mut self.size;
+        for i in 1..=steps {
+            let [cx, cy, w, h] = &mut self.filter;
+            predict_box([cx, cy, w, h], [size_w, size_h], dt, noise);
+            if let Some(angle) = &mut self.filter_angle {
+                angle.predict_unit(dt, noise);
+            }
+            if i == steps {
+                break;
+            }
+            let fraction = f64::from(i) / f64::from(steps);
+            let z: [f32; 5] = std::array::from_fn(|k| {
+                (f64::from(from[k]) + f64::from(to[k] - from[k]) * fraction) as f32
+            });
+            let (width, height) = (w.pos[0], h.pos[0]);
+            cx.correct(&[0], &[z[0]], &[width], &[1.0], noise);
+            cy.correct(&[0], &[z[1]], &[height], &[1.0], noise);
+            w.correct(&[0], &[z[2]], &[width], &[1.0], noise);
+            h.correct(&[0], &[z[3]], &[height], &[1.0], noise);
+            if let Some(angle) = &mut self.filter_angle {
+                angle.correct_unit(&[0], &[z[4]], &[1.0], noise);
+            }
+            w.pos[0] = at_least_min(w.pos[0]);
+            h.pos[0] = at_least_min(h.pos[0]);
+        }
+        let angle = state_of(
+            self.filter_angle
+                .as_ref()
+                .expect("oriented replay needs an angle filter"),
+            0,
+        );
+        std::array::from_fn(|k| {
+            if k < 4 {
+                state_of(&self.filter[k], 0)
+            } else {
+                angle
+            }
+        })
+    }
 }
 
 fn state_of(c: &Coord, row: usize) -> [f32; 5] {
@@ -351,14 +612,32 @@ impl Tracks {
     /// As [`Tracks::new`], and if `replay` is asked for with a `depth` of 0.
     #[must_use]
     pub fn with_history(capacity: usize, depth: usize, replay: bool) -> Self {
+        Self::with_history_oriented(capacity, depth, replay, false)
+    }
+
+    /// Empty storage like [`Tracks::new`] that keeps the latest `depth`
+    /// observations of each track, and with `replay` what
+    /// [`Tracks::rewind`] needs. When `oriented` is true, tracks carry an angle
+    /// filter and their observations carry an angle too.
+    ///
+    /// # Panics
+    ///
+    /// As [`Tracks::new`], and if `replay` is asked for with a `depth` of 0.
+    #[must_use]
+    pub fn with_history_oriented(
+        capacity: usize,
+        depth: usize,
+        replay: bool,
+        oriented: bool,
+    ) -> Self {
         assert!(!replay || depth > 0, "a replay needs the last observation");
         let mut tracks = Self::new(capacity);
-        tracks.history = History {
-            depth,
-            slots: Vec::with_capacity(capacity * depth),
-            count: Vec::with_capacity(if depth > 0 { capacity } else { 0 }),
-        };
-        tracks.replay = replay.then(|| Replay::new(capacity));
+        tracks.history = History::new(depth, capacity, oriented);
+        tracks.replay = replay.then(|| Replay::new(capacity, oriented));
+        if oriented {
+            tracks.angle = Some(Coord::with_capacity(capacity));
+            tracks.z_angle = Vec::with_capacity(capacity);
+        }
         tracks
     }
 
@@ -370,11 +649,50 @@ impl Tracks {
                 .slots
                 .resize((row + 1) * self.history.depth, empty);
             self.history.count.push(0);
-            self.history.push(row, Observation { bbox, time });
+            self.history.push(row, Observation { bbox, time }, None);
         }
         if let Some(replay) = &mut self.replay {
             let state = [&self.cx, &self.cy, &self.w, &self.h].map(|c| state_of(c, row));
             replay.snapshot.push(state);
+            replay.missed.push(0);
+        }
+    }
+
+    /// The first entries of a row that [`Tracks::add_oriented`] has just made.
+    pub(super) fn start_history_oriented(
+        &mut self,
+        row: usize,
+        [cx, cy, w, h, angle]: [f32; 5],
+        time: f64,
+    ) {
+        let angle = normalize_angle(angle);
+        if self.history.depth > 0 {
+            let empty = Observation::default();
+            let len = (row + 1) * self.history.depth;
+            self.history.slots.resize(len, empty);
+            if self.history.oriented {
+                self.history.angles.resize(len, 0.0);
+            }
+            self.history.count.push(0);
+            self.history.push(
+                row,
+                Observation {
+                    bbox: oriented_edges([cx, cy, w, h, angle]),
+                    time,
+                },
+                Some(angle),
+            );
+        }
+        if let Some(replay) = &mut self.replay {
+            let state = [&self.cx, &self.cy, &self.w, &self.h].map(|c| state_of(c, row));
+            replay.snapshot.push(state);
+            if replay.oriented {
+                let a = self
+                    .angle
+                    .as_ref()
+                    .expect("an oriented replay needs an angle filter");
+                replay.angle_snapshot.push(state_of(a, row));
+            }
             replay.missed.push(0);
         }
     }
@@ -395,16 +713,63 @@ impl Tracks {
         self.history.get(row, k)
     }
 
+    /// Angle of observation `k` of `row`, for an oriented storage.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is axis-aligned, or `k` is not stored.
+    #[must_use]
+    pub fn observation_angle(&self, row: usize, k: usize) -> f32 {
+        self.history.get_angle(row, k)
+    }
+
     /// Store box `det_cols[k]` of `dets`, seen at `time`, for row `rows[k]`.
     /// Does nothing without a history.
     pub fn observe(&mut self, rows: &[u32], dets: BoxesRef<'_>, det_cols: &[u32], time: f64) {
         if self.history.depth == 0 {
             return;
         }
+        debug_assert!(
+            !self.history.oriented,
+            "use observe_oriented for an oriented storage"
+        );
         for (&row, &col) in rows.iter().zip(det_cols) {
             let j = col as usize;
             let bbox = [dets.x1[j], dets.y1[j], dets.x2[j], dets.y2[j]];
-            self.history.push(row as usize, Observation { bbox, time });
+            self.history
+                .push(row as usize, Observation { bbox, time }, None);
+        }
+    }
+
+    /// Store oriented box `det_cols[k]` of `dets`, seen at `time`, for row
+    /// `rows[k]`. Does nothing without a history.
+    ///
+    /// # Panics
+    ///
+    /// If the history is axis-aligned.
+    pub fn observe_oriented(
+        &mut self,
+        rows: &[u32],
+        dets: OrientedBoxesRef<'_>,
+        det_cols: &[u32],
+        time: f64,
+    ) {
+        if self.history.depth == 0 {
+            return;
+        }
+        assert!(
+            self.history.oriented,
+            "observe_oriented needs an oriented storage"
+        );
+        for (&row, &col) in rows.iter().zip(det_cols) {
+            let j = col as usize;
+            let box5 = [dets.cx[j], dets.cy[j], dets.w[j], dets.h[j], dets.angle[j]];
+            let bbox = oriented_edges(box5);
+            self.history.push(
+                row as usize,
+                Observation { bbox, time },
+                Some(normalize_angle(dets.angle[j])),
+            );
         }
     }
 
@@ -417,11 +782,40 @@ impl Tracks {
         }
     }
 
+    /// Replace `out` with the latest observed oriented box of every track, in
+    /// row order. Needs an oriented history.
+    ///
+    /// # Panics
+    ///
+    /// If the history is axis-aligned.
+    pub fn write_last_boxes_oriented(&self, out: &mut OrientedBoxes) {
+        out.clear();
+        assert!(
+            self.history.oriented,
+            "write_last_boxes_oriented needs an oriented history"
+        );
+        for row in 0..self.len() {
+            let bbox = self.history.get(row, 0).bbox;
+            out.push([
+                f32::midpoint(bbox[0], bbox[2]),
+                f32::midpoint(bbox[1], bbox[3]),
+                bbox[2] - bbox[0],
+                bbox[3] - bbox[1],
+                self.history.get_angle(row, 0),
+            ]);
+        }
+    }
+
     /// Move every track forward by `dt` seconds at its velocity, without any
     /// filter. A size stops at [`MIN_SIZE`] as in [`Tracks::predict`].
     pub fn advance(&mut self, dt: f32) {
         for c in [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h] {
             for (pos, &vel) in c.pos.iter_mut().zip(&c.vel) {
+                *pos += vel * dt;
+            }
+        }
+        if let Some(angle) = &mut self.angle {
+            for (pos, &vel) in angle.pos.iter_mut().zip(&angle.vel) {
                 *pos += vel * dt;
             }
         }
@@ -437,6 +831,10 @@ impl Tracks {
     ///
     /// If the history is not deeper than `steps`.
     pub fn follow(&mut self, rows: &[u32], steps: usize) {
+        if self.angle.is_some() {
+            self.follow_oriented(rows, steps);
+            return;
+        }
         assert!(steps < self.history.depth, "the history is too short");
         for &row in rows {
             let row = row as usize;
@@ -457,20 +855,70 @@ impl Tracks {
         }
     }
 
+    /// Oriented counterpart of [`Tracks::follow`]: aligns both endpoints'
+    /// angles to the track's continuous angle and swaps `(w, h)` with each
+    /// quarter turn so sizes and angle velocities stay continuous.
+    ///
+    /// # Panics
+    ///
+    /// If the history is not deeper than `steps`, or the storage is axis-aligned.
+    pub fn follow_oriented(&mut self, rows: &[u32], steps: usize) {
+        assert!(steps < self.history.depth, "the history is too short");
+        assert!(
+            self.history.oriented,
+            "follow_oriented needs an oriented storage"
+        );
+        let angle = self.angle.as_mut().expect("oriented storage has an angle");
+        for &row in rows {
+            let row = row as usize;
+            let k = steps.min(self.history.count[row] as usize - 1);
+            let (new, old) = (self.history.get(row, 0), self.history.get(row, k));
+            let (to, from) = (measured64(new.bbox), measured64(old.bbox));
+            let target = f64::from(angle.pos[row]);
+            let new_angle = f64::from(self.history.get_angle(row, 0));
+            let old_angle = f64::from(self.history.get_angle(row, k));
+            let (nw, nh, na) = align64(target, to[2], to[3], new_angle);
+            let (ow, oh, oa) = align64(na, from[2], from[3], old_angle);
+            let time = new.time - old.time;
+            let to_vals = [to[0], to[1], nw, nh, na];
+            let from_vals = [from[0], from[1], ow, oh, oa];
+            let coords = [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h];
+            for (i, c) in coords.into_iter().enumerate() {
+                let pos = to_vals[i] as f32;
+                c.pos[row] = if i < 2 { pos } else { pos.max(MIN_SIZE) };
+                c.vel[row] = if k == 0 {
+                    0.0
+                } else {
+                    ((to_vals[i] - from_vals[i]) / time) as f32
+                };
+            }
+            angle.pos[row] = na as f32;
+            angle.vel[row] = if k == 0 {
+                0.0
+            } else {
+                ((na - oa) / time) as f32
+            };
+        }
+    }
+
     /// For each of `rows` that missed frames, take its filter back to the last
     /// correction and run it again through those frames on a straight path to
     /// box `det_cols[k]` of `dets`, seen at `time`. This leaves it predicted to
     /// `time`, so [`Tracks::correct`] comes next. If the replay is not finite,
     /// the track keeps its state as it was. Call before [`Tracks::observe`].
     /// Does nothing unless the storage replays.
-    pub fn rewind(
+    pub fn rewind<R: RewindBoxes>(
         &mut self,
         rows: &[u32],
-        dets: BoxesRef<'_>,
+        dets: R,
         det_cols: &[u32],
         time: f64,
         noise: Noise,
     ) {
+        if self.angle.is_some() {
+            self.rewind_oriented_impl(rows, &dets, det_cols, time, noise);
+            return;
+        }
         let Some(replay) = &mut self.replay else {
             return;
         };
@@ -483,7 +931,8 @@ impl Tracks {
             let last = self.history.get(row, 0);
             let steps = missed + 1;
             let dt = (((time - last.time) / f64::from(steps)) as f32).min(f32::MAX);
-            let to = measured([dets.x1[j], dets.y1[j], dets.x2[j], dets.y2[j]]);
+            let box5 = dets.box5(j);
+            let to = [box5[0], box5[1], box5[2], box5[3]];
             let state = replay.run(
                 replay.snapshot[row],
                 measured(last.bbox),
@@ -504,13 +953,121 @@ impl Tracks {
         }
     }
 
+    /// Oriented counterpart of [`Tracks::rewind`]: both endpoints' angles are
+    /// aligned to the track's continuous angle and `(w, h)` is swapped with each
+    /// quarter turn along the replay path.
+    ///
+    /// # Panics
+    ///
+    /// If the replay storage is not oriented.
+    pub fn rewind_oriented(
+        &mut self,
+        rows: &[u32],
+        dets: OrientedBoxesRef<'_>,
+        det_cols: &[u32],
+        time: f64,
+        noise: Noise,
+    ) {
+        self.rewind_oriented_impl(rows, &dets, det_cols, time, noise);
+    }
+
+    fn rewind_oriented_impl<R: RewindBoxes>(
+        &mut self,
+        rows: &[u32],
+        dets: &R,
+        det_cols: &[u32],
+        time: f64,
+        noise: Noise,
+    ) {
+        let Some(replay) = &mut self.replay else {
+            return;
+        };
+        assert!(replay.oriented, "oriented rewind needs an oriented replay");
+        for (&row, &col) in rows.iter().zip(det_cols) {
+            let (row, j) = (row as usize, col as usize);
+            let missed = replay.missed[row].min(MOST_REPLAYED);
+            if missed == 0 {
+                continue;
+            }
+            let last = self.history.get(row, 0);
+            let steps = missed + 1;
+            let dt = (((time - last.time) / f64::from(steps)) as f32).min(f32::MAX);
+            let target = f64::from(
+                self.angle
+                    .as_ref()
+                    .expect("oriented storage has an angle")
+                    .pos[row],
+            );
+            let last_measured = measured64(last.bbox);
+            let (fw, fh, fa) = align64(
+                target,
+                last_measured[2],
+                last_measured[3],
+                f64::from(self.history.get_angle(row, 0)),
+            );
+            let from = [
+                last_measured[0] as f32,
+                last_measured[1] as f32,
+                fw as f32,
+                fh as f32,
+                fa as f32,
+            ];
+            let det = dets.box5(j);
+            let (tw, th, ta) = align64(
+                target,
+                f64::from(det[2]),
+                f64::from(det[3]),
+                f64::from(det[4]),
+            );
+            let to = [det[0], det[1], tw as f32, th as f32, ta as f32];
+            let mut state5 = [[0.0_f32; 5]; 5];
+            state5[..4].copy_from_slice(&replay.snapshot[row]);
+            state5[4] = replay.angle_snapshot[row];
+            let state = replay.run_oriented(state5, from, to, steps, dt, noise);
+            if !state.iter().all(|c| c.iter().all(|v| v.is_finite())) {
+                continue;
+            }
+            let coords = [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h];
+            for (c, [pos, vel, p_pp, p_pv, p_vv]) in coords.into_iter().zip(&state[..4]) {
+                (c.pos[row], c.vel[row]) = (*pos, *vel);
+                (c.p_pp[row], c.p_pv[row], c.p_vv[row]) = (*p_pp, *p_pv, *p_vv);
+            }
+            let angle = self.angle.as_mut().expect("oriented storage has an angle");
+            let [pos, vel, p_pp, p_pv, p_vv] = state[4];
+            (angle.pos[row], angle.vel[row]) = (pos, vel);
+            (angle.p_pp[row], angle.p_pv[row], angle.p_vv[row]) = (p_pp, p_pv, p_vv);
+        }
+    }
+
     /// Close a tracked frame for the replay: note the state of the matched
     /// tracks, and count a miss for the others. Call once per frame, after the
     /// corrections and [`Tracks::set_match`].
+    ///
+    /// # Panics
+    ///
+    /// If an oriented replay has no angle filter, which cannot happen through
+    /// the constructors.
     pub fn remember(&mut self) {
         let Some(replay) = &mut self.replay else {
             return;
         };
+        if replay.oriented {
+            let angle = self
+                .angle
+                .as_ref()
+                .expect("an oriented replay needs an angle filter");
+            for (row, &det) in self.det_index.iter().enumerate() {
+                if det < 0 {
+                    replay.missed[row] = replay.missed[row].saturating_add(1);
+                } else {
+                    replay.missed[row] = 0;
+                    replay.snapshot[row] =
+                        [&self.cx, &self.cy, &self.w, &self.h].map(|c| state_of(c, row));
+                    replay.angle_snapshot[row] = state_of(angle, row);
+                }
+            }
+            return;
+        }
         for (row, &det) in self.det_index.iter().enumerate() {
             if det < 0 {
                 replay.missed[row] = replay.missed[row].saturating_add(1);

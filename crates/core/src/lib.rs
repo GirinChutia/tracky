@@ -10,6 +10,7 @@ pub mod assignment;
 pub mod boxes;
 pub mod candidates;
 pub mod filter;
+pub mod oriented;
 pub mod overlap;
 pub mod pairs;
 pub mod state;

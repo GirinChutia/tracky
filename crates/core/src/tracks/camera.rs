@@ -202,12 +202,43 @@ impl Tracks {
         });
         scale_coord(&mut self.w, f.sx, f.sx2);
         scale_coord(&mut self.h, f.sy, f.sy2);
+        let oriented = self.angle.is_some();
+        let rot = if oriented {
+            (m.b - m.c).atan2(m.a + m.d) as f32
+        } else {
+            0.0
+        };
+        if let Some(angle) = &mut self.angle {
+            for pos in &mut angle.pos {
+                *pos += rot;
+            }
+        }
         self.history.move_by(m);
         if let Some(replay) = &mut self.replay {
             for state in &mut replay.snapshot {
                 move_state(state, &f);
             }
+            if oriented {
+                for state in &mut replay.angle_snapshot {
+                    state[0] += rot;
+                }
+            }
         }
+    }
+
+    /// Move every oriented track by `m`, including its angles. The visual
+    /// rotation `atan2(b - c, a + d)` is added to the continuous angle state,
+    /// history observation angles and replay angle snapshots.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is axis-aligned.
+    pub fn move_by_oriented(&mut self, m: &Affine) {
+        assert!(
+            self.angle.is_some(),
+            "move_by_oriented needs an oriented storage"
+        );
+        self.move_by(m);
     }
 }
 

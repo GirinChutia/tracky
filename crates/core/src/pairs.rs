@@ -20,9 +20,10 @@ const CHI2_GATE: f32 = 9.4877;
 /// would round to 0, and then an allowed pair could not be matched.
 const SMALLEST: f32 = f32::from_bits(1);
 
-use crate::boxes::BoxesRef;
+use crate::boxes::{BoxesRef, OrientedBoxesRef};
 use crate::candidates::Candidates;
 use crate::filter::measurement_variance;
+use crate::oriented::{align_oriented, oriented_intersection_aabb};
 use crate::tracks::{Observation, Tracks};
 
 /// Replace the `IoU` of each pair with the `BBSI` of its two boxes:
@@ -76,6 +77,211 @@ pub fn multiply_height_overlap(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, c: &mut
                 0.0
             };
             *gain *= hiou;
+        }
+        start = end;
+    }
+}
+
+/// Oriented counterpart of [`bbsi`]: exact oriented intersection polygon
+/// bounds feed the `ow, oh, cw, ch` terms, and the box sizes are the oriented
+/// `w, h`. At angle 0 it reduces to [`bbsi`].
+///
+/// Precondition: the unbuffered boxes of every pair overlap. Non-overlapping
+/// pairs get value 0.
+pub fn bbsi_oriented(tracks: OrientedBoxesRef<'_>, dets: OrientedBoxesRef<'_>, c: &mut Candidates) {
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let track_box = [
+            tracks.cx[row],
+            tracks.cy[row],
+            tracks.w[row],
+            tracks.h[row],
+            tracks.angle[row],
+        ];
+        let (tx1, ty1, tx2, ty2) = (
+            tracks.x1[row],
+            tracks.y1[row],
+            tracks.x2[row],
+            tracks.y2[row],
+        );
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let det_box = [dets.cx[j], dets.cy[j], dets.w[j], dets.h[j], dets.angle[j]];
+            let Some((inter, bounds)) = oriented_intersection_aabb(track_box, det_box) else {
+                *gain = 0.0;
+                continue;
+            };
+            let union = track_box[2] * track_box[3] + det_box[2] * det_box[3] - inter;
+            let iou = if union > 0.0 { inter / union } else { 0.0 };
+            let ow = bounds[2] - bounds[0];
+            let oh = bounds[3] - bounds[1];
+            let cw = tx2.max(dets.x2[j]) - tx1.min(dets.x1[j]);
+            let ch = ty2.max(dets.y2[j]) - ty1.min(dets.y1[j]);
+            let sw = ow / (ow + (track_box[2] - det_box[2]).abs());
+            let sh = oh / (oh + (track_box[3] - det_box[3]).abs());
+            let apart = (f32::midpoint(tx1, tx2) - f32::midpoint(dets.x1[j], dets.x2[j])).abs()
+                + (f32::midpoint(ty1, ty2) - f32::midpoint(dets.y1[j], dets.y2[j])).abs();
+            *gain = (iou - apart / (cw + ch) + sh + sw) / 3.0;
+        }
+        start = end;
+    }
+}
+
+/// Oriented counterpart of [`add_shape`]: the detection's `(w, h, angle)` is
+/// first aligned to the track's angle (swapping `w, h` on a quarter turn), then
+/// the same relative size difference is scored.
+pub fn add_shape_oriented(
+    tracks: OrientedBoxesRef<'_>,
+    dets: OrientedBoxesRef<'_>,
+    weight: f32,
+    c: &mut Candidates,
+) {
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let (tw, th) = (tracks.w[row], tracks.h[row]);
+        let track_angle = tracks.angle[row];
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let (det_w, det_h, _) =
+                align_oriented(track_angle, dets.w[j], dets.h[j], dets.angle[j]);
+            let largest_w = tw.max(det_w);
+            let largest_h = th.max(det_h);
+            let dw = if largest_w > 0.0 {
+                (tw - det_w).abs() / largest_w
+            } else {
+                0.0
+            };
+            let dh = if largest_h > 0.0 {
+                (th - det_h).abs() / largest_h
+            } else {
+                0.0
+            };
+            *gain += weight * (-(dw + dh)).exp();
+        }
+        start = end;
+    }
+}
+
+/// Oriented counterpart of [`add_direction`]. The `min_shift` length tests
+/// rotate each displacement into the latest box's local frame by its negative
+/// angle before dividing x by width and y by height; the angle penalty itself is
+/// the same.
+pub fn add_direction_oriented(
+    tracks: &Tracks,
+    track_rows: Option<&[u32]>,
+    dets: OrientedBoxesRef<'_>,
+    direction: Direction,
+    scratch: &mut DirectionScratch,
+    c: &mut Candidates,
+) {
+    let DirectionScratch {
+        det_cx,
+        det_cy,
+        cross,
+        dot,
+    } = scratch;
+    det_cx.clear();
+    det_cx.extend(dets.cx.iter().map(|&v| f64::from(v)));
+    det_cy.clear();
+    det_cy.extend(dets.cy.iter().map(|&v| f64::from(v)));
+
+    let min_shift2 = f64::from(direction.min_shift).powi(2);
+    cross.clear();
+    dot.clear();
+    let mut start = 0;
+    for i in 0..c.rows() {
+        let end = c.row_start[i + 1] as usize;
+        if start == end {
+            continue;
+        }
+        let row = track_rows.map_or(i, |rows| rows[i] as usize);
+        let back = tracks.observations(row) as usize - 1;
+        let last = tracks.observation(row, 0);
+        let [x1, y1, x2, y2] = last.bbox.map(f64::from);
+        let (per_w, per_h) = ((x2 - x1).recip(), (y2 - y1).recip());
+        let angle_latest = f64::from(tracks.observation_angle(row, 0));
+        let (sin, cos) = angle_latest.sin_cos();
+        let local = |dx: f64, dy: f64| (dx * cos - dy * sin, dx * sin + dy * cos);
+        let long = |lx: f64, ly: f64| (lx * per_w).powi(2) + (ly * per_h).powi(2) >= min_shift2;
+        let (x, y) = center(last);
+        let (x0, y0) = center(tracks.observation(row, direction.steps.min(back)));
+        let (ux, uy) = local(x - x0, y - y0);
+        let track_long = long(ux, uy);
+        let (sx, sy) = center(tracks.observation(row, (direction.steps - 1).min(back)));
+        for &col in &c.col[start..end] {
+            let (vx, vy) = local(det_cx[col as usize] - sx, det_cy[col as usize] - sy);
+            let counts = f64::from(u8::from(track_long & long(vx, vy)));
+            cross.push(((ux * vy - uy * vx) * counts) as f32);
+            dot.push(((ux * vx + uy * vy) * counts) as f32);
+        }
+        start = end;
+    }
+
+    let per_radian = direction.per_radian;
+    for ((gain, &cross), &dot) in c.gain.iter_mut().zip(cross.iter()).zip(dot.iter()) {
+        let penalised = *gain - per_radian * angle(cross, dot);
+        *gain = penalised.max((*gain / FLOOR).max(SMALLEST));
+    }
+}
+
+/// Oriented counterpart of [`add_mahalanobis`]: a five-coordinate diagonal
+/// Mahalanobis distance over `(cx, cy, w, h, angle)`, with the detection aligned
+/// to the track box angle before it is compared. The angle coordinate uses unit
+/// size for its measurement variance.
+///
+/// # Panics
+///
+/// If `tracks` is axis-aligned.
+pub fn add_mahalanobis_oriented(
+    tracks: &Tracks,
+    track_boxes: OrientedBoxesRef<'_>,
+    track_rows: Option<&[u32]>,
+    dets: OrientedBoxesRef<'_>,
+    r: f32,
+    weight: f32,
+    c: &mut Candidates,
+) {
+    let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
+    let p_angle = &tracks
+        .angle()
+        .expect("add_mahalanobis_oriented needs an oriented storage")
+        .p_pp;
+    let (widths, heights) = (&tracks.w().pos, &tracks.h().pos);
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let track = track_rows.map_or(row, |rows| rows[row] as usize);
+        let track_box = [
+            track_boxes.cx[track],
+            track_boxes.cy[track],
+            track_boxes.w[track],
+            track_boxes.h[track],
+            track_boxes.angle[track],
+        ];
+        let w = widths[track];
+        let h = heights[track];
+        let variance = [
+            p_cx[track] + measurement_variance(r, w, 1.0),
+            p_cy[track] + measurement_variance(r, h, 1.0),
+            p_w[track] + measurement_variance(r, w, 1.0),
+            p_h[track] + measurement_variance(r, h, 1.0),
+            p_angle[track] + measurement_variance(r, 1.0, 1.0),
+        ];
+        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+            let j = col as usize;
+            let (dw, dh, da) = align_oriented(track_box[4], dets.w[j], dets.h[j], dets.angle[j]);
+            let detection = [dets.cx[j], dets.cy[j], dw, dh, da];
+            let mut d2 = 0.0;
+            for k in 0..5 {
+                let s = variance[k];
+                if s > 0.0 {
+                    let diff = track_box[k] - detection[k];
+                    d2 += diff * diff / s;
+                }
+            }
+            *gain += weight * (-d2 / CHI2_GATE).exp();
         }
         start = end;
     }

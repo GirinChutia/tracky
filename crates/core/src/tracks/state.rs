@@ -3,7 +3,11 @@
 use super::history::{History, Replay};
 use super::{TrackState, Tracks};
 use crate::appearance::{NO_SLOT, Slots};
+use crate::filter::Coord;
 use crate::state::{Reader, StateError, Writer};
+
+/// Marker before the oriented extension of a saved track storage.
+const ORIENTED_MARKER: u32 = 0x4F52_4945;
 
 fn size_of(count: usize, width: usize, what: &str) -> Result<usize, StateError> {
     count
@@ -136,6 +140,24 @@ impl Tracks {
         for &slot in free {
             writer.u32(slot);
         }
+        if let Some(angle) = &self.angle {
+            writer.u32(ORIENTED_MARKER);
+            for field in [
+                &angle.pos,
+                &angle.vel,
+                &angle.p_pp,
+                &angle.p_pv,
+                &angle.p_vv,
+            ] {
+                for &value in field {
+                    writer.f32(value);
+                }
+            }
+            self.history.encode_angles(writer);
+            if let Some(replay) = &self.replay {
+                replay.encode_angles(writer);
+            }
+        }
     }
 
     /// Read and check the live tracks against the plan's capacity, history and replay.
@@ -143,13 +165,41 @@ impl Tracks {
     /// # Errors
     ///
     /// [`StateError`] on any truncated, extra, inconsistent or invalid value.
-    #[allow(clippy::too_many_lines)]
     pub fn decode_state(
         reader: &mut Reader<'_>,
         capacity: usize,
         depth: usize,
         replay: bool,
+        appearance: bool,
+    ) -> Result<Self, StateError> {
+        Self::decode_state_impl(reader, capacity, depth, replay, appearance, None)
+    }
+
+    /// Decode live tracks, requiring the stored state to match `oriented`.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError`] on any truncated, extra, inconsistent or invalid value, or
+    /// if the stored orientation differs from `oriented`.
+    pub fn decode_state_oriented(
+        reader: &mut Reader<'_>,
+        capacity: usize,
+        depth: usize,
+        replay: bool,
+        appearance: bool,
+        oriented: bool,
+    ) -> Result<Self, StateError> {
+        Self::decode_state_impl(reader, capacity, depth, replay, appearance, Some(oriented))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn decode_state_impl(
+        reader: &mut Reader<'_>,
+        capacity: usize,
+        depth: usize,
+        replay: bool,
         _appearance: bool,
+        expected_oriented: Option<bool>,
     ) -> Result<Self, StateError> {
         let stored_capacity = reader.u32()? as usize;
         if stored_capacity != capacity {
@@ -351,6 +401,41 @@ impl Tracks {
             )));
         }
         tracks.memory = Slots::from_state(dim, values, free);
+        let oriented = match expected_oriented {
+            Some(true) => {
+                if reader.peek_u32() != Some(ORIENTED_MARKER) {
+                    return Err(StateError::new(
+                        "invalid state: expected an oriented track storage",
+                    ));
+                }
+                true
+            }
+            Some(false) => false,
+            None => reader.peek_u32() == Some(ORIENTED_MARKER),
+        };
+        if oriented {
+            let marker = reader.u32()?;
+            if marker != ORIENTED_MARKER {
+                return Err(StateError::new("invalid state: bad oriented track marker"));
+            }
+            let mut angle = Coord::with_capacity(capacity);
+            read_f32_into(reader, len, &mut angle.pos, "track angle positions")?;
+            read_f32_into(reader, len, &mut angle.vel, "track angle velocities")?;
+            read_f32_into(reader, len, &mut angle.p_pp, "track angle variances")?;
+            read_f32_into(reader, len, &mut angle.p_pv, "track angle covariances")?;
+            read_f32_into(
+                reader,
+                len,
+                &mut angle.p_vv,
+                "track angle velocity variances",
+            )?;
+            tracks.history.decode_angles(reader)?;
+            if let Some(replay) = &mut tracks.replay {
+                replay.decode_angles(reader, len)?;
+            }
+            tracks.angle = Some(angle);
+            tracks.z_angle = Vec::with_capacity(capacity);
+        }
         Ok(tracks)
     }
 }

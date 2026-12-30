@@ -16,16 +16,17 @@
 use std::fmt;
 
 use crate::appearance::{NO_SLOT, Slots, TrackVectors, mix};
-use crate::boxes::{Boxes, BoxesRef};
+use crate::boxes::{Boxes, BoxesRef, OrientedBoxes, OrientedBoxesRef};
 use crate::filter::{Coord, Noise};
+use crate::oriented::{align_oriented, normalize_angle};
 
 mod camera;
 mod history;
 mod state;
 
 pub use camera::Affine;
-pub use history::Observation;
 use history::{History, Replay};
+pub use history::{Observation, RewindBoxes};
 
 /// Smallest width and height of a track, in pixels. It keeps sizes positive when
 /// a box shrinks, and keeps `x2 > x1` in `f32` for coordinates up to about
@@ -54,6 +55,20 @@ pub enum TrackState {
     Lost = 2,
 }
 
+/// How a track moves between frames for the oriented prediction helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// Constant-velocity Kalman prediction.
+    ConstantVelocity,
+    /// Advance at the average velocity set by [`Tracks::follow_oriented`].
+    AverageVelocity {
+        /// Observations the average spans.
+        steps: usize,
+    },
+    /// Keep the track where it was last seen.
+    Stationary,
+}
+
 /// No free row is left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TracksFull {
@@ -79,6 +94,7 @@ pub struct Tracks {
     cy: Coord,
     w: Coord,
     h: Coord,
+    angle: Option<Coord>,
     id: Vec<i64>,
     state: Vec<TrackState>,
     score: Vec<f32>,
@@ -104,6 +120,8 @@ pub struct Tracks {
     z_cy: Vec<f32>,
     z_w: Vec<f32>,
     z_h: Vec<f32>,
+    z_angle: Vec<f32>,
+    last_time: Option<f64>,
 }
 
 impl Tracks {
@@ -125,6 +143,7 @@ impl Tracks {
             cy: Coord::with_capacity(capacity),
             w: Coord::with_capacity(capacity),
             h: Coord::with_capacity(capacity),
+            angle: None,
             id: Vec::with_capacity(capacity),
             state: Vec::with_capacity(capacity),
             score: Vec::with_capacity(capacity),
@@ -144,6 +163,8 @@ impl Tracks {
             z_cy: Vec::with_capacity(capacity),
             z_w: Vec::with_capacity(capacity),
             z_h: Vec::with_capacity(capacity),
+            z_angle: Vec::new(),
+            last_time: None,
         }
     }
 
@@ -187,6 +208,18 @@ impl Tracks {
     #[must_use]
     pub fn h(&self) -> &Coord {
         &self.h
+    }
+
+    /// Filter state of the box angle, or `None` for an axis-aligned storage.
+    #[must_use]
+    pub fn angle(&self) -> Option<&Coord> {
+        self.angle.as_ref()
+    }
+
+    /// Whether this storage filters an angle coordinate.
+    #[must_use]
+    pub fn is_oriented(&self) -> bool {
+        self.angle.is_some()
     }
 
     /// Predicted position variance of each coordinate, in order `cx, cy, w, h`.
@@ -259,6 +292,7 @@ impl Tracks {
         self.compact(0);
         // The width may change after a reset, as the memory is empty again.
         self.memory.set_width(0);
+        self.last_time = None;
     }
 
     /// Change the capacity, history depth and replay storage after a live reconfigure.
@@ -286,6 +320,17 @@ impl Tracks {
                 fit_capacity(v, capacity);
             }
         }
+        if let Some(angle) = &mut self.angle {
+            for v in [
+                &mut angle.pos,
+                &mut angle.vel,
+                &mut angle.p_pp,
+                &mut angle.p_pv,
+                &mut angle.p_vv,
+            ] {
+                fit_capacity(v, capacity);
+            }
+        }
         fit_capacity(&mut self.id, capacity);
         fit_capacity(&mut self.state, capacity);
         fit_capacity(&mut self.score, capacity);
@@ -304,6 +349,9 @@ impl Tracks {
         fit_capacity(&mut self.z_cy, capacity);
         fit_capacity(&mut self.z_w, capacity);
         fit_capacity(&mut self.z_h, capacity);
+        if self.angle.is_some() {
+            fit_capacity(&mut self.z_angle, capacity);
+        }
         self.history.reconfigure(depth, capacity);
         match (self.replay.is_some(), replay) {
             (true, true) => {
@@ -312,7 +360,7 @@ impl Tracks {
                 }
             }
             (true, false) => self.replay = None,
-            (false, true) => self.replay = Some(Replay::new(capacity)),
+            (false, true) => self.replay = Some(Replay::new(capacity, self.angle.is_some())),
             (false, false) => {}
         }
     }
@@ -428,6 +476,86 @@ impl Tracks {
         Ok(row)
     }
 
+    /// Add a tentative oriented track from `[cx, cy, w, h, angle]` and return
+    /// its row. `angle` is normalized into the canonical range for the first
+    /// state; later states keep it continuous. `time` is in seconds.
+    ///
+    /// # Errors
+    ///
+    /// [`TracksFull`] if there is no free row; nothing changes then.
+    ///
+    /// # Panics
+    ///
+    /// If the storage was not made oriented, or the box has a non-finite value.
+    pub fn add_oriented(
+        &mut self,
+        [cx, cy, w, h, angle]: [f32; 5],
+        score: f32,
+        class_id: i32,
+        det_index: i32,
+        time: f64,
+        noise: Noise,
+    ) -> Result<usize, TracksFull> {
+        assert!(
+            self.angle.is_some(),
+            "add_oriented needs an oriented storage"
+        );
+        let row = self.len();
+        if row == self.capacity {
+            return Err(TracksFull {
+                capacity: self.capacity,
+            });
+        }
+        let w = at_least_min(w);
+        let h = at_least_min(h);
+        for (c, pos, size) in [
+            (&mut self.cx, cx, w),
+            (&mut self.cy, cy, h),
+            (&mut self.w, w, w),
+            (&mut self.h, h, h),
+        ] {
+            for v in [
+                &mut c.pos,
+                &mut c.vel,
+                &mut c.p_pp,
+                &mut c.p_pv,
+                &mut c.p_vv,
+            ] {
+                v.push(0.0);
+            }
+            c.set_initial(row, pos, size, noise);
+        }
+        let initial_angle = normalize_angle(angle);
+        let angle_coord = self.angle.as_mut().expect("oriented storage has an angle");
+        for v in [
+            &mut angle_coord.pos,
+            &mut angle_coord.vel,
+            &mut angle_coord.p_pp,
+            &mut angle_coord.p_pv,
+            &mut angle_coord.p_vv,
+        ] {
+            v.push(0.0);
+        }
+        angle_coord.set_initial(row, initial_angle, 1.0, noise);
+        self.id.push(self.next_id);
+        self.next_id += 1;
+        self.state.push(TrackState::Tentative);
+        self.score.push(score);
+        self.class_id.push(class_id);
+        self.det_index.push(det_index);
+        self.hits.push(1);
+        self.start_time.push(time);
+        self.last_seen.push(time);
+        self.start_history_oriented(row, [cx, cy, w, h, initial_angle], time);
+        if self.memory.dim() > 0 {
+            self.slot.push(NO_SLOT);
+        }
+        if self.last_time.is_none() {
+            self.last_time = Some(time);
+        }
+        Ok(row)
+    }
+
     /// Record that `row` matched a detection at `time` seconds: set score, class
     /// and detection row, and count the hit. The filter and the state are not
     /// changed.
@@ -503,6 +631,13 @@ impl Tracks {
             f(&mut c.p_pv);
             f(&mut c.p_vv);
         }
+        if let Some(angle) = &mut self.angle {
+            f(&mut angle.pos);
+            f(&mut angle.vel);
+            f(&mut angle.p_pp);
+            f(&mut angle.p_pv);
+            f(&mut angle.p_vv);
+        }
         f(&mut self.id);
         f(&mut self.state);
         f(&mut self.score);
@@ -516,6 +651,9 @@ impl Tracks {
         }
         if let Some(replay) = &mut self.replay {
             f(&mut replay.snapshot);
+            if replay.oriented {
+                f(&mut replay.angle_snapshot);
+            }
             f(&mut replay.missed);
         }
         // Only the slot numbers move. The vectors stay in their slots.
@@ -551,6 +689,40 @@ impl Tracks {
             dt,
             noise,
         );
+        if let Some(angle) = &mut self.angle {
+            angle.predict_unit(dt, noise);
+        }
+    }
+
+    /// Move an oriented storage to `time` seconds and write the predicted boxes
+    /// to `boxes` with normalized angles. The filter keeps each angle continuous
+    /// and unwrapped.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is axis-aligned.
+    pub fn predict_oriented(
+        &mut self,
+        time: f64,
+        noise: Noise,
+        motion: Motion,
+        boxes: &mut OrientedBoxes,
+    ) {
+        assert!(
+            self.angle.is_some(),
+            "predict_oriented needs an oriented storage"
+        );
+        let dt = match self.last_time {
+            Some(previous) => ((time - previous).max(0.0) as f32).min(f32::MAX),
+            None => 0.0,
+        };
+        self.last_time = Some(time);
+        match motion {
+            Motion::ConstantVelocity => self.predict(dt, noise),
+            Motion::AverageVelocity { .. } => self.advance(dt),
+            Motion::Stationary => {}
+        }
+        self.last_boxes_oriented(boxes);
     }
 
     /// Correct the filters of `rows` with their matched detections: entry `k`
@@ -615,6 +787,112 @@ impl Tracks {
             self.w.pos[row] = at_least_min(self.w.pos[row]);
             self.h.pos[row] = at_least_min(self.h.pos[row]);
         }
+    }
+
+    /// Oriented counterpart of [`Tracks::correct`]: each matched detection
+    /// `(w, h, angle)` is aligned to the track's predicted continuous angle
+    /// before updating all five coordinates. The angle measurement uses unit
+    /// box size.
+    ///
+    /// Precondition: the rows are unique, and the storage is oriented.
+    ///
+    /// # Panics
+    ///
+    /// If the slice lengths differ, there are more matches than tracks, or a
+    /// row or detection index is out of range.
+    pub fn correct_oriented(
+        &mut self,
+        rows: &[u32],
+        dets: OrientedBoxesRef<'_>,
+        det_cols: &[u32],
+        r_scale: &[f32],
+        noise: Noise,
+    ) {
+        let m = rows.len();
+        assert!(
+            det_cols.len() == m && r_scale.len() == m,
+            "rows, det_cols and r_scale must have the same length"
+        );
+        assert!(m <= self.len(), "more matches than tracks");
+        debug_assert!(
+            (1..m).all(|k| !rows[..k].contains(&rows[k])),
+            "rows must be unique"
+        );
+        let angle_pos = &self
+            .angle
+            .as_ref()
+            .expect("correct_oriented needs an oriented storage")
+            .pos;
+        for &d in det_cols {
+            assert!(
+                (d as usize) < dets.len(),
+                "detection index {d} out of range"
+            );
+        }
+        self.z_cx.clear();
+        self.z_cy.clear();
+        self.z_w.clear();
+        self.z_h.clear();
+        self.z_angle.clear();
+        for (k, &d) in det_cols.iter().enumerate() {
+            let d = d as usize;
+            let row = rows[k] as usize;
+            let target = angle_pos[row];
+            let (w, h, aligned) = align_oriented(target, dets.w[d], dets.h[d], dets.angle[d]);
+            self.z_cx.push(dets.cx[d]);
+            self.z_cy.push(dets.cy[d]);
+            self.z_w.push(w);
+            self.z_h.push(h);
+            self.z_angle.push(aligned);
+        }
+        self.size_w.clear();
+        self.size_h.clear();
+        for &row in rows {
+            let row = row as usize;
+            self.size_w.push(self.w.pos[row]);
+            self.size_h.push(self.h.pos[row]);
+        }
+        let (sw, sh) = (&self.size_w, &self.size_h);
+        self.cx.correct(rows, &self.z_cx, sw, r_scale, noise);
+        self.cy.correct(rows, &self.z_cy, sh, r_scale, noise);
+        self.w.correct(rows, &self.z_w, sw, r_scale, noise);
+        self.h.correct(rows, &self.z_h, sh, r_scale, noise);
+        if let Some(angle) = &mut self.angle {
+            angle.correct_unit(rows, &self.z_angle, r_scale, noise);
+        }
+        for &row in rows {
+            let row = row as usize;
+            self.w.pos[row] = at_least_min(self.w.pos[row]);
+            self.h.pos[row] = at_least_min(self.h.pos[row]);
+        }
+    }
+
+    /// Replace `out` with the current oriented box of every track, with
+    /// normalized angles.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is axis-aligned.
+    pub fn last_boxes_oriented(&self, out: &mut OrientedBoxes) {
+        let angle = self
+            .angle
+            .as_ref()
+            .expect("last_boxes_oriented needs an oriented storage");
+        out.clear();
+        for row in 0..self.len() {
+            out.push([
+                self.cx.pos[row],
+                self.cy.pos[row],
+                self.w.pos[row],
+                self.h.pos[row],
+                normalize_angle(angle.pos[row]),
+            ]);
+        }
+    }
+
+    /// Alias of [`Tracks::last_boxes_oriented`].
+    pub fn write_boxes_oriented(&self, out: &mut OrientedBoxes) {
+        self.last_boxes_oriented(out);
     }
 
     /// Replace `out` with the box of every track, in row order.
