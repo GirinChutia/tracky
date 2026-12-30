@@ -36,13 +36,19 @@ from numpy.typing import NDArray
 
 from reference.assignment import best_matching
 from reference.geometry import (
+    align_oriented,
     angle,
     bbsi_matrix,
     centre,
     height_overlap_matrix,
     iou_matrix,
+    normalize_angle,
+    oriented_aabb,
+    oriented_bbsi_matrix,
+    oriented_iou,
+    oriented_iou_matrix,
 )
-from reference.kalman import initial_state, predict, update
+from reference.kalman import initial_state, initial_state_5, predict, predict_5, update, update_5
 
 FloatArray = NDArray[np.float64]
 
@@ -85,10 +91,15 @@ Stage = tuple[
 
 @dataclass
 class Observation:
-    """A matched detection: its box ``[x1, y1, x2, y2]`` as given, and its frame time."""
+    """A matched detection: its box as given, its frame time, and its angle when oriented.
+
+    For an oriented tracker, ``box`` is the unrotated centre-and-size bounds
+    ``[cx - w/2, cy - h/2, cx + w/2, cy + h/2]`` and ``angle`` is in ``[-pi/2, pi/2)``.
+    """
 
     box: FloatArray
     time: float
+    angle: float = 0.0
 
 
 @dataclass
@@ -137,11 +148,17 @@ class Track:
     filter_at_last: tuple[FloatArray, FloatArray]
     misses: int = 0  # tracked frames since o[0]
     vector: FloatArray | None = None  # the appearance memory e: unit length, or None
+    oriented: bool = False
 
     def box(self) -> FloatArray:
         """``[x1, y1, x2, y2]``."""
         cx, cy, w, h = self.x[:4]
         return np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2])
+
+    def box5(self) -> FloatArray:
+        """``[cx, cy, w, h, angle]`` for an oriented track, with normalized angle."""
+        cx, cy, w, h, angle = self.x[:5]
+        return np.array([cx, cy, w, h, normalize_angle(angle)], dtype=np.float64)
 
 
 def centre_size(box: FloatArray) -> FloatArray:
@@ -254,6 +271,86 @@ def invalid_message(index: int, row: NDArray[np.float32]) -> str:
     )
 
 
+def is_valid_oriented(row: FloatArray) -> bool:
+    """Whether an oriented detection ``[cx, cy, w, h, angle, score, class]`` can be used."""
+    cx, cy, w, h, angle, score, class_id = row
+    if not np.isfinite(row).all():
+        return False
+    if not (w > 0.0 and h > 0.0 and 0.0 <= score <= 1.0):
+        return False
+    if class_id != int(class_id) or abs(class_id) > MAX_CLASS:
+        return False
+    aabb = oriented_aabb(np.array([cx, cy, w, h, normalize_angle(float(angle))]))
+    return bool(np.max(np.abs(aabb)) <= MAX_COORDINATE and np.isfinite(aabb).all())
+
+
+def invalid_message_oriented(index: int, row: NDArray[np.float32]) -> str:
+    """The error for the first invalid oriented detection."""
+    cx, cy, w, h, angle, _, _ = (float(v) for v in row)
+    aabb = oriented_aabb(np.array([cx, cy, w, h, normalize_angle(angle)]))
+    finite_box = bool(
+        np.isfinite(row[:5]).all()
+        and w > 0.0
+        and h > 0.0
+        and np.max(np.abs(aabb)) <= MAX_COORDINATE
+        and np.isfinite(aabb).all()
+    )
+    if finite_box:
+        what, values = "detection", row.tolist()
+    else:
+        what, values = "box", row[:5].tolist()
+    return (
+        f"dets[{index}] is not a valid {what}: {values}. "
+        "Use Tracker(..., invalid='drop') to ignore such boxes"
+    )
+
+
+def observation_box5(observation: Observation) -> FloatArray:
+    """An oriented observation as ``[cx, cy, w, h, angle]``."""
+    box = observation.box
+    cx, cy = centre(box)
+    return np.array(
+        [cx, cy, box[2] - box[0], box[3] - box[1], normalize_angle(observation.angle)],
+        dtype=np.float64,
+    )
+
+
+def direction_angle_oriented(
+    observations: list[Observation], detection: FloatArray, steps: int, min_shift: float = 0.0
+) -> float:
+    """Angle between an oriented track's direction and the direction to ``detection``.
+
+    ``detection`` is ``[cx, cy, w, h, angle]`` or a box whose first coordinates are its
+    centre. The displacement is rotated into the latest box's local frame first.
+    """
+    c = len(observations)
+    if c == 0:
+        return 0.0
+    latest = observations[0]
+    [x1, y1, x2, y2] = latest.box
+    per_w, per_h = 1.0 / (x2 - x1), 1.0 / (y2 - y1)
+    sin, cos = math.sin(latest.angle), math.cos(latest.angle)
+
+    def local(dx: float, dy: float) -> tuple[float, float]:
+        return dx * cos - dy * sin, dx * sin + dy * cos
+
+    def long(lx: float, ly: float) -> bool:
+        return bool((lx * per_w) ** 2 + (ly * per_h) ** 2 >= min_shift**2)
+
+    x, y = centre(latest.box)
+    x0, y0 = centre(observations[min(steps, c - 1)].box)
+    ux, uy = local(x - x0, y - y0)
+    track_long = long(ux, uy)
+    sx, sy = centre(observations[min(steps - 1, c - 1)].box)
+    dx = float(detection[0]) - sx
+    dy = float(detection[1]) - sy
+    vx, vy = local(dx, dy)
+    counts = 1.0 if track_long and long(vx, vy) else 0.0
+    if counts == 0.0:
+        return 0.0
+    return math.atan2(abs(ux * vy - uy * vx), ux * vx + uy * vy)
+
+
 CAMERA_MIN_STRETCH = 0.01  # along x or y
 CAMERA_MAX_STRETCH = 100.0
 CAMERA_MAX_SHIFT = 1e6  # pixels
@@ -307,6 +404,27 @@ def clamp_sizes(x: FloatArray) -> None:
         if x[size] < MIN_SIZE:
             x[size] = MIN_SIZE
             x[size + 4] = max(x[size + 4], 0.0)
+
+
+def clamp_sizes_oriented(x: FloatArray) -> None:
+    """Clamp the ``w, h`` of a five-coordinate state and stop them shrinking."""
+    for size in (2, 3):
+        if x[size] < MIN_SIZE:
+            x[size] = MIN_SIZE
+            x[size + 5] = max(x[size + 5], 0.0)
+
+
+def moved_state_oriented(
+    gain: FloatArray, shift: FloatArray, x: FloatArray, p: FloatArray
+) -> tuple[FloatArray, FloatArray]:
+    """A five-coordinate filter state and covariance after the camera."""
+    x = gain @ x + shift
+    p = gain @ p @ gain.T
+    x_rows, y_rows = [0, 5], [1, 6]
+    p[np.ix_(x_rows, y_rows)] = 0.0
+    p[np.ix_(y_rows, x_rows)] = 0.0
+    clamp_sizes_oriented(x)
+    return x, p
 
 
 def moved_state(
@@ -367,6 +485,7 @@ class ReferenceEngine:
         new_track_max_iou: float = 1.0,
         per_class: Sequence[ClassOverrideTuple] = (),
         class_groups: Sequence[Sequence[int]] = (),
+        geometry: str = "axis_aligned",
     ) -> None:
         """Start with no tracks and no time. ``appearance`` is ``(keep, by_score)``.
 
@@ -387,6 +506,8 @@ class ReferenceEngine:
         elif self.motion == AVERAGE_VELOCITY:
             self.velocity_steps = int(parameters[0])
         self.replay_gaps = replay_gaps
+        self.geometry = geometry
+        self.oriented = geometry == "oriented"
         self.stages = stages
         # The terms of the stage being matched, read by Shape.
         self.current_terms: list[tuple[int, float]] = [(IOU, 0.0)]
@@ -477,6 +598,18 @@ class ReferenceEngine:
         """The override fields of ``class_id``, or an empty dict."""
         return self.per_class.get(class_id, {})
 
+    def score_of(self, row: FloatArray) -> float:
+        """The score column of a detection row."""
+        return float(row[5] if self.oriented else row[4])
+
+    def class_of(self, row: FloatArray) -> int:
+        """The class column of a detection row."""
+        return int(row[6] if self.oriented else row[5])
+
+    def box_of(self, row: FloatArray) -> FloatArray:
+        """The box columns of a detection row."""
+        return row[:5] if self.oriented else row[:4]
+
     def weak_for(self, class_id: int) -> float:
         """The weak level of ``class_id``."""
         return float(self.override(class_id).get("weak_score", self.weak))
@@ -541,7 +674,7 @@ class ReferenceEngine:
             return True
         return any(self.fade_for(class_id) is not None for class_id in self.per_class)
 
-    def update(
+    def update(  # noqa: PLR0912, PLR0915
         self,
         dets: NDArray[np.float32],
         time: float,
@@ -568,10 +701,19 @@ class ReferenceEngine:
             self.kept = motion  # the next call starts from this frame
             return self.output([], time)
         rows = dets.astype(np.float64)
-        valid = [is_valid(row) for row in rows]
-        if not all(valid) and not self.drop_invalid:
-            first = valid.index(False)
-            raise ValueError(invalid_message(first, dets[first]))
+        if self.oriented:
+            valid = [is_valid_oriented(row) for row in rows]
+            if not all(valid) and not self.drop_invalid:
+                first = valid.index(False)
+                raise ValueError(invalid_message_oriented(first, dets[first]))
+            for i, ok in enumerate(valid):
+                if ok:
+                    rows[i, 4] = normalize_angle(rows[i, 4])
+        else:
+            valid = [is_valid(row) for row in rows]
+            if not all(valid) and not self.drop_invalid:
+                first = valid.index(False)
+                raise ValueError(invalid_message(first, dets[first]))
         vectors = self.embedding_vectors(embeddings, valid)
 
         # The frame is accepted.
@@ -599,8 +741,8 @@ class ReferenceEngine:
             vector = self.vectors[i]
             if vector is None:
                 continue
-            if rows[i, 4] > self.strong_for(int(rows[i, 5])):
-                self.remember(self.tracks[t], vector, float(rows[i, 4]))
+            if self.score_of(rows[i]) > self.strong_for(self.class_of(rows[i])):
+                self.remember(self.tracks[t], vector, self.score_of(rows[i]))
             else:
                 self.fired["weak match, memory kept"] += 1
         self.drop_unmatched(set(matches), time)
@@ -610,10 +752,10 @@ class ReferenceEngine:
             for i in sorted(level)
             if i not in used
             and level[i] == STRONG
-            and rows[i, 4] > self.new_track_for(int(rows[i, 5]))
+            and self.score_of(rows[i]) > self.new_track_for(self.class_of(rows[i]))
         ]
         if self.track_aware:
-            candidates.sort(key=lambda i: (-rows[i, 4], i))
+            candidates.sort(key=lambda i: (-self.score_of(rows[i]), i))
         for i in candidates:
             self.start(rows[i], i, time)
 
@@ -720,8 +862,9 @@ class ReferenceEngine:
         """Check the type and shape of the boxes, and that the time is finite."""
         if dets.dtype != np.float32:
             raise TypeError(f"dets must be float32, got {dets.dtype}")
-        if dets.ndim != 2 or dets.shape[1] != 6:
-            raise ValueError(f"dets must have shape [N, 6], got {dets.shape}")
+        width = 7 if self.oriented else 6
+        if dets.ndim != 2 or dets.shape[1] != width:
+            raise ValueError(f"dets must have shape [N, {width}], got {dets.shape}")
         if not math.isfinite(time):
             raise ValueError(f"timestamp must be finite, got {time}")
 
@@ -752,6 +895,28 @@ class ReferenceEngine:
         """
         linear, offset = matrix[:2, :2], matrix[:2, 2]
         sx, sy = np.linalg.norm(linear, axis=0)
+        rot = math.atan2(matrix[0, 1] - matrix[1, 0], matrix[0, 0] + matrix[1, 1])
+        if self.oriented:
+            gain = np.eye(10)
+            gain[:2, :2] = linear  # centre
+            gain[5:7, 5:7] = linear  # velocity of the centre
+            gain[2, 2] = gain[7, 7] = sx  # width and its velocity
+            gain[3, 3] = gain[8, 8] = sy  # height and its velocity
+            shift = np.zeros(10)
+            shift[:2] = offset
+            shift[4] = rot  # angle position only
+            for track in self.tracks:
+                track.x, track.p = moved_state_oriented(gain, shift, track.x, track.p)
+                track.filter_at_last = moved_state_oriented(gain, shift, *track.filter_at_last)
+                track.observations = [
+                    Observation(
+                        moved_box(o.box, linear, offset),
+                        o.time,
+                        normalize_angle(o.angle + rot),
+                    )
+                    for o in track.observations
+                ]
+            return
         gain = np.eye(8)
         gain[:2, :2] = linear  # centre
         gain[4:6, 4:6] = linear  # velocity of the centre
@@ -772,7 +937,7 @@ class ReferenceEngine:
         for i, row in enumerate(rows):
             if not valid[i]:
                 continue
-            if row[4] > self.weak_for(int(row[5])):
+            if self.score_of(row) > self.weak_for(self.class_of(row)):
                 kept.append(i)
             else:
                 self.ignored_boxes += 1
@@ -792,7 +957,8 @@ class ReferenceEngine:
     def split(self, rows: FloatArray, above_weak: list[int]) -> dict[int, int]:
         """``{input row: STRONG or WEAK}``."""
         return {
-            i: STRONG if rows[i, 4] > self.strong_for(int(rows[i, 5])) else WEAK for i in above_weak
+            i: STRONG if self.score_of(rows[i]) > self.strong_for(self.class_of(rows[i])) else WEAK
+            for i in above_weak
         }
 
     def move(self, dt: float) -> None:
@@ -805,12 +971,22 @@ class ReferenceEngine:
                     np.isfinite(track.x.astype(np.float32)).all()
                     and np.isfinite(track.p.astype(np.float32)).all()
                 )
-            if finite and np.max(np.abs(track.box())) <= MAX_COORDINATE:
+            if self.oriented:
+                aabb = oriented_aabb(track.box5())
+                good = finite and bool(
+                    np.isfinite(aabb).all() and np.max(np.abs(aabb)) <= MAX_COORDINATE
+                )
+            else:
+                good = finite and bool(np.max(np.abs(track.box())) <= MAX_COORDINATE)
+            if good:
                 usable.append(track)
         self.tracks = usable
 
     def predict_track(self, track: Track, dt: float) -> None:
         """Move one track ``dt`` seconds forward with the motion model."""
+        if self.oriented:
+            self.predict_track_oriented(track, dt)
+            return
         if self.motion == STATIONARY:
             return
         if self.motion == CONSTANT_VELOCITY:
@@ -819,6 +995,18 @@ class ReferenceEngine:
         else:
             track.x[:4] += track.x[4:] * dt
         clamp_sizes(track.x)
+
+    def predict_track_oriented(self, track: Track, dt: float) -> None:
+        """Move one oriented track ``dt`` seconds forward with the motion model."""
+        if self.motion == STATIONARY:
+            return
+        if self.motion == CONSTANT_VELOCITY:
+            w, h = track.x[2], track.x[3]
+            s2 = np.array([w * w, h * h, w * w, h * h, 1.0])
+            track.x, track.p = predict_5(track.x, track.p, dt, self.q_pos * s2, self.q_vel * s2)
+        else:
+            track.x[:5] += track.x[5:] * dt
+        clamp_sizes_oriented(track.x)
 
     def match(self, rows: FloatArray, level: dict[int, int]) -> dict[int, int]:
         """Run the stages. Returns ``{track position: detection row}``.
@@ -841,7 +1029,7 @@ class ReferenceEngine:
                 for a, t in enumerate(tracks):
                     for b, i in enumerate(dets):
                         allowed[a, b] &= self.classes_match(
-                            self.tracks[t].class_id, int(rows[i, 5])
+                            self.tracks[t].class_id, self.class_of(rows[i])
                         )
             # The largest sum of adjusted values over allowed pairs.
             self.current_terms = terms
@@ -892,7 +1080,7 @@ class ReferenceEngine:
                 self.fired["fade: lost track in a stage"] += 1
         return factors
 
-    def product(
+    def product(  # noqa: PLR0912, PLR0915
         self,
         tracks: list[int],
         rows: FloatArray,
@@ -900,6 +1088,51 @@ class ReferenceEngine:
         terms: list[tuple[int, float]],
     ) -> FloatArray:
         """The product of the terms for every pair, as ``[tracks, dets]``."""
+        if self.oriented:
+            predicted = np.array([self.tracks[t].box5() for t in tracks], dtype=np.float64).reshape(
+                -1, 5
+            )
+            last_seen = np.array(
+                [observation_box5(self.tracks[t].observations[0]) for t in tracks],
+                dtype=np.float64,
+            ).reshape(-1, 5)
+            detections = rows[dets, :5]
+            measure = next(
+                kind for kind, _buffer in terms if kind in (IOU, IOU_LAST_SEEN, BBSI, APPEARANCE)
+            )
+            overlap_tracks = last_seen if measure == IOU_LAST_SEEN else predicted
+            result = np.ones((len(tracks), len(dets)))
+            for kind, buffer in terms:
+                if kind == IOU:
+                    result *= oriented_iou_matrix(predicted, detections, buffer)
+                elif kind == IOU_LAST_SEEN:
+                    result *= oriented_iou_matrix(last_seen, detections, buffer)
+                elif kind == BBSI:
+                    result *= oriented_bbsi_matrix(predicted, detections)
+                elif kind == APPEARANCE:
+                    cos = np.zeros((len(tracks), len(dets)))
+                    for a, t in enumerate(tracks):
+                        vector = self.tracks[t].vector
+                        if vector is None:
+                            continue
+                        for b, i in enumerate(dets):
+                            other = self.vectors[i]
+                            if other is None:
+                                continue
+                            cos[a, b] = clamp(float(vector @ other), 0.0, 1.0)
+                    result *= cos
+                elif kind == HEIGHT_OVERLAP:
+                    track_aabb = np.array(
+                        [oriented_aabb(box) for box in overlap_tracks], dtype=np.float64
+                    ).reshape(-1, 4)
+                    det_aabb = np.array(
+                        [oriented_aabb(box) for box in detections], dtype=np.float64
+                    ).reshape(-1, 4)
+                    result *= height_overlap_matrix(track_aabb, det_aabb)
+                else:
+                    assert kind == SCORE
+                    result *= rows[dets, 5]
+            return result
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
         detections = rows[dets, :4]
@@ -974,7 +1207,12 @@ class ReferenceEngine:
             for a, t in enumerate(tracks):
                 for b, i in enumerate(dets):
                     observations = self.tracks[t].observations
-                    turn = direction_angle(observations, rows[i, :4], int(steps), min_shift)
+                    if self.oriented:
+                        turn = direction_angle_oriented(
+                            observations, rows[i, :5], int(steps), min_shift
+                        )
+                    else:
+                        turn = direction_angle(observations, rows[i, :4], int(steps), min_shift)
                     value = values[a, b]
                     floor = max(value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
                     values[a, b] = max(value - per_radian * turn, floor)
@@ -998,6 +1236,38 @@ class ReferenceEngine:
         weight: float,
     ) -> FloatArray:
         """Add BoostTrack++'s shape cue to every pair, rounded to float32 as the engine does."""
+        if self.oriented:
+            predicted = np.array([self.tracks[t].box5() for t in tracks], dtype=np.float64).reshape(
+                -1, 5
+            )
+            last_seen = np.array(
+                [observation_box5(self.tracks[t].observations[0]) for t in tracks],
+                dtype=np.float64,
+            ).reshape(-1, 5)
+            measure = next(
+                (
+                    kind
+                    for kind, _buffer in self.current_terms
+                    if kind in (IOU, IOU_LAST_SEEN, BBSI, APPEARANCE)
+                ),
+                IOU,
+            )
+            boxes = last_seen if measure == IOU_LAST_SEEN else predicted
+            detections = rows[dets, :5]
+            out = values.copy()
+            for a in range(len(tracks)):
+                track_angle = boxes[a][4]
+                track_width, track_height = boxes[a][2], boxes[a][3]
+                for b in range(len(dets)):
+                    det_width, det_height, _ = align_oriented(
+                        track_angle, detections[b][2], detections[b][3], detections[b][4]
+                    )
+                    largest_w = max(track_width, det_width)
+                    largest_h = max(track_height, det_height)
+                    dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
+                    dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
+                    out[a, b] = values[a, b] + weight * math.exp(-(dw + dh))
+            return out.astype(np.float32).astype(np.float64)
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
         measure = next(
@@ -1033,6 +1303,39 @@ class ReferenceEngine:
         weight: float,
     ) -> FloatArray:
         """Add BoostTrack++'s Kalman cue, rounded to float32 as the engine does."""
+        if self.oriented:
+            predicted = np.array([self.tracks[t].box5() for t in tracks], dtype=np.float64).reshape(
+                -1, 5
+            )
+            detections = rows[dets, :5]
+            out = values.copy()
+            for a, t in enumerate(tracks):
+                track = self.tracks[t]
+                t_box = predicted[a]
+                p_pp = np.array(
+                    [track.p[0, 0], track.p[1, 1], track.p[2, 2], track.p[3, 3], track.p[4, 4]]
+                )
+                w, h = track.x[2], track.x[3]
+                variance = np.array(
+                    [
+                        p_pp[0] + self.r * w * w,
+                        p_pp[1] + self.r * h * h,
+                        p_pp[2] + self.r * w * w,
+                        p_pp[3] + self.r * h * h,
+                        p_pp[4] + self.r,
+                    ]
+                )
+                for b in range(len(dets)):
+                    det = detections[b]
+                    dw, dh, da = align_oriented(t_box[4], det[2], det[3], det[4])
+                    d_box = np.array([det[0], det[1], dw, dh, da])
+                    d2 = 0.0
+                    for k in range(5):
+                        if variance[k] > 0.0:
+                            diff = t_box[k] - d_box[k]
+                            d2 += diff * diff / variance[k]
+                    out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
+            return out.astype(np.float32).astype(np.float64)
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         detections = rows[dets, :4]
         out = values.copy()
@@ -1064,7 +1367,9 @@ class ReferenceEngine:
         for a, t in enumerate(tracks):
             track_score = self.tracks[t].score
             for b, i in enumerate(dets):
-                out[a, b] = values[a, b] + weight * (1.0 - abs(track_score - rows[i, 4]))
+                out[a, b] = values[a, b] + weight * (
+                    1.0 - abs(track_score - self.score_of(rows[i]))
+                )
         return out
 
     def bonus(
@@ -1102,9 +1407,35 @@ class ReferenceEngine:
             out[ta, db] = values[ta, db] + share
         return out
 
-    def correct(self, track: Track, row: FloatArray, index: int, time: float) -> None:
+    def correct(  # noqa: PLR0912
+        self, track: Track, row: FloatArray, index: int, time: float
+    ) -> None:
         """Apply a matched detection to a track."""
         previous = track.observations[0]
+        if self.oriented:
+            cx, cy, w, h, angle = (float(v) for v in row[:5])
+            box = np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], dtype=np.float64)
+            track.observations.insert(0, Observation(box, time, normalize_angle(angle)))
+            det = row[:5]
+            if self.motion == STATIONARY:
+                self.follow_oriented(track, 0)
+            elif self.motion == AVERAGE_VELOCITY:
+                self.follow_oriented(track, self.velocity_steps)
+            elif self.replay_gaps and track.misses > 0:
+                if not self.replay_gap_oriented(track, previous, track.observations[0]):
+                    self.kalman_correct_oriented(track, det)
+            else:
+                self.kalman_correct_oriented(track, det)
+            track.filter_at_last = (track.x.copy(), track.p.copy())
+            track.misses = 0
+            track.score = float(row[5])
+            track.class_id = int(row[6])
+            track.det_index = index
+            track.hits += 1
+            track.last_seen = time
+            if track.state == LOST or track.hits >= self.confirm_hits_for(int(row[6])):
+                track.state = CONFIRMED
+            return
         track.observations.insert(0, Observation(row[:4].copy(), time))
         if self.motion == STATIONARY:
             track.x[:4] = centre_size(row[:4])
@@ -1158,6 +1489,75 @@ class ReferenceEngine:
         self.kalman_correct(track, last)
         return True
 
+    def follow_oriented(self, track: Track, steps: int) -> None:
+        """Put an oriented track on its latest observation with average velocity."""
+        observations = track.observations
+        k = min(steps, len(observations) - 1)
+        new, old = observations[0], observations[k]
+        to, frm = centre_size(new.box), centre_size(old.box)
+        target = float(track.x[4])
+        nw, nh, na = align_oriented(target, to[2], to[3], new.angle)
+        ow, oh, oa = align_oriented(na, frm[2], frm[3], old.angle)
+        to_vals = [to[0], to[1], nw, nh]
+        from_vals = [frm[0], frm[1], ow, oh]
+        time = new.time - old.time
+        for i in range(4):
+            pos = float(to_vals[i])
+            track.x[i] = pos if i < 2 else max(pos, MIN_SIZE)
+            track.x[5 + i] = 0.0 if k == 0 else (to_vals[i] - from_vals[i]) / time
+        track.x[4] = na
+        track.x[9] = 0.0 if k == 0 else (na - oa) / time
+        clamp_sizes_oriented(track.x)
+
+    def update_oriented_state(
+        self, track: Track, z: FloatArray, align_to: float | None = None
+    ) -> None:
+        """Correct a five-coordinate filter with measurement ``z``."""
+        if align_to is not None:
+            w, h, aligned = align_oriented(align_to, z[2], z[3], z[4])
+            z = np.array([z[0], z[1], w, h, aligned], dtype=np.float64)
+        sw, sh = track.x[2], track.x[3]
+        r = self.r
+        variance = np.array([r * sw * sw, r * sh * sh, r * sw * sw, r * sh * sh, r])
+        track.x, track.p = update_5(track.x, track.p, z, variance)
+        track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
+
+    def kalman_correct_oriented(self, track: Track, z: FloatArray) -> None:
+        """Correct an oriented filter with detection ``[cx, cy, w, h, angle]``."""
+        self.update_oriented_state(track, z, align_to=float(track.x[4]))
+
+    def replay_gap_oriented(self, track: Track, previous: Observation, new: Observation) -> bool:
+        """Oriented replay over a gap, along the straight line between its two ends."""
+        before = (track.x.copy(), track.p.copy())
+        target = float(track.x[4])
+        track.x, track.p = (value.copy() for value in track.filter_at_last)
+        n = min(track.misses, MAX_REPLAY_STEPS)
+        dt = (new.time - previous.time) / (n + 1)
+        first, last = centre_size(previous.box), centre_size(new.box)
+        fw, fh, fa = align_oriented(target, first[2], first[3], previous.angle)
+        lw, lh, la = align_oriented(target, last[2], last[3], new.angle)
+        start_vals = np.array([first[0], first[1], fw, fh, fa], dtype=np.float64)
+        end_vals = np.array([last[0], last[1], lw, lh, la], dtype=np.float64)
+        steps = n + 1
+        for i in range(1, steps + 1):
+            self.predict_track_oriented(track, dt)
+            if i == steps:
+                break
+            z = start_vals + (end_vals - start_vals) * (i / steps)
+            self.update_oriented_state(track, z)
+        with np.errstate(over="ignore"):
+            finite = bool(
+                np.isfinite(track.x.astype(np.float32)).all()
+                and np.isfinite(track.p.astype(np.float32)).all()
+            )
+        if not finite:
+            track.x, track.p = before
+            return False
+        self.kalman_correct_oriented(
+            track, np.array([last[0], last[1], last[2], last[3], new.angle])
+        )
+        return True
+
     def drop_unmatched(self, matched: set[int], time: float) -> None:
         """Remove or mark as lost the tracks at positions not in ``matched``."""
         kept = []
@@ -1192,9 +1592,23 @@ class ReferenceEngine:
 
     def overlaps_track(self, row: FloatArray) -> bool:
         """Whether ``row`` overlaps a non-lost track more than ``new_track_max_iou``."""
-        det_box = row[:4].astype(np.float32).astype(np.float64)
-        det_class = int(row[5])
+        det_class = self.class_of(row)
         max_iou = self.new_track_max_iou_for(det_class)
+        if self.oriented:
+            det_box = row[:5].astype(np.float64)
+            for track in self.tracks:
+                if track.state == LOST:
+                    continue
+                if self.same_class and not self.classes_match(track.class_id, det_class):
+                    continue
+                track_box = np.array(
+                    [track.x[0], track.x[1], track.x[2], track.x[3], track.x[4]],
+                    dtype=np.float64,
+                )
+                if oriented_iou(track_box, det_box) > max_iou:
+                    return True
+            return False
+        det_box = row[:4].astype(np.float32).astype(np.float64)
         for track in self.tracks:
             if track.state == LOST:
                 continue
@@ -1206,7 +1620,7 @@ class ReferenceEngine:
 
     def start(self, row: FloatArray, index: int, time: float) -> None:
         """Start a track from an unmatched detection, if it passes TAI and there is room."""
-        det_class = int(row[5])
+        det_class = self.class_of(row)
         if self.new_track_max_iou_for(det_class) < 1.0 and self.overlaps_track(row):
             self.fired["new track suppressed"] += 1
             return
@@ -1217,6 +1631,38 @@ class ReferenceEngine:
                 return
             self.tracks.remove(min(lost, key=lambda track: (track.last_seen, track.id)))
             self.tracks_evicted += 1
+        if self.oriented:
+            cx, cy, w, h, angle = (float(v) for v in row[:5])
+            w, h = max(w, MIN_SIZE), max(h, MIN_SIZE)
+            angle = normalize_angle(angle)
+            z = np.array([cx, cy, w, h, angle], dtype=np.float64)
+            if self.motion == CONSTANT_VELOCITY:
+                s2 = np.array([w * w, h * h, w * w, h * h, 1.0])
+                x, p = initial_state_5(z, self.var_pos * s2, self.var_vel * s2)
+            else:
+                x, p = np.concatenate([z, np.zeros(5)]), np.zeros((10, 10))
+            box = np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], dtype=np.float64)
+            self.tracks.append(
+                Track(
+                    id=self.next_id,
+                    x=x,
+                    p=p,
+                    state=CONFIRMED if self.confirm_hits_for(det_class) == 1 else TENTATIVE,
+                    score=float(row[5]),
+                    class_id=det_class,
+                    det_index=index,
+                    hits=1,
+                    start_time=time,
+                    last_seen=time,
+                    observations=[Observation(box, time, angle)],
+                    filter_at_last=(x.copy(), p.copy()),
+                    vector=None if (own := self.vectors[index]) is None else own.copy(),
+                    oriented=True,
+                )
+            )
+            self.next_id += 1
+            self.tracks_started += 1
+            return
         z = centre_size(row[:4])
         if self.motion != STATIONARY:
             z[2:] = np.maximum(z[2:], MIN_SIZE)
@@ -1247,7 +1693,10 @@ class ReferenceEngine:
 
     def output(self, tracks: list[Track], time: float) -> tuple[Any, ...]:
         """New arrays, one row per track."""
-        boxes = np.array([t.box() for t in tracks], dtype=np.float32).reshape(-1, 4)
+        if self.oriented:
+            boxes = np.array([t.box5() for t in tracks], dtype=np.float32).reshape(-1, 5)
+        else:
+            boxes = np.array([t.box() for t in tracks], dtype=np.float32).reshape(-1, 4)
         return (
             np.array([t.id for t in tracks], dtype=np.int64),
             boxes,

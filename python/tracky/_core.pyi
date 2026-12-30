@@ -17,6 +17,8 @@ class _Engine:
         new_track: float,
         strong_per_tenfold: float,
         new_track_per_tenfold: float,
+        # 0 axis-aligned, 1 oriented.
+        geometry: int = 0,
         # 0 ConstantVelocity: [position, velocity, detection, start position,
         #   start velocity noise]
         # 1 AverageVelocity: [steps]
@@ -85,6 +87,8 @@ class _Engine:
         new_track: float,
         strong_per_tenfold: float,
         new_track_per_tenfold: float,
+        # 0 axis-aligned, 1 oriented.
+        geometry: int = 0,
         # 0 ConstantVelocity: [position, velocity, detection, start position,
         #   start velocity noise]
         # 1 AverageVelocity: [steps]
@@ -152,7 +156,7 @@ class _Engine:
         embeddings: npt.NDArray[np.float32] | None = None,  # [N, D]
     ) -> tuple[
         npt.NDArray[np.int64],  # ids [M]
-        npt.NDArray[np.float32],  # boxes [M, 4]
+        npt.NDArray[np.float32],  # boxes [M, 4] or [M, 5] when oriented
         npt.NDArray[np.float32],  # scores [M]
         npt.NDArray[np.int32],  # class_ids [M]
         npt.NDArray[np.int32],  # det_index [M]

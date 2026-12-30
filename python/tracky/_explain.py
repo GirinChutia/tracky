@@ -47,6 +47,7 @@ def _sections(config: Config) -> dict[str, dict[str, object]]:
     sections["classes"] = {
         "same_class": config.same_class,
         "class_groups": config.class_groups,
+        "geometry": config.geometry,
     }
     for i, stage in enumerate(config.stages):
         sections[f"stages[{i}]"] = _stage(stage)

@@ -175,10 +175,11 @@ def test_save_and_load(tmp_path: Path, name: str, preset: Any) -> None:
 
 def test_file_holds_every_value() -> None:
     data = presets.bytetrack().to_dict()
-    assert data["schema"] == 2
+    assert data["schema"] == 3
     assert set(data) == {
         "schema",
         "same_class",
+        "geometry",
         "scores",
         "motion",
         "lifecycle",
@@ -187,6 +188,7 @@ def test_file_holds_every_value() -> None:
         "class_groups",
         "stages",
     }
+    assert data["geometry"] == "axis_aligned"
     assert data["per_class"] == {}
     assert data["class_groups"] == []
     assert data["appearance"] == {"keep": 0.9, "by_score": False}
@@ -355,17 +357,27 @@ def test_per_class_and_class_groups_round_trip(tmp_path: Path) -> None:
     assert Config.from_dict(reparsed) == config
 
 
-def test_schema_one_config_still_loads() -> None:
+def test_schema_one_and_two_configs_still_load() -> None:
     data = presets.bytetrack().to_dict()
     data["schema"] = 1
     del data["per_class"]
     del data["class_groups"]
+    del data["geometry"]
     loaded = Config.from_dict(data)
     assert loaded == presets.bytetrack()
-    assert loaded.to_dict()["schema"] == 2
+    assert loaded.to_dict()["schema"] == 3
     as_toml = _saving.to_toml(data)
     parsed = tomllib.loads(as_toml)
     assert Config.from_dict(parsed) == presets.bytetrack()
+    # Schema 2 already has per_class and class_groups, but no geometry.
+    two = presets.bytetrack().to_dict()
+    two["schema"] = 2
+    del two["geometry"]
+    assert Config.from_dict(two) == presets.bytetrack()
+    # An oriented config round-trips and keeps its geometry.
+    oriented = presets.bytetrack(geometry="oriented")
+    assert oriented.to_dict()["geometry"] == "oriented"
+    assert Config.from_dict(oriented.to_dict()) == oriented
 
 
 def test_toml_strings_are_escaped() -> None:
@@ -425,10 +437,12 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
     ("data", "message"),
     [
         (changed(["schema"]), "schema is missing"),
-        (changed(["schema"], 3), "schema 3 is newer than this version"),
-        (changed(["schema"], 0), "schema must be 2, got 0"),
-        (changed(["schema"], 1.0), "schema must be 2, got 1.0"),
-        (changed(["schema"], True), "schema must be 2, got True"),
+        (changed(["schema"], 4), "schema 4 is newer than this version"),
+        (changed(["schema"], 0), "schema must be 3, got 0"),
+        (changed(["schema"], 1.0), "schema must be 3, got 1.0"),
+        (changed(["schema"], True), "schema must be 3, got True"),
+        (changed(["geometry"]), "geometry is missing"),
+        (changed(["geometry"], "round"), "geometry must be 'axis_aligned' or 'oriented'"),
         (changed(["extra"], 1), "^extra is not a known field"),
         (changed(["per_class"], []), "^per_class must be a table"),
         (
@@ -559,4 +573,4 @@ def test_loading_is_strict(data: dict[str, Any], message: str) -> None:
 
 def test_newer_schema_is_reported_before_its_fields() -> None:
     with pytest.raises(ConfigError, match="newer"):
-        Config.from_dict({"schema": 3, "something_new": 1})
+        Config.from_dict({"schema": 4, "something_new": 1})

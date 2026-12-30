@@ -12,7 +12,8 @@ use std::hint::black_box;
 use common::{ALL, KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, ClassOverride, Confidence, ConstantVelocity, Direction,
-    EmbeddingInput, Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets, states,
+    EmbeddingInput, Geometry, Mahalanobis, Memory, Motion, Options, Shape, Spec, Stage, Term, dets,
+    states,
 };
 
 thread_local! {
@@ -215,7 +216,7 @@ fn frames_do_not_allocate_after_warm_up() {
     grouped.lifecycle.edge_margin = 0.1;
     grouped.image_size = Some((900.0, 900.0));
 
-    for s in [
+    let axes = [
         base(),
         observed,
         averaged,
@@ -228,26 +229,56 @@ fn frames_do_not_allocate_after_warm_up() {
         track_aware,
         overrides,
         grouped,
-    ] {
+    ];
+    for s in &axes {
+        check(s);
+    }
+    for mut s in axes {
+        s.geometry = Geometry::Oriented;
         check(&s);
     }
 }
 
 fn check(s: &Spec) {
+    let oriented = s.geometry == Geometry::Oriented;
     let options = Options {
         include: states::TENTATIVE | states::LOST,
         drop_invalid: true,
         skip_bad_time: true,
     };
     let mut frames = scene(1, 200, 200, 3);
+    if oriented {
+        frames = frames
+            .into_iter()
+            .enumerate()
+            .map(|(frame, rows)| {
+                let mut out = Vec::with_capacity(rows.len() / 6 * 7);
+                for (i, row) in rows.chunks_exact(6).enumerate() {
+                    let [x1, y1, x2, y2, score, class] = row.try_into().expect("six columns");
+                    let cx = f32::midpoint(x1, x2);
+                    let cy = f32::midpoint(y1, y2);
+                    let w = x2 - x1;
+                    let h = y2 - y1;
+                    let angle = (((i * 37 + frame * 13) % 628) as f32) / 100.0 - 3.0;
+                    out.extend([cx, cy, w, h, angle, score, class]);
+                }
+                out
+            })
+            .collect();
+    }
+    let width = if oriented { 7 } else { 6 };
     for rows in frames.iter_mut().step_by(5) {
-        rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+        if oriented {
+            rows.extend([0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+        } else {
+            rows.extend([0.0, 0.0, 0.0, 0.0, 0.9, 0.0]);
+        }
     }
     // Embeddings for every row, 8 numbers each, made before anything is measured.
     let embeddings: Vec<Vec<f32>> = frames
         .iter()
         .map(|rows| {
-            (0..rows.len() / 6 * 8)
+            (0..rows.len() / width * 8)
                 .map(|i| (i * 7 % 13) as f32 - 6.0)
                 .collect()
         })

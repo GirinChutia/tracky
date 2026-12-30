@@ -34,8 +34,8 @@ pub use error::Error;
 pub use input::EmbeddingInput;
 pub use plan::{
     AppearanceBonus, AppearanceFloor, ClassOverride, Confidence, ConstantVelocity, Direction,
-    Lifecycle, Mahalanobis, Memory, Motion, Plan, ScoreLevels, Shape, Spec, Stage, Term, dets,
-    states,
+    Geometry, Lifecycle, Mahalanobis, Memory, Motion, Plan, ScoreLevels, Shape, Spec, Stage, Term,
+    dets, states,
 };
 pub use pool::{StreamPool, Ticket};
 pub use tracky_core::boxes::BoxesRef;

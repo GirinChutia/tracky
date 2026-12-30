@@ -6,15 +6,20 @@
 //! multiplies into the pair's similarity before pruning. Nothing is allocated by
 //! the engine itself for the call beyond buffers it reuses from frame to frame.
 
-use tracky_core::boxes::BoxesRef;
+use tracky_core::boxes::{BoxesRef, OrientedBoxesRef};
 
 /// Tracks seen by a [`CustomFactor`] for one match stage.
 #[derive(Clone, Copy, Debug)]
 pub struct CustomTracks<'a> {
     /// Track ids.
     pub ids: &'a [i64],
-    /// The stage's track boxes: predicted, or last seen for `IoULastSeen`.
+    /// The stage's track boxes as axis-aligned bounds: predicted, or last seen for
+    /// `IoULastSeen`. For an oriented geometry these are the boxes' cached bounds;
+    /// the boxes themselves are in [`CustomTracks::oriented_boxes`].
     pub boxes: BoxesRef<'a>,
+    /// The stage's oriented track boxes `[cx, cy, w, h, angle]` when the tracker uses
+    /// an oriented geometry, or `None` for axis-aligned boxes.
+    pub oriented_boxes: Option<OrientedBoxesRef<'a>>,
     /// Score of each track's latest matched detection.
     pub scores: &'a [f32],
     /// Class of each track's latest matched detection.
@@ -40,8 +45,13 @@ impl CustomTracks<'_> {
 /// Detections seen by a [`CustomFactor`] for one match stage.
 #[derive(Clone, Copy, Debug)]
 pub struct CustomDetections<'a> {
-    /// Boxes of the stage's detections.
+    /// Boxes of the stage's detections as axis-aligned bounds. For an oriented geometry
+    /// these are the boxes' cached bounds; the boxes themselves are in
+    /// [`CustomDetections::oriented_boxes`].
     pub boxes: BoxesRef<'a>,
+    /// The stage's oriented detection boxes `[cx, cy, w, h, angle]` when the tracker
+    /// uses an oriented geometry, or `None` for axis-aligned boxes.
+    pub oriented_boxes: Option<OrientedBoxesRef<'a>>,
     /// Detection scores.
     pub scores: &'a [f32],
     /// Detection class ids.

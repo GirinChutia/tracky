@@ -3,8 +3,8 @@
 #![allow(dead_code)] // No test crate uses all of it.
 
 use tracky_engine::{
-    CameraInput, ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec,
-    Stage, Term, dets, states,
+    CameraInput, ConstantVelocity, Engine, Geometry, Lifecycle, Motion, Options, Plan, ScoreLevels,
+    Spec, Stage, Term, dets, states,
 };
 
 /// Every track, in any state.
@@ -48,6 +48,7 @@ pub fn spec() -> Spec {
             strong_per_tenfold: 0.0,
             new_track_per_tenfold: 0.0,
         },
+        geometry: Geometry::AxisAligned,
         motion: Motion::ConstantVelocity(KALMAN),
         stages: vec![stage(dets::STRONG, ALL, 0.2), stage(dets::WEAK, ALL, 0.2)],
         lifecycle: Lifecycle {

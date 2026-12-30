@@ -29,6 +29,7 @@ __all__ = [
     "ConstantVelocity",
     "Custom",
     "Direction",
+    "Geometry",
     "HeightOverlap",
     "IoU",
     "Lifecycle",
@@ -42,6 +43,7 @@ __all__ = [
 
 Detections = Literal["strong", "weak", "any"]
 TrackState = Literal["tentative", "confirmed", "lost"]
+Geometry = Literal["axis_aligned", "oriented"]
 
 TRACK_STATES: tuple[TrackState, ...] = ("tentative", "confirmed", "lost")
 
@@ -113,6 +115,14 @@ def _number(
             allowed = f"between {low:g} and {high:.10g}"
         raise ConfigError(f"{name} must be {allowed}, got {number}")
     return number
+
+
+def _geometry(name: str, value: object) -> Geometry:
+    if value == "axis_aligned":
+        return "axis_aligned"
+    if value == "oriented":
+        return "oriented"
+    raise ConfigError(f"{name} must be 'axis_aligned' or 'oriented', got {value!r}")
 
 
 def _count(name: str, value: object, high: int = _MAX_COUNT) -> int:
@@ -248,9 +258,10 @@ class Custom(Similarity):
     `HeightOverlap` and `Score`.
 
     ``tracks`` has ``ids`` (int64 ``[T]``), ``boxes`` (float32 ``[T, 4]``, x1,
-    y1, x2, y2), ``scores`` (float32 ``[T]``), ``class_ids`` (int32 ``[T]``) and
-    ``states`` (uint8 ``[T]``). ``dets`` has ``boxes`` (float32 ``[D, 4]``),
-    ``scores`` (float32 ``[D]``) and ``class_ids`` (int32 ``[D]``). ``pairs`` is
+    y1, x2, y2, or float32 ``[T, 5]``, cx, cy, w, h, angle, with an oriented
+    geometry), ``scores`` (float32 ``[T]``), ``class_ids`` (int32 ``[T]``) and
+    ``states`` (uint8 ``[T]``). ``dets`` has ``boxes`` (float32 ``[D, 4]`` or
+    ``[D, 5]``), ``scores`` (float32 ``[D]``) and ``class_ids`` (int32 ``[D]``). ``pairs`` is
     int32 ``[K, 2]``, column 0 a row into ``tracks`` and column 1 a column into
     ``dets``. The returned array-like must become a 1D float32 array of length
     ``K`` with values in ``[0, 1]``.
@@ -940,6 +951,10 @@ class Config:
     """Groups of class IDs that may share a track with `same_class=True`, each with at
     least two classes and no class in two groups. Stored as a sorted tuple of sorted
     tuples. Requires `same_class=True`."""
+    geometry: Geometry = "axis_aligned"
+    """The box geometry: ``"axis_aligned"`` with ``[x1, y1, x2, y2]`` boxes, or
+    ``"oriented"`` with ``[cx, cy, w, h, angle]`` boxes. A tracker must be recreated to
+    change it."""
 
     def __post_init__(self) -> None:
         """Check the values and how they fit together."""
@@ -964,9 +979,11 @@ class Config:
         _instance("Config.lifecycle", self.lifecycle, Lifecycle)
         _instance("Config.same_class", self.same_class, bool)
         _instance("Config.appearance", self.appearance, AppearanceMemory)
+        geometry = _geometry("Config.geometry", self.geometry)
         per_class = _per_class(self.per_class)
         class_groups = _class_groups(self.class_groups, self.same_class)
         object.__setattr__(self, "stages", stages)
+        object.__setattr__(self, "geometry", geometry)
         object.__setattr__(self, "per_class", per_class)
         object.__setattr__(self, "class_groups", class_groups)
         self._check_class_overrides()

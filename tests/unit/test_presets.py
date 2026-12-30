@@ -582,7 +582,7 @@ def test_unknown_option_message() -> None:
         Tracker("bytetrack", max_age=3)  # type: ignore[call-overload]
     assert str(error.value) == (
         "unknown option 'max_age' for preset 'bytetrack'. Allowed: strong_score, weak_score, "
-        "new_track_score, min_iou, confirm_hits, max_unseen_s, same_class"
+        "new_track_score, min_iou, confirm_hits, max_unseen_s, same_class, geometry"
     )
 
 

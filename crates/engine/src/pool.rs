@@ -205,8 +205,9 @@ impl StreamPool {
 
     /// Queue a frame for stream `id` and return immediately.
     ///
-    /// `rows` are the flat `[N, 6]` detections, `time` is in seconds, `camera` is the
-    /// `[2, 3]` motion matrix copied into the pool, and `embeddings` is `[N, D]` with
+    /// `rows` are the flat `[N, 6]` axis-aligned detections or `[N, 7]` oriented
+    /// detections of the stream's engine, `time` is in seconds, `camera` is the `[2, 3]`
+    /// motion matrix copied into the pool, and `embeddings` is `[N, D]` with
     /// `embedding_width` equal to `D`.
     ///
     /// # Errors

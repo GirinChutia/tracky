@@ -19,6 +19,7 @@ from tracky.config import (
     ConfigError,
     ConstantVelocity,
     Direction,
+    Geometry,
     HeightOverlap,
     IoU,
     Lifecycle,
@@ -29,6 +30,7 @@ from tracky.config import (
     Stationary,
     TrackState,
     _count,
+    _geometry,
     _instance,
     _number,
     _sequence,
@@ -136,6 +138,7 @@ def sort(
     confirm_hits: int = 2,
     max_unseen_s: float = 0.0,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """SORT: Bewley et al., "Simple Online and Realtime Tracking", ICIP 2016.
 
@@ -151,14 +154,17 @@ def sort(
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection starts a track, as in the paper.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     _number("min_score", min_score, 0.0, 1.0)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    geometry = _geometry("geometry", geometry)
     return Config(
         scores=ScoreLevels(strong=min_score, weak=min_score),
         stages=[Match(dets="strong", min_similarity=min_iou)],
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+        geometry=geometry,
     )
 
 
@@ -178,6 +184,7 @@ def boosttrack(
     appearance_weight: float = 0.75,
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """BoostTrack++: Stanojevic and Todorovic, MVA 2024 (arXiv 2408.13003).
 
@@ -217,6 +224,7 @@ def boosttrack(
             From Deep OC-SORT.
         appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
             OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
@@ -238,6 +246,7 @@ def boosttrack(
         appearance_boost=boost,
         appearance_keep=keep,
     )
+    geometry = _geometry("geometry", geometry)
     prefer: list[Shape | Mahalanobis | AppearanceBonus] = []
     if shape:
         prefer.append(Shape(weight=shape))
@@ -259,6 +268,7 @@ def boosttrack(
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
         appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
+        geometry=geometry,
     )
 
 
@@ -280,6 +290,7 @@ def _two_stage(
     fade_to: float = 0.5,
     reid: bool = False,
     reid_min_similarity: float = 0.75,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """The matching of ``botsort`` and ``tracky``, checked with the names of ``preset``."""
     strong = _number("strong_score", strong_score, 0.0, 1.0)
@@ -303,6 +314,7 @@ def _two_stage(
         appearance_min_iou=floor_iou,
         appearance_keep=keep,
     )
+    geometry = _geometry("geometry", geometry)
     prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
     stages = [Match(dets="strong", min_similarity=min_iou, prefer=prefer)]
     if weak < strong:
@@ -324,6 +336,7 @@ def _two_stage(
         ),
         same_class=same_class,
         appearance=AppearanceMemory(keep=keep) if appearance or reid else AppearanceMemory(),
+        geometry=geometry,
     )
 
 
@@ -340,6 +353,7 @@ def botsort(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """BoT-SORT: Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022.
 
@@ -379,6 +393,7 @@ def botsort(
             From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
             From the paper, 0.9. Only strong detections change it.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     return _two_stage(
         botsort,
@@ -393,6 +408,7 @@ def botsort(
         appearance_distance=appearance_distance,
         appearance_min_iou=appearance_min_iou,
         appearance_keep=appearance_keep,
+        geometry=geometry,
     )
 
 
@@ -413,6 +429,7 @@ def tracky(
     appearance_keep: float = 0.9,
     reid: bool = False,
     reid_min_similarity: float = 0.75,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """tracky: our own preset, chosen by our simulated tests. Not a published method.
 
@@ -461,6 +478,7 @@ def tracky(
             least 0 and below 1. 0.75 matches BoT-SORT's cosine distance 0.25 (1 - 0.25),
             conservative for a match without boxes. Only with ``reid=True``; otherwise it
             must be left at its default.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     fade = _number("fade_s", fade_s, 0.0)
     fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
@@ -482,6 +500,7 @@ def tracky(
         fade_to=fade_floor,
         reid=reid,
         reid_min_similarity=reid_min_similarity,
+        geometry=geometry,
     )
 
 
@@ -494,6 +513,7 @@ def bytetrack(
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """ByteTrack: Zhang et al., "Multi-Object Tracking by Associating Every Detection Box", 2022.
 
@@ -513,6 +533,7 @@ def bytetrack(
         max_unseen_s: seconds a lost track is kept. The paper keeps it 30 frames,
             which is 1 second at 30 frames per second.
         same_class: only match detections of the track's class. Ours.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
@@ -521,6 +542,7 @@ def bytetrack(
         new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
         _check_order(bytetrack, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    geometry = _geometry("geometry", geometry)
     scores = ScoreLevels(strong=strong_score, weak=weak_score, new_track=new_track_score)
     stages = [Match(dets="strong", min_similarity=min_iou)]
     if scores.weak < scores.strong:
@@ -530,6 +552,7 @@ def bytetrack(
         stages=stages,
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+        geometry=geometry,
     )
 
 
@@ -543,6 +566,7 @@ def ocsort(
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """OC-SORT: Cao et al., "Observation-Centric SORT", CVPR 2023.
 
@@ -570,12 +594,14 @@ def ocsort(
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection above ``min_score`` starts a track.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     _number("min_score", min_score, 0.0, 1.0)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
     weight = _number("direction_weight", direction_weight, 0.0, 10.0)
     steps = _count("direction_steps", direction_steps, 30)
     shift = _number("direction_min_shift", direction_min_shift, 0.0, 100.0)
+    geometry = _geometry("geometry", geometry)
     prefer = [Direction(per_radian=weight, steps=steps, min_shift=shift)] if weight else []
     return Config(
         scores=ScoreLevels(strong=min_score, weak=min_score),
@@ -586,6 +612,7 @@ def ocsort(
         motion=ConstantVelocity(replay_gaps=True),
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+        geometry=geometry,
     )
 
 
@@ -602,6 +629,7 @@ def deepocsort(
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """Deep OC-SORT: Maggiolino et al., 2023.
 
@@ -636,6 +664,7 @@ def deepocsort(
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection above ``min_score`` starts a track.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     base = ocsort(
         min_score=min_score,
@@ -646,6 +675,7 @@ def deepocsort(
         confirm_hits=confirm_hits,
         max_unseen_s=max_unseen_s,
         same_class=same_class,
+        geometry=geometry,
     )
     weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
@@ -681,6 +711,7 @@ def hybridsort(
     appearance_weight: float = 0.75,
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """Hybrid-SORT: Yang et al., AAAI 2024.
 
@@ -726,6 +757,7 @@ def hybridsort(
             From Deep OC-SORT.
         appearance_keep: the weight of a track's old embedding, 0 to 1. From Deep
             OC-SORT, 0.95, with the weight then adapted by the score of the detection.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
@@ -747,6 +779,7 @@ def hybridsort(
         appearance_boost=boost,
         appearance_keep=keep,
     )
+    geometry = _geometry("geometry", geometry)
     similarity = IoU() * HeightOverlap()
     prefer: list[Direction | Confidence | AppearanceBonus] = []
     if direction:
@@ -775,6 +808,7 @@ def hybridsort(
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
         appearance=AppearanceMemory(keep=keep, by_score=True) if appearance else AppearanceMemory(),
+        geometry=geometry,
     )
 
 
@@ -792,6 +826,7 @@ def tracktrack(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """TrackTrack: Shim et al., CVPR 2025 (arXiv 2411.15838).
 
@@ -833,6 +868,7 @@ def tracktrack(
             0 to 1. From BoT-SORT (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to
             1. From BoT-SORT, 0.9. Only strong detections change it.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
@@ -852,6 +888,7 @@ def tracktrack(
         appearance_min_iou=floor_iou,
         appearance_keep=keep,
     )
+    geometry = _geometry("geometry", geometry)
     similarity = IoU() * HeightOverlap()
     prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
     stages = [
@@ -898,6 +935,7 @@ def tracktrack(
         ),
         same_class=same_class,
         appearance=AppearanceMemory(keep=keep) if appearance else AppearanceMemory(),
+        geometry=geometry,
     )
 
 
@@ -910,6 +948,7 @@ def cbiou(
     confirm_hits: int = 1,
     max_unseen_s: float = 1.0,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """C-BIoU: Yang et al., WACV 2023.
 
@@ -935,6 +974,7 @@ def cbiou(
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection above ``min_score`` starts a track.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     _number("min_score", min_score, 0.0, 1.0)
     sizes = _sequence("buffers", buffers)
@@ -945,6 +985,7 @@ def cbiou(
         raise ConfigError(f"buffers must hold the small number first, got {buffers!r}")
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
     steps = _count("motion_steps", motion_steps, 30)
+    geometry = _geometry("geometry", geometry)
     return Config(
         scores=ScoreLevels(strong=min_score, weak=min_score),
         stages=[
@@ -954,6 +995,7 @@ def cbiou(
         motion=AverageVelocity(steps=steps),
         lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
         same_class=same_class,
+        geometry=geometry,
     )
 
 
@@ -970,6 +1012,7 @@ def sfsort(
     edge_margin: float = 0.1,
     edge_unseen_s: float = 0.7,
     same_class: bool = True,
+    geometry: Geometry = "axis_aligned",
 ) -> Config:
     """SFSORT: Morsali et al., 2024.
 
@@ -1001,6 +1044,7 @@ def sfsort(
             at least 0 and below 0.5, where ``edge_unseen_s`` applies. From the paper.
         edge_unseen_s: seconds a track lost near the edge is kept. From the paper.
         same_class: only match detections of the track's class. Ours.
+        geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
@@ -1016,6 +1060,7 @@ def sfsort(
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
     _number("edge_margin", edge_margin, 0.0, 0.5, below_high=True)
     _number("edge_unseen_s", edge_unseen_s, 0.0)
+    geometry = _geometry("geometry", geometry)
     scores = ScoreLevels(
         strong=strong,
         weak=weak,
@@ -1043,6 +1088,7 @@ def sfsort(
             edge_unseen_s=edge_unseen_s,
         ),
         same_class=same_class,
+        geometry=geometry,
     )
 
 

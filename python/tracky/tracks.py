@@ -28,7 +28,7 @@ class Track(NamedTuple):
     id: int
     """From 1, never reused by the same tracker."""
     box: npt.NDArray[np.float32]
-    """Filtered box ``[4]``: x1, y1, x2, y2 in pixels."""
+    """Filtered box ``[4]`` x1, y1, x2, y2, or ``[5]`` cx, cy, w, h, angle."""
     score: float
     """Score of the latest matched detection, 0 to 1."""
     class_id: int
@@ -62,7 +62,7 @@ class Tracks:
 
     @property
     def boxes(self) -> npt.NDArray[np.float32]:
-        """``[M, 4]``. Filtered boxes: x1, y1, x2, y2 in pixels."""
+        """``[M, 4]`` x1, y1, x2, y2, or oriented ``[M, 5]`` cx, cy, w, h, angle."""
         return self._arrays[1]
 
     @property

@@ -88,6 +88,8 @@ pub enum Error {
     Include { bits: u8 },
     /// The input is not a whole number of rows of 6, or has too many rows.
     Shape { values: usize },
+    /// The input is not a whole number of rows of 7, or has too many rows.
+    ShapeOriented { values: usize },
     /// The timestamp is infinite or not a number.
     TimeNotFinite { time: f64 },
     /// The timestamp does not move forward.
@@ -135,6 +137,8 @@ pub enum Error {
     EmbeddingValue { row: usize, value: f32 },
     /// A box with a non-finite or huge coordinate, or without positive size.
     InvalidBox { row: usize, values: [f32; 4] },
+    /// An oriented box with a non-finite or huge coordinate, or without positive size.
+    InvalidOrientedBox { row: usize, values: [f32; 5] },
     /// A score outside 0 to 1.
     InvalidScore { row: usize, score: f32 },
     /// A class that is not a whole number, or beyond 2^24.
@@ -383,6 +387,10 @@ impl fmt::Display for Error {
                 f,
                 "dets must have shape [N, 6] with N below 2^31, got {values} values"
             ),
+            Self::ShapeOriented { values } => write!(
+                f,
+                "dets must have shape [N, 7] with N below 2^31, got {values} values"
+            ),
             Self::TimeNotFinite { time } => write!(f, "timestamp must be finite, got {time:?}"),
             Self::TimeNotAfter { time, previous } => write!(
                 f,
@@ -477,6 +485,9 @@ impl fmt::Display for Error {
                 "embeddings must hold finite numbers, got {value:?} in row {row}"
             ),
             Self::InvalidBox { row, values } => {
+                write!(f, "dets[{row}] is not a valid box: {values:?}. {DROP}")
+            }
+            Self::InvalidOrientedBox { row, values } => {
                 write!(f, "dets[{row}] is not a valid box: {values:?}. {DROP}")
             }
             Self::InvalidScore { row, score } => {

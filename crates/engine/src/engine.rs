@@ -1,7 +1,8 @@
 //! The frame loop and the life cycle of tracks.
 
 use tracky_core::appearance::{Rows, Vectors, normalize};
-use tracky_core::boxes::Boxes;
+use tracky_core::boxes::{Boxes, OrientedBoxes};
+use tracky_core::oriented::{aabb_half_extents, normalize_angle, oriented_iou};
 use tracky_core::state::{Reader, StateError, Writer};
 use tracky_core::tracks::{Affine, TrackState, Tracks};
 
@@ -9,7 +10,9 @@ use crate::camera::{self, CameraInput};
 use crate::custom::CustomFactor;
 use crate::error::Error;
 use crate::input::{Detections, EmbeddingInput, LARGEST_COORDINATE, MOST_WIDTH};
-use crate::plan::{BELOW_ONE, CompiledMotion, CompiledStage, Memory, Plan, Spec, dets, states};
+use crate::plan::{
+    BELOW_ONE, CompiledMotion, CompiledStage, Geometry, Memory, Plan, Spec, dets, states,
+};
 use crate::stage::{Matcher, Sides};
 
 /// Absorbs the rounding of frame times in `f64`, in seconds.
@@ -51,8 +54,11 @@ pub struct Stats {
 pub struct Output {
     /// Track ids, from 1.
     pub ids: Vec<i64>,
-    /// Filtered boxes `[x1, y1, x2, y2]` in pixels.
+    /// Filtered boxes `[x1, y1, x2, y2]` in pixels for an axis-aligned geometry.
     pub boxes: Vec<[f32; 4]>,
+    /// Filtered boxes `[cx, cy, w, h, angle]` for an oriented geometry, with the angle
+    /// normalized to `[-pi/2, pi/2)`.
+    pub oriented_boxes: Vec<[f32; 5]>,
     /// Scores of the latest matched detections.
     pub scores: Vec<f32>,
     /// Classes of the latest matched detections.
@@ -71,6 +77,7 @@ impl Output {
     fn clear(&mut self) {
         self.ids.clear();
         self.boxes.clear();
+        self.oriented_boxes.clear();
         self.scores.clear();
         self.class_ids.clear();
         self.det_index.clear();
@@ -97,8 +104,12 @@ pub struct Engine {
     det_vectors: Vectors,
     /// Predicted box of each track.
     boxes: Boxes,
+    /// Predicted oriented box of each track, when the geometry is oriented.
+    oriented_boxes: Option<Box<OrientedBoxes>>,
     /// Last observed box of each track, if some stage compares with it.
     last_boxes: Boxes,
+    /// Last observed oriented box of each track, when the geometry is oriented.
+    last_oriented_boxes: Option<Box<OrientedBoxes>>,
     /// Tenfolds of objects in this frame: `log10` of the number of detections
     /// above the weak level. 0 if no level depends on it.
     tenfolds: f64,
@@ -250,7 +261,13 @@ impl Engine {
     /// [`Error::Include`] if `options.include` asks for other states.
     pub fn new(plan: Plan, options: Options) -> Result<Self, Error> {
         check_options(options)?;
-        let tracks = Tracks::with_history(plan.lifecycle.max_tracks, plan.history, plan.replay);
+        let oriented = plan.geometry == Geometry::Oriented;
+        let tracks = Tracks::with_history_oriented(
+            plan.lifecycle.max_tracks,
+            plan.history,
+            plan.replay,
+            oriented,
+        );
         Ok(Self {
             plan,
             options,
@@ -262,7 +279,9 @@ impl Engine {
             matcher: Matcher::default(),
             det_vectors: Vectors::default(),
             boxes: Boxes::default(),
+            oriented_boxes: oriented.then(Box::<OrientedBoxes>::default),
             last_boxes: Boxes::default(),
+            last_oriented_boxes: oriented.then(Box::<OrientedBoxes>::default),
             tenfolds: 0.0,
             track_bits: Vec::new(),
             det_bits: Vec::new(),
@@ -297,6 +316,12 @@ impl Engine {
             return Err(Error::NeedsNewTracker {
                 field: "Config.motion",
                 reason: "the motion model cannot change while tracking",
+            });
+        }
+        if self.plan.geometry != plan.geometry {
+            return Err(Error::NeedsNewTracker {
+                field: "Config.geometry",
+                reason: "the box geometry cannot change while tracking",
             });
         }
         if !self.plan.replay && plan.replay && !self.tracks.is_empty() {
@@ -337,6 +362,12 @@ impl Engine {
     #[must_use]
     pub fn tracks(&self) -> &Tracks {
         &self.tracks
+    }
+
+    /// The kind of box the engine was built for.
+    #[must_use]
+    pub fn geometry(&self) -> Geometry {
+        self.plan.geometry
     }
 
     /// Counts since the engine was made.
@@ -426,12 +457,13 @@ impl Engine {
             tracks_evicted: reader.u64()?,
             tracks_refused: reader.u64()?,
         };
-        let tracks = Tracks::decode_state(
+        let tracks = Tracks::decode_state_oriented(
             reader,
             self.plan.lifecycle.max_tracks,
             self.plan.history,
             self.plan.replay,
             self.plan.memory.is_some(),
+            self.plan.geometry == Geometry::Oriented,
         )?;
 
         self.time = time;
@@ -448,7 +480,13 @@ impl Engine {
         self.matcher = Matcher::default();
         self.det_vectors = Vectors::default();
         self.boxes = Boxes::default();
+        if let Some(boxes) = &mut self.oriented_boxes {
+            **boxes = OrientedBoxes::default();
+        }
         self.last_boxes = Boxes::default();
+        if let Some(boxes) = &mut self.last_oriented_boxes {
+            **boxes = OrientedBoxes::default();
+        }
         self.tenfolds = 0.0;
         self.track_bits.clear();
         self.det_bits.clear();
@@ -480,8 +518,15 @@ impl Engine {
         camera: Option<CameraInput<'_>>,
         embeddings: Option<EmbeddingInput<'_>>,
     ) -> Result<Option<Frame<'_>>, Error> {
-        if rows.len() % 6 != 0 {
-            return Err(Error::Shape { values: rows.len() });
+        let width = match self.plan.geometry {
+            Geometry::AxisAligned => 6,
+            Geometry::Oriented => 7,
+        };
+        if rows.len() % width != 0 {
+            return Err(match self.plan.geometry {
+                Geometry::AxisAligned => Error::Shape { values: rows.len() },
+                Geometry::Oriented => Error::ShapeOriented { values: rows.len() },
+            });
         }
         if !time.is_finite() {
             return Err(Error::TimeNotFinite { time });
@@ -499,8 +544,11 @@ impl Engine {
             self.kept = camera;
             return Ok(None);
         }
-        self.dets.read(rows, self.options.drop_invalid)?;
-        self.read_embeddings(embeddings, rows.len() / 6)?;
+        match self.plan.geometry {
+            Geometry::AxisAligned => self.dets.read(rows, self.options.drop_invalid)?,
+            Geometry::Oriented => self.dets.read_oriented(rows, self.options.drop_invalid)?,
+        }
+        self.read_embeddings(embeddings, rows.len() / width)?;
         Ok(Some(Frame {
             engine: self,
             time,
@@ -655,7 +703,10 @@ impl Engine {
     /// being usable.
     fn predict(&mut self, time: f64, camera: Option<Affine>) {
         if let Some(motion) = camera {
-            self.tracks.move_by(&motion);
+            match self.plan.geometry {
+                Geometry::AxisAligned => self.tracks.move_by(&motion),
+                Geometry::Oriented => self.tracks.move_by_oriented(&motion),
+            }
         }
         if let Some(previous) = self.time {
             // An enormous gap must not become infinite.
@@ -666,13 +717,35 @@ impl Engine {
                 CompiledMotion::Stationary => {}
             }
         }
-        self.tracks.write_boxes(&mut self.boxes);
-        if self.time.is_some() && !all_usable(&self.tracks, &self.boxes) {
-            self.tracks.retain(usable);
-            self.tracks.write_boxes(&mut self.boxes);
-        }
-        if self.plan.last_seen {
-            self.tracks.write_last_boxes(&mut self.last_boxes);
+        match self.plan.geometry {
+            Geometry::AxisAligned => {
+                self.tracks.write_boxes(&mut self.boxes);
+                if self.time.is_some() && !all_usable(&self.tracks, &self.boxes) {
+                    self.tracks.retain(usable);
+                    self.tracks.write_boxes(&mut self.boxes);
+                }
+                if self.plan.last_seen {
+                    self.tracks.write_last_boxes(&mut self.last_boxes);
+                }
+            }
+            Geometry::Oriented => {
+                let boxes = self
+                    .oriented_boxes
+                    .as_deref_mut()
+                    .expect("oriented engine has oriented boxes");
+                self.tracks.write_boxes_oriented(boxes);
+                if self.time.is_some() && !all_usable_oriented(&self.tracks, boxes) {
+                    self.tracks.retain(usable_oriented);
+                    self.tracks.write_boxes_oriented(boxes);
+                }
+                if self.plan.last_seen {
+                    self.tracks.write_last_boxes_oriented(
+                        self.last_oriented_boxes
+                            .as_deref_mut()
+                            .expect("oriented engine has last boxes"),
+                    );
+                }
+            }
         }
         self.tracks.det_index_mut().fill(-1);
     }
@@ -827,10 +900,24 @@ impl Engine {
         if self.plan.class_groups.is_some() {
             self.fill_class_keys();
         }
+        let oriented = self.plan.geometry == Geometry::Oriented;
         let sides = Sides {
             tracks: &self.tracks,
+            geometry: self.plan.geometry,
             track_boxes: self.boxes.as_ref(),
+            track_oriented: oriented.then(|| {
+                self.oriented_boxes
+                    .as_deref()
+                    .expect("oriented engine has oriented boxes")
+                    .as_ref()
+            }),
             last_boxes: self.last_boxes.as_ref(),
+            last_oriented: oriented.then(|| {
+                self.last_oriented_boxes
+                    .as_deref()
+                    .expect("oriented engine has last boxes")
+                    .as_ref()
+            }),
             track_class: self.tracks.class_id(),
             track_class_keys: if self.plan.class_groups.is_some() {
                 Some(self.track_keys.as_slice())
@@ -838,6 +925,7 @@ impl Engine {
                 None
             },
             det_boxes: self.dets.boxes.as_ref(),
+            det_oriented: oriented.then(|| self.dets.oriented_boxes.as_ref()),
             det_score: &self.dets.score,
             det_class: &self.dets.class_id,
             det_class_keys: if self.plan.class_groups.is_some() {
@@ -871,19 +959,47 @@ impl Engine {
 
     /// Correct the matched tracks and move every track to its new state.
     fn apply_matches(&mut self, time: f64) {
-        let dets = self.dets.boxes.as_ref();
-        if self.plan.replay {
-            // Before the correction and the new observation: it starts from the
-            // previous ones.
-            self.tracks
-                .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
+        match self.plan.geometry {
+            Geometry::AxisAligned => {
+                let dets = self.dets.boxes.as_ref();
+                if self.plan.replay {
+                    // Before the correction and the new observation: it starts from the
+                    // previous ones.
+                    self.tracks
+                        .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
+                }
+                if matches!(self.plan.motion, CompiledMotion::Kalman) {
+                    self.r_scale.resize(self.rows.len(), 1.0);
+                    self.tracks.correct(
+                        &self.rows,
+                        dets,
+                        &self.cols,
+                        &self.r_scale,
+                        self.plan.noise,
+                    );
+                }
+                self.tracks.observe(&self.rows, dets, &self.cols, time);
+            }
+            Geometry::Oriented => {
+                let dets = self.dets.oriented_boxes.as_ref();
+                if self.plan.replay {
+                    self.tracks
+                        .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
+                }
+                if matches!(self.plan.motion, CompiledMotion::Kalman) {
+                    self.r_scale.resize(self.rows.len(), 1.0);
+                    self.tracks.correct_oriented(
+                        &self.rows,
+                        dets,
+                        &self.cols,
+                        &self.r_scale,
+                        self.plan.noise,
+                    );
+                }
+                self.tracks
+                    .observe_oriented(&self.rows, dets, &self.cols, time);
+            }
         }
-        if matches!(self.plan.motion, CompiledMotion::Kalman) {
-            self.r_scale.resize(self.rows.len(), 1.0);
-            self.tracks
-                .correct(&self.rows, dets, &self.cols, &self.r_scale, self.plan.noise);
-        }
-        self.tracks.observe(&self.rows, dets, &self.cols, time);
         match self.plan.motion {
             CompiledMotion::Kalman => {}
             CompiledMotion::Average { steps } => self.tracks.follow(&self.rows, steps),
@@ -1084,18 +1200,34 @@ impl Engine {
                 self.fill_track_keys();
             }
         }
-        let b = &self.dets.boxes;
-        let row = self
-            .tracks
-            .add(
-                [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
-                self.dets.score[i],
-                self.dets.class_id[i],
-                self.dets.source(i),
-                time,
-                self.plan.noise,
-            )
-            .expect("there is a free row");
+        let row = match self.plan.geometry {
+            Geometry::AxisAligned => {
+                let b = &self.dets.boxes;
+                self.tracks
+                    .add(
+                        [b.x1[i], b.y1[i], b.x2[i], b.y2[i]],
+                        self.dets.score[i],
+                        self.dets.class_id[i],
+                        self.dets.source(i),
+                        time,
+                        self.plan.noise,
+                    )
+                    .expect("there is a free row")
+            }
+            Geometry::Oriented => {
+                let b = &self.dets.oriented_boxes;
+                self.tracks
+                    .add_oriented(
+                        [b.cx[i], b.cy[i], b.w[i], b.h[i], b.angle[i]],
+                        self.dets.score[i],
+                        self.dets.class_id[i],
+                        self.dets.source(i),
+                        time,
+                        self.plan.noise,
+                    )
+                    .expect("there is a free row")
+            }
+        };
         // A new track takes the embedding of its detection.
         if self.det_vectors.dim > 0 && self.det_vectors.present[i] {
             self.tracks.set_vector(row, self.det_vectors.row(i));
@@ -1112,12 +1244,23 @@ impl Engine {
     /// Whether detection `i` overlaps any non-lost track more than `max_iou`, using
     /// the track box after this frame's corrections.
     fn overlaps_track(&self, i: usize, max_iou: f32) -> bool {
-        let b = &self.dets.boxes;
-        let det_box = [b.x1[i], b.y1[i], b.x2[i], b.y2[i]];
         let det_class = self.dets.class_id[i];
         let grouped = self.plan.class_groups.is_some();
         let det_key = if grouped { self.det_keys[i] } else { 0 };
         let t = &self.tracks;
+        let oriented = self.plan.geometry == Geometry::Oriented;
+        let det_box_oriented = if oriented {
+            let b = &self.dets.oriented_boxes;
+            [b.cx[i], b.cy[i], b.w[i], b.h[i], b.angle[i]]
+        } else {
+            [0.0; 5]
+        };
+        let det_box = if oriented {
+            [0.0; 4]
+        } else {
+            let b = &self.dets.boxes;
+            [b.x1[i], b.y1[i], b.x2[i], b.y2[i]]
+        };
         for row in 0..t.len() {
             if t.state()[row] == TrackState::Lost {
                 continue;
@@ -1136,8 +1279,14 @@ impl Engine {
             let cy = t.cy().pos[row];
             let w = t.w().pos[row];
             let h = t.h().pos[row];
-            let track_box = [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h];
-            if iou(track_box, det_box) > max_iou {
+            let overlap = if oriented {
+                let angle = t.angle().expect("oriented tracks have an angle").pos[row];
+                oriented_iou([cx, cy, w, h, angle], det_box_oriented)
+            } else {
+                let track_box = [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h];
+                iou(track_box, det_box)
+            };
+            if overlap > max_iou {
                 return true;
             }
         }
@@ -1158,11 +1307,23 @@ impl Engine {
         out.ids.extend(shown.clone().map(|i| t.id()[i]));
         let (cx, cy) = (&t.cx().pos, &t.cy().pos);
         let (w, h) = (&t.w().pos, &t.h().pos);
-        out.boxes.extend(shown.clone().map(|i| {
-            let (x1, x2) = edges(cx[i], w[i]);
-            let (y1, y2) = edges(cy[i], h[i]);
-            [x1, y1, x2, y2]
-        }));
+        match self.plan.geometry {
+            Geometry::AxisAligned => {
+                out.boxes.extend(shown.clone().map(|i| {
+                    let (x1, x2) = edges(cx[i], w[i]);
+                    let (y1, y2) = edges(cy[i], h[i]);
+                    [x1, y1, x2, y2]
+                }));
+            }
+            Geometry::Oriented => {
+                let angle = &t.angle().expect("oriented tracks have an angle").pos;
+                out.oriented_boxes.extend(
+                    shown
+                        .clone()
+                        .map(|i| [cx[i], cy[i], w[i], h[i], normalize_angle(angle[i])]),
+                );
+            }
+        }
         out.scores.extend(shown.clone().map(|i| t.score()[i]));
         out.class_ids.extend(shown.clone().map(|i| t.class_id()[i]));
         out.det_index
@@ -1220,6 +1381,54 @@ fn all_usable(tracks: &Tracks, boxes: &Boxes) -> bool {
                     .iter()
                     .all(|v| within(v, f32::MAX))
             })
+}
+
+/// Whether every oriented track is usable, tested a whole array at a time.
+#[allow(clippy::needless_bitwise_bool)]
+fn all_usable_oriented(tracks: &Tracks, boxes: &OrientedBoxes) -> bool {
+    let within =
+        |values: &[f32], limit: f32| values.iter().fold(true, |all, &v| all & (v.abs() <= limit));
+    let coords = [
+        tracks.cx(),
+        tracks.cy(),
+        tracks.w(),
+        tracks.h(),
+        tracks.angle().expect("oriented tracks have an angle"),
+    ];
+    [&boxes.x1, &boxes.y1, &boxes.x2, &boxes.y2]
+        .iter()
+        .all(|edge| within(edge, LARGEST_COORDINATE))
+        && coords.iter().all(|c| {
+            [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv]
+                .iter()
+                .all(|v| within(v, f32::MAX))
+        })
+}
+
+/// An oriented predicted track is kept only if its filter is finite and its box is
+/// within the range that detections may have.
+fn usable_oriented(t: &Tracks, row: usize) -> bool {
+    let coords = [
+        t.cx(),
+        t.cy(),
+        t.w(),
+        t.h(),
+        t.angle().expect("oriented tracks have an angle"),
+    ];
+    let finite = coords.iter().all(|c| {
+        [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv]
+            .iter()
+            .all(|v| v[row].is_finite())
+    });
+    let [cx, cy, w, h] = [t.cx(), t.cy(), t.w(), t.h()].map(|c| c.pos[row]);
+    let angle = normalize_angle(t.angle().expect("oriented tracks have an angle").pos[row]);
+    let half = aabb_half_extents(w, h, angle);
+    let near = |center: f32, size: f32| {
+        [center - size, center + size]
+            .iter()
+            .all(|edge| edge.abs() <= LARGEST_COORDINATE)
+    };
+    finite && near(cx, half[0]) && near(cy, half[1])
 }
 
 /// A predicted track is kept only if its filter is finite and its box is within

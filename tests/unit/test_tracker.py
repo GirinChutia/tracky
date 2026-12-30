@@ -355,6 +355,7 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "new_track": 0.8,
         "strong_per_tenfold": 0.0,
         "new_track_per_tenfold": 0.0,
+        "geometry": 0,
         "motion": (0, [1.0, 2.0, 3.0, 4.0, 5.0]),
         "replay_gaps": False,
         "stages": [

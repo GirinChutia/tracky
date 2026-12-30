@@ -6,32 +6,41 @@ use tracky_core::appearance::{
     floor_raises,
 };
 use tracky_core::assignment::Assigner;
-use tracky_core::boxes::{Boxes, BoxesRef};
+use tracky_core::boxes::{Boxes, BoxesRef, OrientedBoxes, OrientedBoxesRef};
 use tracky_core::candidates::Candidates;
 use tracky_core::filter::Noise;
+use tracky_core::oriented::{OrientedOverlapScratch, oriented_iou_candidates};
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::pairs::{
-    DirectionScratch, add_confidence, add_direction, add_mahalanobis, add_shape, bbsi,
+    DirectionScratch, add_confidence, add_direction, add_direction_oriented, add_mahalanobis,
+    add_mahalanobis_oriented, add_shape, add_shape_oriented, bbsi, bbsi_oriented,
     multiply_height_overlap,
 };
 use tracky_core::tracks::{TrackState, Tracks};
 
 use crate::custom::{CustomDetections, CustomFactor, CustomPairs, CustomTracks};
 use crate::error::Error;
-use crate::plan::{CompiledStage, Factor, FadeMode, Measure};
+use crate::plan::{CompiledStage, Factor, FadeMode, Geometry, Measure};
 
 /// What the stages of one frame read.
 #[derive(Clone, Copy)]
 pub(crate) struct Sides<'a> {
     pub(crate) tracks: &'a Tracks,
+    pub(crate) geometry: Geometry,
     /// Predicted box of each track.
     pub(crate) track_boxes: BoxesRef<'a>,
+    /// Predicted oriented box of each track, when geometry is oriented.
+    pub(crate) track_oriented: Option<OrientedBoxesRef<'a>>,
     /// Last observed box of each track, only filled if some stage reads it.
     pub(crate) last_boxes: BoxesRef<'a>,
+    /// Last observed oriented box of each track, when geometry is oriented.
+    pub(crate) last_oriented: Option<OrientedBoxesRef<'a>>,
     pub(crate) track_class: &'a [i32],
     /// Class-group key of each track, when class groups are set.
     pub(crate) track_class_keys: Option<&'a [u64]>,
     pub(crate) det_boxes: BoxesRef<'a>,
+    /// Oriented detection boxes, when geometry is oriented.
+    pub(crate) det_oriented: Option<OrientedBoxesRef<'a>>,
     pub(crate) det_score: &'a [f32],
     pub(crate) det_class: &'a [i32],
     /// Class-group key of each detection, when class groups are set.
@@ -60,6 +69,18 @@ impl<'a> Sides<'a> {
             _ => self.track_boxes,
         }
     }
+
+    /// The oriented box of each track that `measure` compares detections with.
+    fn track_side_oriented(&self, measure: Measure) -> OrientedBoxesRef<'a> {
+        match measure {
+            Measure::Iou {
+                last_seen: true, ..
+            } => self.last_oriented.expect("oriented sides have last boxes"),
+            _ => self
+                .track_oriented
+                .expect("oriented sides have track boxes"),
+        }
+    }
 }
 
 /// Buffers of the match stages.
@@ -68,6 +89,7 @@ pub(crate) struct Matcher {
     tracks: Subset,
     dets: Subset,
     overlap: OverlapScratch,
+    oriented_overlap: OrientedOverlapScratch,
     candidates: Candidates,
     direction: DirectionScratch,
     /// Vectors of the stage's tracks and detections, copied in its order.
@@ -90,6 +112,7 @@ struct Subset {
     /// Position of each member in the full arrays.
     index: Vec<u32>,
     boxes: Boxes,
+    oriented_boxes: OrientedBoxes,
     /// Classes, only filled when they are checked.
     class_id: Vec<i32>,
     /// Class-group keys, only filled when classes are checked with groups.
@@ -128,6 +151,31 @@ impl Subset {
         gather(boxes.y1, &self.index, &mut self.boxes.y1);
         gather(boxes.x2, &self.index, &mut self.boxes.x2);
         gather(boxes.y2, &self.index, &mut self.boxes.y2);
+        Take::Some
+    }
+
+    /// Find the members with a bit of `mask` set and gather their oriented boxes.
+    fn select_oriented(&mut self, bits: &[u8], mask: u8, boxes: OrientedBoxesRef<'_>) -> Take {
+        let count: usize = bits.iter().map(|&b| usize::from(b & mask != 0)).sum();
+        if count == 0 {
+            return Take::None;
+        }
+        if count == bits.len() {
+            return Take::All;
+        }
+        self.index.clear();
+        self.index
+            .extend((0..bits.len() as u32).filter(|&i| bits[i as usize] & mask != 0));
+        let subset = &mut self.oriented_boxes;
+        gather(boxes.cx, &self.index, &mut subset.cx);
+        gather(boxes.cy, &self.index, &mut subset.cy);
+        gather(boxes.w, &self.index, &mut subset.w);
+        gather(boxes.h, &self.index, &mut subset.h);
+        gather(boxes.angle, &self.index, &mut subset.angle);
+        gather(boxes.x1, &self.index, &mut subset.x1);
+        gather(boxes.y1, &self.index, &mut subset.y1);
+        gather(boxes.x2, &self.index, &mut subset.x2);
+        gather(boxes.y2, &self.index, &mut subset.y2);
         Take::Some
     }
 }
@@ -303,40 +351,78 @@ impl Matcher {
         cols: &mut Vec<u32>,
         mut custom: Option<&'custom mut (dyn CustomFactor + 'object)>,
     ) -> Result<(), Error> {
+        let oriented = sides.geometry == Geometry::Oriented;
         let source = sides.track_side(stage.measure);
-        let take_tracks = self.tracks.select(track_bits, stage.tracks, source);
+        let source_oriented = oriented.then(|| sides.track_side_oriented(stage.measure));
+        let take_tracks = match source_oriented {
+            Some(boxes) => self.tracks.select_oriented(track_bits, stage.tracks, boxes),
+            None => self.tracks.select(track_bits, stage.tracks, source),
+        };
         if take_tracks == Take::None {
             return Ok(());
         }
-        let take_dets = self.dets.select(det_bits, stage.dets, sides.det_boxes);
+        let take_dets = match sides.det_oriented {
+            Some(boxes) if oriented => self.dets.select_oriented(det_bits, stage.dets, boxes),
+            _ => self.dets.select(det_bits, stage.dets, sides.det_boxes),
+        };
         if take_dets == Take::None {
             return Ok(());
         }
         let all_tracks = take_tracks == Take::All;
         let all_dets = take_dets == Take::All;
-        let track_boxes = if all_tracks {
-            source
-        } else {
-            self.tracks.boxes.as_ref()
+        let track_oriented = oriented.then(|| {
+            if all_tracks {
+                source_oriented.expect("oriented source")
+            } else {
+                self.tracks.oriented_boxes.as_ref()
+            }
+        });
+        let det_oriented = oriented.then(|| {
+            if all_dets {
+                sides.det_oriented.expect("oriented detections")
+            } else {
+                self.dets.oriented_boxes.as_ref()
+            }
+        });
+        let track_boxes = match track_oriented {
+            Some(boxes) => oriented_aabb(boxes),
+            None if all_tracks => source,
+            None => self.tracks.boxes.as_ref(),
         };
-        let det_boxes = if all_dets {
-            sides.det_boxes
-        } else {
-            self.dets.boxes.as_ref()
+        let det_boxes = match det_oriented {
+            Some(boxes) => oriented_aabb(boxes),
+            None if all_dets => sides.det_boxes,
+            None => self.dets.boxes.as_ref(),
         };
-        let replaced = find_candidates(
-            stage.measure,
-            min,
-            sides,
-            &self.tracks.index,
-            &self.dets.index,
-            all_tracks,
-            all_dets,
-            track_boxes,
-            det_boxes,
-            &mut self.overlap,
-            &mut self.candidates,
-        );
+        let replaced = if oriented {
+            find_candidates_oriented(
+                stage.measure,
+                min,
+                sides,
+                &self.tracks.index,
+                &self.dets.index,
+                all_tracks,
+                all_dets,
+                track_oriented.expect("oriented track boxes"),
+                det_oriented.expect("oriented detection boxes"),
+                &mut self.oriented_overlap,
+                &mut self.candidates,
+            )
+        } else {
+            find_candidates(
+                stage.measure,
+                min,
+                sides,
+                &self.tracks.index,
+                &self.dets.index,
+                all_tracks,
+                all_dets,
+                track_boxes,
+                det_boxes,
+                &mut self.overlap,
+                &mut self.candidates,
+            )
+        };
 
         for &factor in &stage.factors {
             match factor {
@@ -426,12 +512,14 @@ impl Matcher {
                     let tracks = CustomTracks {
                         ids: track_ids,
                         boxes: track_boxes,
+                        oriented_boxes: track_oriented,
                         scores: track_scores,
                         class_ids: track_classes,
                         states: &self.tracks.states,
                     };
                     let dets = CustomDetections {
                         boxes: det_boxes,
+                        oriented_boxes: det_oriented,
                         scores: det_scores,
                         class_ids: det_classes,
                     };
@@ -507,27 +595,52 @@ impl Matcher {
 
         self.appearance(stage, sides, all_tracks, all_dets, floor_before_fade);
         // Derived again: the appearance step borrows the matcher.
-        let track_boxes = if all_tracks {
-            source
-        } else {
-            self.tracks.boxes.as_ref()
+        let track_oriented = oriented.then(|| {
+            if all_tracks {
+                source_oriented.expect("oriented source")
+            } else {
+                self.tracks.oriented_boxes.as_ref()
+            }
+        });
+        let det_oriented = oriented.then(|| {
+            if all_dets {
+                sides.det_oriented.expect("oriented detections")
+            } else {
+                self.dets.oriented_boxes.as_ref()
+            }
+        });
+        let track_boxes = match track_oriented {
+            Some(boxes) => oriented_aabb(boxes),
+            None if all_tracks => source,
+            None => self.tracks.boxes.as_ref(),
         };
-        let det_boxes = if all_dets {
-            sides.det_boxes
-        } else {
-            self.dets.boxes.as_ref()
+        let det_boxes = match det_oriented {
+            Some(boxes) => oriented_aabb(boxes),
+            None if all_dets => sides.det_boxes,
+            None => self.dets.boxes.as_ref(),
         };
 
         // Only now: the penalty changes the values of the allowed pairs, never which pairs are allowed.
         if let Some(direction) = stage.prefer {
-            add_direction(
-                sides.tracks,
-                (!all_tracks).then_some(&self.tracks.index[..]),
-                det_boxes,
-                direction,
-                &mut self.direction,
-                &mut self.candidates,
-            );
+            if oriented {
+                add_direction_oriented(
+                    sides.tracks,
+                    (!all_tracks).then_some(&self.tracks.index[..]),
+                    det_oriented.expect("oriented detection boxes"),
+                    direction,
+                    &mut self.direction,
+                    &mut self.candidates,
+                );
+            } else {
+                add_direction(
+                    sides.tracks,
+                    (!all_tracks).then_some(&self.tracks.index[..]),
+                    det_boxes,
+                    direction,
+                    &mut self.direction,
+                    &mut self.candidates,
+                );
+            }
         }
         if let Some(confidence) = stage.confidence {
             add_confidence(
@@ -540,18 +653,39 @@ impl Matcher {
             );
         }
         if let Some(shape) = stage.shape {
-            add_shape(track_boxes, det_boxes, shape.weight, &mut self.candidates);
+            if oriented {
+                add_shape_oriented(
+                    track_oriented.expect("oriented track boxes"),
+                    det_oriented.expect("oriented detection boxes"),
+                    shape.weight,
+                    &mut self.candidates,
+                );
+            } else {
+                add_shape(track_boxes, det_boxes, shape.weight, &mut self.candidates);
+            }
         }
         if let Some(mahalanobis) = stage.mahalanobis {
-            add_mahalanobis(
-                sides.tracks,
-                sides.track_boxes,
-                (!all_tracks).then_some(&self.tracks.index[..]),
-                det_boxes,
-                sides.noise.r,
-                mahalanobis.weight,
-                &mut self.candidates,
-            );
+            if oriented {
+                add_mahalanobis_oriented(
+                    sides.tracks,
+                    sides.track_oriented.expect("oriented predicted boxes"),
+                    (!all_tracks).then_some(&self.tracks.index[..]),
+                    det_oriented.expect("oriented detection boxes"),
+                    sides.noise.r,
+                    mahalanobis.weight,
+                    &mut self.candidates,
+                );
+            } else {
+                add_mahalanobis(
+                    sides.tracks,
+                    sides.track_boxes,
+                    (!all_tracks).then_some(&self.tracks.index[..]),
+                    det_boxes,
+                    sides.noise.r,
+                    mahalanobis.weight,
+                    &mut self.candidates,
+                );
+            }
         }
 
         self.assigner.solve(&self.candidates, &mut self.pairs);
@@ -572,6 +706,63 @@ impl Matcher {
             cols.push(col);
         }
         Ok(())
+    }
+}
+
+/// The cached axis-aligned bounds of borrowed oriented boxes.
+fn oriented_aabb(boxes: OrientedBoxesRef<'_>) -> BoxesRef<'_> {
+    BoxesRef {
+        x1: boxes.x1,
+        y1: boxes.y1,
+        x2: boxes.x2,
+        y2: boxes.y2,
+    }
+}
+
+/// Oriented counterpart of [`find_candidates`].
+#[allow(clippy::too_many_arguments)]
+fn find_candidates_oriented(
+    measure: Measure,
+    min: f32,
+    sides: &Sides<'_>,
+    track_index: &[u32],
+    det_index: &[u32],
+    all_tracks: bool,
+    all_dets: bool,
+    track_boxes: OrientedBoxesRef<'_>,
+    det_boxes: OrientedBoxesRef<'_>,
+    overlap: &mut OrientedOverlapScratch,
+    out: &mut Candidates,
+) -> bool {
+    match measure {
+        Measure::Appearance => {
+            appearance_candidates(
+                &sides.track_vectors,
+                (!all_tracks).then_some(track_index),
+                sides.det_vectors,
+                (!all_dets).then_some(det_index),
+                min,
+                out,
+            );
+            false
+        }
+        Measure::Iou { buffer, .. } => {
+            oriented_iou_candidates(
+                track_boxes,
+                det_boxes,
+                min,
+                buffer,
+                Gating::Auto,
+                overlap,
+                out,
+            );
+            false
+        }
+        Measure::Bbsi => {
+            oriented_iou_candidates(track_boxes, det_boxes, 0.0, 0.0, Gating::Auto, overlap, out);
+            bbsi_oriented(track_boxes, det_boxes, out);
+            true
+        }
     }
 }
 

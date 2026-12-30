@@ -19,6 +19,7 @@ from tracky.config import (
     ConstantVelocity,
     Custom,
     Direction,
+    Geometry,
     IoU,
     Mahalanobis,
     Shape,
@@ -86,6 +87,7 @@ class Tracker:
         confirm_hits: int = 2,
         max_unseen_s: float = 0.0,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -109,6 +111,7 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -136,6 +139,7 @@ class Tracker:
         appearance_keep: float = 0.9,
         reid: bool = False,
         reid_min_similarity: float = 0.75,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -155,6 +159,7 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -175,6 +180,7 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -198,6 +204,7 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -224,6 +231,7 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -250,6 +258,7 @@ class Tracker:
         appearance_weight: float = 0.75,
         appearance_boost: float = 0.5,
         appearance_keep: float = 0.95,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -274,6 +283,7 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -293,6 +303,7 @@ class Tracker:
         confirm_hits: int = 1,
         max_unseen_s: float = 1.0,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     @overload
@@ -316,6 +327,7 @@ class Tracker:
         edge_margin: float = 0.1,
         edge_unseen_s: float = 0.7,
         same_class: bool = True,
+        geometry: Geometry = "axis_aligned",
     ) -> None: ...
 
     # A Config, or a name only known at run time. No options: with `**options`
@@ -440,11 +452,13 @@ class Tracker:
         so after skipping a bad frame, pass an empty one in its place.
 
         Args:
-            dets: ``[N, 6]``: x1, y1, x2, y2 (pixels), score (0 to 1), class (a
-                whole number).
+            dets: ``[N, 6]`` for an axis-aligned tracker: x1, y1, x2, y2 (pixels),
+                score (0 to 1), class (a whole number). For an oriented tracker,
+                ``[N, 7]``: cx, cy, w, h, angle (radians), score, class.
             timestamp: seconds, later than the previous frame's. Required without
                 ``fps``, not allowed with it.
-            boxes: ``[N, 4]``, instead of ``dets``: x1, y1, x2, y2 in pixels.
+            boxes: instead of ``dets``: ``[N, 4]`` axis-aligned x1, y1, x2, y2, or
+                ``[N, 5]`` oriented cx, cy, w, h, angle.
             scores: ``[N]``, 0 to 1.
             class_ids: ``[N]``, whole numbers. 0 if not given.
             camera: the ``[2, 3]`` matrix ``[[a, b, tx], [c, d, ty]]`` from the frame
@@ -477,11 +491,12 @@ class Tracker:
             )
         matrix = None if camera is None else _camera(camera)
         rounded = None
+        width = 7 if self._config.geometry == "oriented" else 6
         if (
             type(dets) is np.ndarray
             and dets.dtype is _FLOAT32
             and dets.ndim == 2
-            and dets.shape[1] == 6
+            and dets.shape[1] == width
             and dets.flags.aligned
             and boxes is None
             and scores is None
@@ -489,7 +504,7 @@ class Tracker:
         ):
             array = dets
         else:
-            array, rounded = _convert(dets, boxes, scores, class_ids)
+            array, rounded = _convert(dets, boxes, scores, class_ids, self._config.geometry)
         # A missing embedding is reported by the engine, after the detections are checked.
         vectors = None if embeddings is None else _embeddings(embeddings, len(array))
         try:
@@ -838,6 +853,7 @@ def _engine_arguments(
         "new_track": config.scores.new_track,
         "strong_per_tenfold": config.scores.strong_per_tenfold,
         "new_track_per_tenfold": config.scores.new_track_per_tenfold,
+        "geometry": 0 if config.geometry == "axis_aligned" else 1,
         "motion": _motion(config),
         "replay_gaps": isinstance(config.motion, ConstantVelocity) and config.motion.replay_gaps,
         "stages": stages,
@@ -983,38 +999,42 @@ def _convert(
     boxes: npt.ArrayLike | None,
     scores: npt.ArrayLike | None,
     class_ids: npt.ArrayLike | None,
+    geometry: Geometry = "axis_aligned",
 ) -> tuple[npt.NDArray[np.float32], tuple[int, float] | None]:
-    """The input as ``[N, 6]`` float32.
+    """The input as ``[N, 6]`` or ``[N, 7]`` float32, by the box geometry.
 
     A class that float32 would round is never a valid one, but could round to one,
     so it becomes NaN and the engine rejects or drops it. The second result is then
     the first such row and its class.
     """
+    width = 7 if geometry == "oriented" else 6
+    box_columns = width - 2
+    class_column = width - 1
     # Too large for float32 becomes infinite, which the engine rejects.
     with np.errstate(over="ignore"):
         if dets is not None:
             if boxes is not None or scores is not None or class_ids is not None:
                 raise ValueError("pass either dets or boxes=, scores= and class_ids=, not both")
-            given = _shaped("dets", dets, 6)
-            classes = given[:, 5]
+            given = _shaped("dets", dets, width)
+            classes = given[:, class_column]
             array = np.asarray(given, dtype=np.float32)
         else:
             if boxes is None or scores is None:
                 raise ValueError("update() needs dets, or boxes= and scores=")
-            corners = _shaped("boxes", boxes, 4)
+            corners = _shaped("boxes", boxes, box_columns)
             rows = len(corners)
-            array = np.zeros((rows, 6), dtype=np.float32)
-            array[:, :4] = corners
-            array[:, 4] = _column("scores", scores, rows)
-            classes = array[:, 5]
+            array = np.zeros((rows, width), dtype=np.float32)
+            array[:, :box_columns] = corners
+            array[:, width - 2] = _column("scores", scores, rows)
+            classes = array[:, class_column]
             if class_ids is not None:
                 classes = _column("class_ids", class_ids, rows)
-                array[:, 5] = classes
-    changed = (array[:, 5] != classes) & ~np.isnan(array[:, 5])
+                array[:, class_column] = classes
+    changed = (array[:, class_column] != classes) & ~np.isnan(array[:, class_column])
     if not changed.any():
         return array, None
     # A float32 input cannot get here, so this never writes to the caller's array.
     row = int(changed.argmax())
     value = classes[row].item()
-    array[changed, 5] = np.nan
+    array[changed, class_column] = np.nan
     return array, (row, value)

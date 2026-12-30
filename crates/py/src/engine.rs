@@ -8,11 +8,12 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
+use tracky_core::boxes::OrientedBoxesRef;
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, BoxesRef, CameraInput, ClassOverride, Confidence,
     ConstantVelocity, CustomDetections, CustomFactor, CustomPairs, CustomTracks, Direction,
-    EmbeddingInput, Engine, Error, Lifecycle, Mahalanobis, Memory, Motion, Options, Output, Plan,
-    Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
+    EmbeddingInput, Engine, Error, Geometry, Lifecycle, Mahalanobis, Memory, Motion, Options,
+    Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
@@ -316,10 +317,36 @@ fn box_array<'py>(py: Python<'py>, boxes: BoxesRef<'_>) -> PyResult<Bound<'py, P
     Ok(array)
 }
 
+/// Oriented boxes as a contiguous `[N, 5]` float32 array.
+fn oriented_box_array<'py>(
+    py: Python<'py>,
+    boxes: OrientedBoxesRef<'_>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let count = boxes.len();
+    let array = PyArray2::<f32>::zeros(py, [count, 5], false);
+    let mut writable = array.readwrite();
+    let slice = writable.as_slice_mut()?;
+    for i in 0..count {
+        let row = &mut slice[i * 5..i * 5 + 5];
+        row[0] = boxes.cx[i];
+        row[1] = boxes.cy[i];
+        row[2] = boxes.w[i];
+        row[3] = boxes.h[i];
+        row[4] = boxes.angle[i];
+    }
+    drop(writable);
+    Ok(array)
+}
+
+#[allow(clippy::large_types_passed_by_value)]
 fn tracks_view(py: Python<'_>, tracks: CustomTracks<'_>) -> PyResult<Py<PyAny>> {
+    let boxes = match tracks.oriented_boxes {
+        Some(oriented) => oriented_box_array(py, oriented)?,
+        None => box_array(py, tracks.boxes)?,
+    };
     let value = PyCustomTracks {
         ids: PyArray1::from_slice(py, tracks.ids).unbind(),
-        boxes: box_array(py, tracks.boxes)?.unbind(),
+        boxes: boxes.unbind(),
         scores: PyArray1::from_slice(py, tracks.scores).unbind(),
         class_ids: PyArray1::from_slice(py, tracks.class_ids).unbind(),
         states: PyArray1::from_slice(py, tracks.states).unbind(),
@@ -327,9 +354,14 @@ fn tracks_view(py: Python<'_>, tracks: CustomTracks<'_>) -> PyResult<Py<PyAny>> 
     Ok(Py::new(py, value)?.into_any())
 }
 
+#[allow(clippy::large_types_passed_by_value)]
 fn detections_view(py: Python<'_>, dets: CustomDetections<'_>) -> PyResult<Py<PyAny>> {
+    let boxes = match dets.oriented_boxes {
+        Some(oriented) => oriented_box_array(py, oriented)?,
+        None => box_array(py, dets.boxes)?,
+    };
     let value = PyCustomDetections {
-        boxes: box_array(py, dets.boxes)?.unbind(),
+        boxes: boxes.unbind(),
         scores: PyArray1::from_slice(py, dets.scores).unbind(),
         class_ids: PyArray1::from_slice(py, dets.class_ids).unbind(),
     };
@@ -360,6 +392,7 @@ struct PyCustomFactor<'py, 'a> {
 }
 
 impl PyCustomFactor<'_, '_> {
+    #[allow(clippy::large_types_passed_by_value)]
     fn run(
         &self,
         stage: usize,
@@ -411,6 +444,7 @@ impl PyCustomFactor<'_, '_> {
 }
 
 impl CustomFactor for PyCustomFactor<'_, '_> {
+    #[allow(clippy::large_types_passed_by_value)]
     fn evaluate(
         &mut self,
         stage: usize,
@@ -444,6 +478,7 @@ fn build(
     new_track: f32,
     strong_per_tenfold: f32,
     new_track_per_tenfold: f32,
+    geometry: i64,
     motion: (i64, Vec<f32>),
     replay_gaps: bool,
     stages: Vec<StageTuple>,
@@ -471,6 +506,15 @@ fn build(
     let has_custom = stages
         .iter()
         .any(|stage| stage.2.iter().any(|&(kind, _)| kind == 6));
+    let geometry = match geometry {
+        0 => Geometry::AxisAligned,
+        1 => Geometry::Oriented,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown geometry {other}, expected 0 (axis_aligned) or 1 (oriented)"
+            )));
+        }
+    };
     let spec = Spec {
         scores: ScoreLevels {
             strong,
@@ -479,6 +523,7 @@ fn build(
             strong_per_tenfold,
             new_track_per_tenfold,
         },
+        geometry,
         motion: self::motion(motion, replay_gaps)?,
         stages: stages
             .into_iter()
@@ -566,10 +611,10 @@ impl PyEngine {
 impl PyEngine {
     #[new]
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
-        motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
-        edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
-        skip_bad_time, image_size=None, fps=None, appearance=None, per_class=Vec::new(),
-        class_groups=Vec::new(), meta=None, custom=Vec::new()))]
+        geometry=0, motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou,
+        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include,
+        drop_invalid, skip_bad_time, image_size=None, fps=None, appearance=None,
+        per_class=Vec::new(), class_groups=Vec::new(), meta=None, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
         strong: f32,
@@ -577,6 +622,7 @@ impl PyEngine {
         new_track: f32,
         strong_per_tenfold: f32,
         new_track_per_tenfold: f32,
+        geometry: i64,
         motion: (i64, Vec<f32>),
         replay_gaps: bool,
         stages: Vec<StageTuple>,
@@ -611,6 +657,7 @@ impl PyEngine {
             new_track,
             strong_per_tenfold,
             new_track_per_tenfold,
+            geometry,
             motion,
             replay_gaps,
             stages,
@@ -648,9 +695,9 @@ impl PyEngine {
 
     /// Replace the live engine's plan, options and metadata, keeping the tracks.
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
-        motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou, max_tracks,
-        edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include, drop_invalid,
-        skip_bad_time, image_size=None, appearance=None, per_class=Vec::new(),
+        geometry=0, motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou,
+        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include,
+        drop_invalid, skip_bad_time, image_size=None, appearance=None, per_class=Vec::new(),
         class_groups=Vec::new(), meta, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn _reconfigure(
@@ -660,6 +707,7 @@ impl PyEngine {
         new_track: f32,
         strong_per_tenfold: f32,
         new_track_per_tenfold: f32,
+        geometry: i64,
         motion: (i64, Vec<f32>),
         replay_gaps: bool,
         stages: Vec<StageTuple>,
@@ -693,6 +741,7 @@ impl PyEngine {
             new_track,
             strong_per_tenfold,
             new_track_per_tenfold,
+            geometry,
             motion,
             replay_gaps,
             stages,
@@ -739,9 +788,9 @@ impl PyEngine {
         embeddings: Option<PyReadonlyArrayDyn<'py, f32>>,
     ) -> PyResult<OutputTuple<'py>> {
         let shape = dets.shape();
-        if shape.len() != 2 || shape[1] != 6 {
+        if shape.len() != 2 || !matches!(shape[1], 6 | 7) {
             return Err(PyValueError::new_err(format!(
-                "dets must have shape [N, 6], got {shape:?}"
+                "dets must have shape [N, 6] or [N, 7], got {shape:?}"
             )));
         }
         // The engine reads rows in order from aligned memory. NumPy makes such
@@ -764,6 +813,14 @@ impl PyEngine {
             has_custom,
             custom,
         } = &mut *stream;
+        let oriented = engine.geometry() == Geometry::Oriented;
+        let expected = if oriented { 7 } else { 6 };
+        if dets.shape()[1] != expected {
+            return Err(PyValueError::new_err(format!(
+                "dets must have shape [N, {expected}], got {:?}",
+                dets.shape()
+            )));
+        }
         // Counted under the lock, so that every frame gets its own time.
         let time = match (time, self.fps) {
             (Some(time), None) => time,
@@ -837,7 +894,7 @@ impl PyEngine {
         drop(dets);
         let Some(frame) = frame else {
             *count += 1;
-            return arrays(py, &Output::default());
+            return arrays(py, &Output::default(), oriented);
         };
         if *has_custom {
             // A Python callback needs the interpreter lock held.
@@ -853,7 +910,7 @@ impl PyEngine {
                 }
             };
             *count += 1;
-            return arrays(py, out);
+            return arrays(py, out, oriented);
         }
         // The lock is kept for small frames, where taking it back from another thread would
         // cost more than the frame. Large appearance work releases it too.
@@ -867,7 +924,7 @@ impl PyEngine {
             frame.run()
         };
         *count += 1;
-        arrays(py, out)
+        arrays(py, out, oriented)
     }
 
     /// Remove all tracks and forget the time. Ids and stats continue.
@@ -940,12 +997,22 @@ impl PyEngine {
 }
 
 /// New `NumPy` arrays that own a copy of the output.
-fn arrays<'py>(py: Python<'py>, out: &Output) -> PyResult<OutputTuple<'py>> {
-    let boxes = PyArray2::<f32>::zeros(py, [out.boxes.len(), 4], false);
-    boxes
-        .readwrite()
-        .as_slice_mut()?
-        .copy_from_slice(out.boxes.as_flattened());
+fn arrays<'py>(py: Python<'py>, out: &Output, oriented: bool) -> PyResult<OutputTuple<'py>> {
+    let boxes = if oriented {
+        let array = PyArray2::<f32>::zeros(py, [out.oriented_boxes.len(), 5], false);
+        array
+            .readwrite()
+            .as_slice_mut()?
+            .copy_from_slice(out.oriented_boxes.as_flattened());
+        array
+    } else {
+        let array = PyArray2::<f32>::zeros(py, [out.boxes.len(), 4], false);
+        array
+            .readwrite()
+            .as_slice_mut()?
+            .copy_from_slice(out.boxes.as_flattened());
+        array
+    };
     Ok((
         PyArray1::from_slice(py, &out.ids),
         boxes,

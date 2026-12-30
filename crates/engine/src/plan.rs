@@ -81,11 +81,23 @@ pub struct ClassOverride {
     pub new_track_max_iou: Option<f32>,
 }
 
+/// The kind of box a tracker works with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Geometry {
+    /// Axis-aligned boxes `[x1, y1, x2, y2]`.
+    #[default]
+    AxisAligned,
+    /// Oriented boxes `[cx, cy, w, h, angle]`.
+    Oriented,
+}
+
 /// A tracker config as plain data. [`Plan::new`] checks it.
 #[derive(Clone, Debug)]
 pub struct Spec {
     /// Which scores count as strong and weak.
     pub scores: ScoreLevels,
+    /// The kind of box detections and tracks use.
+    pub geometry: Geometry,
     /// How a track is expected to move between frames.
     pub motion: Motion,
     /// Match stages, run in order. At least one.
@@ -313,6 +325,8 @@ pub struct Lifecycle {
 #[allow(clippy::struct_excessive_bools)] // Independent switches.
 pub struct Plan {
     pub(crate) scores: ScoreLevels,
+    /// The kind of box the tracker works with.
+    pub geometry: Geometry,
     pub(crate) motion: CompiledMotion,
     /// Noise of the Kalman filter, all 0 without one.
     pub(crate) noise: Noise,
@@ -657,6 +671,7 @@ impl Plan {
 
         Ok(Self {
             scores: spec.scores,
+            geometry: spec.geometry,
             motion,
             noise,
             stages,

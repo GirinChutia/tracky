@@ -22,8 +22,8 @@ use tracky_core::filter::Noise;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::tracks::{TrackState, Tracks};
 use tracky_engine::{
-    ConstantVelocity, Engine, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage, Term,
-    dets, states,
+    ConstantVelocity, Engine, Geometry, Lifecycle, Motion, Options, Plan, ScoreLevels, Spec, Stage,
+    Term, dets, states,
 };
 
 const SIZES: [usize; 4] = [30, 100, 200, 500];
@@ -67,6 +67,7 @@ fn engine() -> Engine {
             strong_per_tenfold: 0.0,
             new_track_per_tenfold: 0.0,
         },
+        geometry: Geometry::AxisAligned,
         motion: Motion::ConstantVelocity(ConstantVelocity {
             position_noise: 0.35,
             velocity_noise: 0.75,
