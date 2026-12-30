@@ -38,5 +38,5 @@ pub use plan::{
     dets, states,
 };
 pub use pool::{StreamPool, Ticket};
-pub use tracky_core::boxes::BoxesRef;
+pub use tracky_core::boxes::{BoxesRef, OrientedBoxesRef};
 pub use tracky_core::state::{Reader, StateError, Writer};

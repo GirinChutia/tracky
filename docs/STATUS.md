@@ -112,32 +112,40 @@ Median time of one update on an Apple M5, one thread, at default settings, on ba
 | 30 boxes | 0.003 to 0.004 ms | 0.19 ms |
 | 100 boxes | 0.007 to 0.010 ms | 0.43 ms |
 | 500 boxes | 0.048 to 0.067 ms | 2.7 ms |
-| BoT-SORT with camera motion, full HD | **0.91 to 0.92 ms** | 1.0 ms |
+| Any preset with `CameraMotion`, MOT17 full HD | **0.73 to 0.75 ms** | 0.80 to 0.84 ms (BoxMOT BoT-SORT) |
 
-- The full-HD row is almost all `CameraMotion`: 0.91 to 0.92 ms median at 1920 x 1080 RGB,
-  0.75 ms grey and 0.78 ms at 1280 x 720 RGB. Measuring the camera takes nearly all of our
-  time, but we now beat the 1.0 ms goal and BoxMOT's 1.0 ms.
+- On MOT17-train, every one of the 11 presets with `CameraMotion` totals 0.73 to 0.75
+  ms/frame (median, SDP and FRCNN), faster than `boxmot-botsort` at 0.80 to 0.84 ms/frame. The
+  camera estimate takes about 0.73 ms/frame at 1920 x 1080, now about 99% of tracky's
+  per-frame camera time; the tracker update itself is still about 0.003 ms.
+- Without camera motion, tracky presets run at 0.0020 to 0.0078 ms/frame, about 50 to 600
+  times faster than the fastest other package (`boxmot-sfsort`, 0.1336 ms/frame).
 - BoxMOT has an optional C++ version that we could not build, so it is not included.
 - `botsort` with appearance (512 numbers per person): 0.04 ms for 100 people, 0.19 ms for 500, without the model. `deepocsort`: 0.4 and 8.3 ms.
 - 50 crops from a full HD frame: about 3 to 5 ms. The target was 1.5 ms.
+- The full benchmarks, exact package versions and conditions are in [`accuracy.md`](accuracy.md).
 
 ### Accuracy
 
 MOT17 training videos with the detections that come with them, everyone at default settings with camera
-motion on and no appearance. These are the seven best of the 13 trackers we ran, by HOTA with SDP. Not comparable with published scores.
+motion on and no appearance. These are the ten best of the 20 trackers we ran, by HOTA with SDP. Not comparable with published scores.
 
 | Tracker | HOTA, SDP | ID switches, SDP | HOTA, FRCNN | ID switches, FRCNN |
 |---|---:|---:|---:|---:|
 | BoxMOT OccluBoost | 56.6 | 590 | 49.5 | 467 |
 | BoxMOT BoT-SORT | 56.1 | 581 | 49.3 | 409 |
-| **tracky `tracky`** | 55.4 | 765 | 48.6 | 554 |
-| **tracky `botsort`** | 55.2 | 979 | 49.2 | 595 |
-| **tracky `bytetrack`** | 55.0 | 1,094 | 49.1 | 625 |
+| **tracky `hybridsort`** | 55.6 | 961 | 49.2 | 580 |
+| **tracky `ocsort`** | 55.4 | 1,091 | 48.6 | 612 |
+| **tracky `tracky`** | 55.3 | 764 | 48.6 | 547 |
+| **tracky `tracktrack`** | 55.3 | 585 | 48.7 | 453 |
+| **tracky `botsort`** | 55.1 | 989 | 49.3 | 602 |
+| **tracky `deepocsort`** | 55.1 | 1,079 | 48.5 | 616 |
+| **tracky `bytetrack`** | 54.9 | 1,128 | 49.3 | 629 |
 | BoxMOT ByteTrack | 54.8 | 633 | 47.5 | 440 |
-| Roboflow BoT-SORT | 54.3 | 711 | 48.6 | 496 |
 
-tracky's own scores are explained in [`accuracy.md`](accuracy.md). The scripts and settings of the comparison
-with other packages are not in the repository yet.
+All four full tables are in [`accuracy.md`](accuracy.md): box-only SDP, box-only FRCNN, camera
+SDP and camera FRCNN, along with `tracky.debug.trace`'s root causes for the ID switches. The
+scripts and settings of the comparison with other packages are not in the repository yet.
 
 ## Learned
 

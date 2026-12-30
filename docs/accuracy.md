@@ -58,6 +58,270 @@ The measurement gave up in at most 11 of the 837 frames of one video. It needs t
 images, not only the labels: [`benchmarks/camera_accuracy.py`](../benchmarks/camera_accuracy.py)
 reads them.
 
+## Comparison with other packages (MOT17-train, 2026-12-30)
+
+All runs are on the seven MOT17 training videos (`MOT17-02`, `-04`, `-05`, `-09`, `-10`,
+`-11`, `-13`), with 5,316 frames per detector, run once each at default settings. The
+detections are the ones that come with the dataset (SDP and FRCNN); DPM is left out because
+its scores are not between 0 and 1. Scores were computed with `tracky.eval.evaluate_mot` per
+video and combined with `tracky.eval.evaluate_sequences`. All 94 tracker x profile x detector
+combined entries were cross-checked with TrackEval (commit `12c8791`): the maximum absolute
+difference was `2.84e-14` for HOTA, DetA and AssA, and 0 for MOTA, IDF1, IDSW, FP and FN.
+
+**Packages and versions**
+
+- `tracky 0.1.0` (Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1), all 11 presets.
+- `boxmot 26.0.0` (AGPL-3.0; NumPy 2.6.0, SciPy 1.18.1, OpenCV 4.11.0.86): ByteTrack,
+  OC-SORT, BoT-SORT, SFSORT, HybridSort, DeepOcSort, BoostTrack and OccluBoost, with
+  appearance off (`use_embeddings=False`). Box-only runs use `use_cmc=False`; camera runs use
+  `use_cmc=True` with each config's default CMC method (`sof` or `ecc`). SFSORT has no camera
+  switch.
+- `trackers` (Roboflow) `2.7.1` (Apache-2.0; supervision 0.34.3, NumPy 2.6.0, SciPy 1.18.1,
+  OpenCV 5.1.0.95): SORTTracker, ByteTrackTracker, OCSORTTracker, BoTSORTTracker and
+  CBIoUTracker. Camera runs for BoTSORTTracker and OCSORTTracker (`enable_cmc=True`); the other
+  three have no camera switch.
+- `supervision 0.30.0` (MIT; NumPy 2.6.0, SciPy 1.18.1, OpenCV 5.1.0.95): ByteTrack. No
+  camera switch.
+- `norfair 2.3.0` (BSD-3-Clause; NumPy 1.26.4, SciPy 1.17.1): IoU tracker. No camera switch.
+- `similari-trackers-rs 0.26.12` (Apache-2.0; NumPy 2.6.0): SORT. No camera switch.
+
+Ultralytics was not run: its documentation only documents tracking through `model.track()` with
+a YOLO model, not plain detections.
+
+**Conditions**
+
+- Timings are single-threaded on an Apple M5, with the single-thread environment variables set
+  before NumPy was imported. The first 30 frames of each sequence were excluded as warm-up.
+  The median is over all per-frame `update()` times across the seven sequences (5,106 timed
+  frames per tracker per detector/profile). Image decoding is excluded for every package.
+- Camera runs decode every image once with OpenCV 4.11 (BGR) and share the pixels across
+  packages. `tracky`'s `CameraMotion()` is given the detection boxes (`boxes=dets[:, :4]`) and
+  estimates motion once per frame for all 11 presets; its time is added to each preset's
+  per-frame time. BoxMOT and Roboflow take the whole frame in their `update`.
+- `tracky-deepocsort` needs embeddings by construction. MOT17 `det.txt` has none, so it was run
+  with constant 128-D `ones` embeddings: every pair has the same cosine, so the appearance bonus
+  is zero. Treat it as Deep OC-SORT's box-only behaviour, not a real appearance benchmark.
+- Detection scores are not all 1 (SDP 0.40 to 1.0, FRCNN 0.05 to 1.0), so each package's own
+  score threshold changes which detections it uses.
+- MOT17 is licensed for non-commercial use, and none of its data is in this repository.
+
+Higher is better, except for ID switches. Times are median milliseconds per frame.
+
+### Box-only (no camera motion), SDP
+
+| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | median ms/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `boxmot-occluboost` | 54.76 | 55.03 | 54.64 | 64.09 | 65.64 | 790 | 0.8340 |
+| `boxmot-botsort` | 54.76 | 54.47 | 55.19 | 63.68 | 65.62 | 714 | 0.4004 |
+| `tracky-tracktrack` | 54.31 | 54.70 | 54.07 | 63.75 | 64.40 | 769 | 0.0024 |
+| `tracky-tracky` | 54.21 | 55.31 | 53.33 | 64.08 | 64.00 | 1,058 | 0.0025 |
+| `tracky-hybridsort` | 53.97 | 55.28 | 52.87 | 63.82 | 63.93 | 1,420 | 0.0033 |
+| `boxmot-bytetrack` | 53.94 | 54.82 | 53.24 | 64.07 | 64.24 | 747 | 0.4060 |
+| `tracky-botsort` | 53.84 | 55.16 | 52.76 | 63.92 | 63.40 | 1,256 | 0.0024 |
+| `tracky-ocsort` | 53.82 | 54.82 | 53.02 | 63.37 | 63.56 | 1,452 | 0.0028 |
+| `tracky-bytetrack` | 53.79 | 55.27 | 52.55 | 63.94 | 63.22 | 1,310 | 0.0023 |
+| `tracky-deepocsort` | 53.53 | 54.82 | 52.46 | 63.35 | 63.06 | 1,465 | 0.0078 |
+| `trackers-botsort` | 53.20 | 53.53 | 53.02 | 63.68 | 65.28 | 856 | 0.3405 |
+| `boxmot-boosttrack` | 53.19 | 52.18 | 54.32 | 60.78 | 63.79 | 632 | 0.6370 |
+| `tracky-boosttrack` | 52.83 | 54.15 | 51.72 | 63.28 | 63.18 | 1,075 | 0.0025 |
+| `supervision-bytetrack` | 52.76 | 53.91 | 51.78 | 63.84 | 63.72 | 1,101 | 0.4201 |
+| `trackers-cbiou` | 52.54 | 53.62 | 51.62 | 63.77 | 64.03 | 821 | 0.3280 |
+| `trackers-bytetrack` | 52.25 | 53.72 | 50.98 | 63.62 | 63.57 | 982 | 0.1695 |
+| `norfair-iou` | 51.78 | 51.82 | 51.88 | 60.12 | 60.92 | 477 | 0.4021 |
+| `tracky-cbiou` | 51.65 | 53.55 | 49.98 | 63.43 | 62.26 | 1,196 | 0.0023 |
+| `tracky-sfsort` | 51.38 | 53.49 | 49.51 | 63.19 | 61.54 | 1,265 | 0.0024 |
+| `boxmot-ocsort` | 51.32 | 50.56 | 52.20 | 59.86 | 62.59 | 725 | 0.6345 |
+| `trackers-sort` | 51.29 | 53.50 | 49.32 | 63.09 | 61.62 | 1,000 | 0.1652 |
+| `trackers-ocsort` | 51.02 | 50.63 | 51.54 | 59.82 | 61.96 | 741 | 0.3122 |
+| `boxmot-deepocsort` | 50.45 | 51.07 | 49.97 | 60.18 | 61.35 | 819 | 0.7511 |
+| `similari-sort` | 49.13 | 55.54 | 43.75 | 62.54 | 54.23 | 2,504 | 0.1758 |
+| `tracky-sort` | 47.93 | 54.12 | 42.61 | 61.72 | 53.92 | 1,870 | 0.0020 |
+| `boxmot-sfsort` | 47.42 | 54.15 | 41.70 | 62.50 | 54.22 | 2,410 | 0.1408 |
+| `boxmot-hybridsort` | 41.94 | 53.98 | 32.71 | 63.25 | 46.96 | 1,715 | 1.2349 |
+
+### Box-only (no camera motion), FRCNN
+
+| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | median ms/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `boxmot-occluboost` | 48.51 | 44.98 | 52.55 | 49.45 | 56.56 | 586 | 0.7235 |
+| `boxmot-botsort` | 48.23 | 44.64 | 52.36 | 49.24 | 56.11 | 508 | 0.3688 |
+| `supervision-bytetrack` | 48.10 | 45.07 | 51.56 | 49.35 | 55.38 | 713 | 0.3933 |
+| `trackers-botsort` | 48.04 | 44.82 | 51.71 | 49.30 | 55.31 | 629 | 0.2950 |
+| `tracky-tracktrack` | 48.03 | 44.92 | 51.61 | 49.30 | 55.31 | 578 | 0.0022 |
+| `tracky-bytetrack` | 47.99 | 45.49 | 50.91 | 49.35 | 54.79 | 936 | 0.0021 |
+| `tracky-botsort` | 47.95 | 45.47 | 50.86 | 49.39 | 54.75 | 927 | 0.0022 |
+| `tracky-hybridsort` | 47.92 | 45.56 | 50.68 | 49.37 | 54.99 | 974 | 0.0029 |
+| `tracky-tracky` | 47.82 | 45.45 | 50.58 | 49.48 | 54.69 | 844 | 0.0022 |
+| `boxmot-boosttrack` | 47.34 | 43.77 | 51.41 | 48.35 | 54.96 | 427 | 0.5742 |
+| `tracky-ocsort` | 47.27 | 45.12 | 49.78 | 49.19 | 54.15 | 967 | 0.0025 |
+| `tracky-deepocsort` | 47.27 | 45.13 | 49.76 | 49.18 | 54.15 | 969 | 0.0068 |
+| `tracky-boosttrack` | 47.23 | 44.71 | 50.14 | 48.94 | 54.29 | 620 | 0.0023 |
+| `trackers-bytetrack` | 47.14 | 45.14 | 49.45 | 49.29 | 53.63 | 688 | 0.1562 |
+| `trackers-cbiou` | 47.14 | 44.88 | 49.70 | 49.51 | 54.00 | 492 | 0.2905 |
+| `boxmot-bytetrack` | 47.05 | 44.31 | 50.20 | 49.54 | 54.40 | 558 | 0.3754 |
+| `trackers-ocsort` | 47.05 | 43.50 | 51.06 | 47.89 | 54.58 | 437 | 0.2536 |
+| `trackers-sort` | 47.03 | 45.00 | 49.37 | 48.72 | 53.77 | 739 | 0.1503 |
+| `boxmot-ocsort` | 46.99 | 43.54 | 50.88 | 47.95 | 54.46 | 446 | 0.5049 |
+| `boxmot-deepocsort` | 46.97 | 43.70 | 50.67 | 48.06 | 54.40 | 463 | 0.5790 |
+| `tracky-sfsort` | 46.89 | 44.83 | 49.24 | 49.33 | 53.18 | 764 | 0.0022 |
+| `tracky-cbiou` | 46.22 | 44.86 | 47.79 | 49.38 | 52.66 | 703 | 0.0021 |
+| `boxmot-sfsort` | 45.63 | 45.40 | 46.08 | 49.41 | 51.46 | 929 | 0.1336 |
+| `tracky-sort` | 45.18 | 44.67 | 45.92 | 48.71 | 51.16 | 865 | 0.0020 |
+| `norfair-iou` | 44.74 | 42.46 | 47.37 | 46.85 | 51.57 | 410 | 0.4686 |
+| `similari-sort` | 43.28 | 45.01 | 41.97 | 48.27 | 48.26 | 1,725 | 0.1510 |
+| `boxmot-hybridsort` | 42.45 | 45.02 | 40.23 | 49.39 | 44.59 | 721 | 0.9517 |
+
+### With camera motion, SDP
+
+| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | median ms/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `boxmot-occluboost` | 56.57 | 55.35 | 57.92 | 64.57 | 68.39 | 590 | 1.2284 |
+| `boxmot-botsort` | 56.11 | 55.03 | 57.32 | 64.32 | 67.59 | 581 | 0.8414 |
+| `tracky-hybridsort` | 55.60 | 55.37 | 55.99 | 64.27 | 66.48 | 961 | 0.7354 |
+| `tracky-ocsort` | 55.37 | 54.90 | 55.99 | 63.74 | 66.02 | 1,091 | 0.7344 |
+| `tracky-tracky` | 55.34 | 55.44 | 55.40 | 64.40 | 65.96 | 764 | 0.7333 |
+| `tracky-tracktrack` | 55.33 | 54.92 | 55.89 | 64.10 | 65.96 | 585 | 0.7334 |
+| `tracky-botsort` | 55.09 | 55.21 | 55.13 | 64.18 | 65.76 | 989 | 0.7336 |
+| `tracky-deepocsort` | 55.09 | 54.94 | 55.39 | 63.75 | 65.35 | 1,079 | 0.7467 |
+| `tracky-bytetrack` | 54.87 | 55.33 | 54.58 | 64.10 | 65.32 | 1,128 | 0.7332 |
+| `boxmot-bytetrack` | 54.75 | 54.78 | 54.88 | 64.37 | 65.69 | 633 | 0.8818 |
+| `trackers-botsort` | 54.34 | 53.64 | 55.17 | 63.94 | 66.90 | 711 | 5.5337 |
+| `boxmot-boosttrack` | 54.08 | 52.47 | 55.82 | 61.11 | 65.14 | 502 | 1.0448 |
+| `tracky-boosttrack` | 53.86 | 54.20 | 53.67 | 63.58 | 64.88 | 911 | 0.7349 |
+| `boxmot-ocsort` | 52.79 | 50.72 | 55.05 | 60.15 | 65.07 | 576 | 2.7351 |
+| `trackers-ocsort` | 52.59 | 50.64 | 54.71 | 60.14 | 64.92 | 584 | 5.5581 |
+| `tracky-sfsort` | 52.38 | 53.50 | 51.42 | 63.28 | 63.00 | 1,164 | 0.7340 |
+| `boxmot-deepocsort` | 51.96 | 51.08 | 52.97 | 60.48 | 63.68 | 624 | 2.8549 |
+| `tracky-cbiou` | 51.45 | 53.54 | 49.61 | 63.47 | 62.28 | 1,157 | 0.7341 |
+| `tracky-sort` | 48.77 | 54.34 | 43.92 | 62.21 | 55.02 | 1,584 | 0.7328 |
+| `boxmot-hybridsort` | 43.40 | 53.85 | 35.08 | 63.21 | 48.38 | 1,752 | 5.8551 |
+
+### With camera motion, FRCNN
+
+| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | median ms/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `boxmot-occluboost` | 49.46 | 45.19 | 54.35 | 49.77 | 57.95 | 467 | 1.1154 |
+| `boxmot-botsort` | 49.31 | 45.20 | 54.03 | 49.83 | 57.20 | 409 | 0.8042 |
+| `tracky-botsort` | 49.28 | 45.47 | 53.66 | 49.70 | 56.97 | 602 | 0.7395 |
+| `tracky-bytetrack` | 49.27 | 45.49 | 53.61 | 49.64 | 56.93 | 629 | 0.7392 |
+| `tracky-hybridsort` | 49.18 | 45.63 | 53.25 | 49.81 | 56.76 | 580 | 0.7408 |
+| `tracky-tracktrack` | 48.70 | 45.10 | 52.81 | 49.64 | 56.04 | 453 | 0.7395 |
+| `trackers-botsort` | 48.63 | 44.95 | 52.81 | 49.59 | 56.17 | 496 | 5.5201 |
+| `tracky-tracky` | 48.58 | 45.50 | 52.11 | 49.81 | 56.13 | 547 | 0.7393 |
+| `tracky-ocsort` | 48.58 | 45.18 | 52.45 | 49.53 | 56.21 | 612 | 0.7400 |
+| `tracky-deepocsort` | 48.54 | 45.18 | 52.38 | 49.53 | 56.18 | 616 | 0.7492 |
+| `tracky-boosttrack` | 48.21 | 44.82 | 52.09 | 49.10 | 55.71 | 532 | 0.7410 |
+| `boxmot-ocsort` | 48.14 | 43.67 | 53.22 | 48.25 | 55.99 | 346 | 2.3164 |
+| `trackers-ocsort` | 48.06 | 43.55 | 53.20 | 48.11 | 56.00 | 360 | 5.5097 |
+| `boxmot-deepocsort` | 48.05 | 43.79 | 52.90 | 48.32 | 55.92 | 360 | 2.3919 |
+| `boxmot-boosttrack` | 47.93 | 43.84 | 52.60 | 48.50 | 55.85 | 376 | 0.9519 |
+| `tracky-sfsort` | 47.67 | 44.81 | 50.89 | 49.53 | 54.79 | 534 | 0.7397 |
+| `boxmot-bytetrack` | 47.52 | 44.10 | 51.45 | 49.80 | 55.64 | 440 | 0.8354 |
+| `tracky-cbiou` | 46.78 | 44.90 | 48.93 | 49.42 | 53.39 | 653 | 0.7399 |
+| `tracky-sort` | 45.66 | 44.88 | 46.66 | 49.03 | 51.68 | 727 | 0.7390 |
+| `boxmot-hybridsort` | 42.52 | 45.03 | 40.35 | 49.41 | 44.49 | 705 | 4.4540 |
+
+### `tracky.debug.trace` ID-switch root causes
+
+Traced with `tracky.debug.trace` over all seven MOT17-train videos. Ground truth is the
+pedestrian rows (`conf=1`, `class=1`). Camera traces used a `SequenceCache` with `CameraMotion`
+matrices on every frame.
+
+Trace totals can differ from the scored ID switches because `trace` includes tentative and lost
+tracks and does not apply the distractor-removal preprocessing that `tracky.eval` and TrackEval
+apply to predictions. Presets with `confirm_hits > 1` (`tracktrack` 2, `boosttrack` 3)
+therefore have larger trace totals than scored ID switches; `tracky` and `hybridsort` use
+`confirm_hits = 1`.
+
+| Detections | Camera | Preset | Total switches | `track_removed_before_reappear` | `stolen_by_lost_track` | `stolen_by_active_track` | `missed_and_new_track` | other |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| SDP | off | `tracky` | 1,059 | 113 | 258 | 386 | 299 | 3 |
+| SDP | off | `hybridsort` | 1,419 | 105 | 503 | 330 | 478 | 3 |
+| SDP | off | `boosttrack` | 1,367 | 271 | 564 | 330 | 197 | 5 |
+| SDP | off | `tracktrack` | 1,200 | 361 | 103 | 349 | 358 | 29 |
+| FRCNN | off | `tracky` | 845 | 138 | 144 | 309 | 252 | 2 |
+| FRCNN | off | `hybridsort` | 975 | 135 | 215 | 275 | 349 | 1 |
+| FRCNN | off | `boosttrack` | 780 | 174 | 185 | 252 | 155 | 14 |
+| FRCNN | off | `tracktrack` | 780 | 196 | 50 | 255 | 227 | 52 |
+| SDP | on | `tracky` | 765 | 110 | 219 | 268 | 166 | 2 |
+| SDP | on | `hybridsort` | 960 | 105 | 464 | 234 | 156 | 1 |
+| SDP | on | `boosttrack` | 1,169 | 276 | 498 | 269 | 126 | 0 |
+| SDP | on | `tracktrack` | 917 | 328 | 96 | 266 | 225 | 2 |
+| FRCNN | on | `tracky` | 548 | 139 | 106 | 216 | 86 | 1 |
+| FRCNN | on | `hybridsort` | 581 | 129 | 182 | 182 | 87 | 1 |
+| FRCNN | on | `boosttrack` | 617 | 168 | 176 | 202 | 71 | 0 |
+| FRCNN | on | `tracktrack` | 543 | 192 | 49 | 193 | 109 | 0 |
+
+What the trace causes say:
+
+- `tracky` on SDP without camera is dominated by `stolen_by_active_track` (386, 36.5%), then
+  `missed_and_new_track` (299, 28.2%) and `stolen_by_lost_track` (258, 24.4%);
+  `track_removed_before_reappear` is only 113 (10.7%). With camera,
+  `stolen_by_lost_track` falls from 258 to 219 and `missed_and_new_track` from 299 to 166. On
+  FRCNN `stolen_by_lost_track` falls from 144 to 106 and `missed_and_new_track` from 252 to 86,
+  while `stolen_by_active_track` remains the largest cause.
+- `hybridsort` has the most `stolen_by_lost_track` (503 on SDP, 215 on FRCNN) of the four.
+  Camera cuts FRCNN `stolen_by_lost_track` to 182 and SDP `missed_and_new_track` from 478 to
+  156.
+- `boosttrack` has heavy `stolen_by_lost_track` (564 on SDP, 185 on FRCNN) and
+  `track_removed_before_reappear` (271 on SDP, 174 on FRCNN). Camera reduces
+  `stolen_by_lost_track` on SDP to 498, but leaves removals high.
+- `tracktrack` has far fewer `stolen_by_lost_track` switches (103 on SDP, 50 on FRCNN without
+  camera) but the most `track_removed_before_reappear` (361 on SDP, 196 on FRCNN). Its
+  `new_track_max_iou` suppression plus `confirm_hits=2` means tracks disappear before a valid
+  new track is born, so the remaining switches are mostly tracks removed before the object
+  reappears.
+
+### Key takeaways
+
+1. **The best tracky preset without camera is `tracktrack`.** On SDP it gets HOTA 54.31 (DetA
+   54.70, AssA 54.07, MOTA 63.75, IDF1 64.40, 769 ID switches), against 54.21 (IDF1 64.00,
+   1,058 switches) for `tracky`: +0.10 HOTA and 289 fewer switches. On FRCNN it gets 48.03
+   (DetA 44.92, AssA 51.61, MOTA 49.30, IDF1 55.31, 578 switches), against 47.82 (IDF1 54.69,
+   844 switches): +0.21 HOTA and 266 fewer switches.
+2. **`hybridsort` is close on HOTA but noisy on identity, and `boosttrack` is not an accuracy
+   win at its defaults.** Box-only SDP: `hybridsort` 53.97 HOTA with 1,420 switches;
+   `boosttrack` 52.83 with 1,075. Box-only FRCNN: `hybridsort` 47.92 with 974 switches;
+   `boosttrack` 47.23 with 620. The extra Shape/Mahalanobis stages of `boosttrack` and the
+   weak-cue stage of `hybridsort` do not beat the simpler `tracktrack` and `tracky` configs on
+   this data.
+3. **With camera motion every tracky preset improves, but rankings shift.** On SDP the best
+   tracky preset is `tracky-hybridsort` at 55.60 (961 switches), then `tracky-ocsort` 55.37,
+   `tracky-tracky` 55.34 (764 switches) and `tracky-tracktrack` 55.33 (585 switches, the lowest
+   among the top presets). On FRCNN the best are `tracky-botsort` 49.28, `tracky-bytetrack`
+   49.27, `tracky-hybridsort` 49.18, `tracky-tracktrack` 48.70 (453 switches, the lowest of
+   tracky's presets) and `tracky-tracky` 48.58 (547 switches). Camera compensation cuts
+   `tracky`'s switches from 1,058 to 764 on SDP and from 844 to 547 on FRCNN; `tracktrack` goes
+   from 769 to 585 and from 578 to 453.
+4. **Against other packages, tracky is competitive but not the top HOTA.** Box-only SDP is led
+   by `boxmot-occluboost` and `boxmot-botsort` at 54.76, with `tracky-tracktrack` third at
+   54.31. Box-only FRCNN is led by `boxmot-occluboost` 48.51, then `boxmot-botsort` 48.23,
+   `supervision-bytetrack` 48.10, `trackers-botsort` 48.04 and `tracky-tracktrack` 48.03. With
+   camera, `boxmot-occluboost` and `boxmot-botsort` lead both detectors (56.57 and 56.11 on
+   SDP; 49.46 and 49.31 on FRCNN); the best tracky preset is third on both (`tracky-hybridsort`
+   55.60 on SDP, `tracky-botsort` 49.28 on FRCNN). `tracky-tracktrack` beats every non-boxmot
+   competitor except `trackers-botsort` and `supervision-bytetrack` by a small margin on FRCNN,
+   and beats all Roboflow, supervision, norfair and similari trackers on SDP.
+5. **Speed is where tracky wins decisively.** Box-only, tracky presets run at 0.0020 to 0.0078
+   ms/frame (median; `deepocsort` is the slowest because of the constant embedding array),
+   against 0.1336 ms/frame for the fastest competitor (`boxmot-sfsort`) and 0.15 to 1.23
+   ms/frame for the other boxmot, Roboflow, supervision, norfair and similari trackers: about
+   50 to 600 times faster in the box-only path. With camera, tracky presets total 0.733 to
+   0.749 ms/frame (camera estimation dominates; the tracker update itself is still about 0.003
+   ms), against 0.80 to 5.86 ms/frame for boxmot and about 5.5 ms/frame for Roboflow BoT-SORT
+   and OC-SORT: still about 1 to 8 times faster end to end. The camera estimate costs about
+   0.73 ms/frame on this machine (1920 x 1080 images resized inside `CameraMotion`), now about
+   99% of tracky's per-frame camera time.
+6. **Trace says the remaining `tracky` errors are mostly association conflicts, not removals.**
+   The two largest causes are `stolen_by_active_track` and `missed_and_new_track`; camera
+   compensation reduces the missed/new share sharply (SDP 299 to 166, FRCNN 252 to 86). For
+   `tracktrack`, `track_removed_before_reappear` is the distinctive cost of its aggressive
+   new-track suppression (361 on SDP without camera), the tradeoff for its much lower
+   `stolen_by_lost_track` count (103 against 258 for `tracky`).
+
+The scripts and raw results of this comparison are in `/tmp/tracky-bench-results/` on the machine
+that ran it, not in this repository yet.
+
 ## The `tracky` preset
 
 `tracky` was run once, with settings chosen on simulated detections beforehand

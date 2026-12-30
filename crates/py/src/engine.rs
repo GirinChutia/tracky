@@ -8,12 +8,12 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
-use tracky_core::boxes::OrientedBoxesRef;
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, BoxesRef, CameraInput, ClassOverride, Confidence,
     ConstantVelocity, CustomDetections, CustomFactor, CustomPairs, CustomTracks, Direction,
     Embedder, EmbeddingInput, Engine, Error, Geometry, Lifecycle, Mahalanobis, Memory, Motion,
-    Options, Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError, Term, Writer,
+    Options, OrientedBoxesRef, Output, Plan, Reader, ScoreLevels, Shape, Spec, Stage, StateError,
+    Term, Writer,
 };
 
 /// Detections plus tracks from which the engine runs without the interpreter
