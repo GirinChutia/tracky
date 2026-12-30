@@ -231,6 +231,9 @@ dependencies = [
 [[package]]
 name = "tracky-eval"
 version = "0.1.0"
+dependencies = [
+ "tracky-core",
+]
 
 [[package]]
 name = "tracky-py"
@@ -241,6 +244,7 @@ dependencies = [
  "tracky-camera",
  "tracky-core",
  "tracky-engine",
+ "tracky-eval",
  "tracky-reid",
 ]
 

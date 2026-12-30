@@ -30,6 +30,7 @@ pyo3.workspace = true
 tracky-camera = { path = "../camera" }
 tracky-core = { path = "../core", optional = true }
 tracky-engine = { path = "../engine" }
+tracky-eval = { path = "../eval" }
 tracky-reid = { path = "../reid" }
 
 [lints]

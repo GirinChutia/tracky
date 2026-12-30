@@ -6,6 +6,26 @@ import numpy.typing as npt
 
 __version__: str
 
+def _eval(
+    gt_ids: list[npt.NDArray[np.int64]],
+    gt_boxes: list[npt.NDArray[np.float64]],
+    pred_ids: list[npt.NDArray[np.int64]],
+    pred_boxes: list[npt.NDArray[np.float64]],
+    geometry: str,
+    iou_threshold: float,
+) -> tuple[list[float], list[int]]: ...
+def _eval_sequences(
+    gt_ids: list[npt.NDArray[np.int64]],
+    gt_boxes: list[npt.NDArray[np.float64]],
+    pred_ids: list[npt.NDArray[np.int64]],
+    pred_boxes: list[npt.NDArray[np.float64]],
+    sequence_lengths: list[int],
+    geometry: str,
+    iou_threshold: float,
+) -> tuple[list[float], list[int]]: ...
+def _eval_mot(
+    gt_path: str, pred_path: str, iou_threshold: float
+) -> tuple[list[float], list[int]]: ...
 def _copy_array(array: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]: ...
 
 class _Engine:

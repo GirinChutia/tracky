@@ -4,6 +4,7 @@
 x1, y1, x2, y2, score, class.
 """
 
+from tracky import eval as _eval
 from tracky import presets
 from tracky._core import __version__
 from tracky.calibrate import calibrate
@@ -38,6 +39,8 @@ from tracky.presets import boosttrack, hybridsort, tracktrack
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
+evaluate = _eval.evaluate
+
 __all__ = [
     "BBSI",
     "Appearance",
@@ -71,6 +74,8 @@ __all__ = [
     "__version__",
     "boosttrack",
     "calibrate",
+    "eval",
+    "evaluate",
     "hybridsort",
     "presets",
     "tracktrack",
