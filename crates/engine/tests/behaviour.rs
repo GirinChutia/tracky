@@ -665,11 +665,11 @@ fn a_plan_refuses_values_that_would_break_the_engine() {
         (|s| s.stages[0].tracks = 8, "stages[0].tracks"),
         (
             |s| s.stages[0].similarity = vec![Term::Score],
-            "exactly one IoU or BBSI, got 0",
+            "exactly one IoU, BBSI or Appearance, got 0",
         ),
         (
             |s| s.stages[0].similarity.push(IOU),
-            "exactly one IoU or BBSI, got 2",
+            "exactly one IoU, BBSI or Appearance, got 2",
         ),
         (
             |s| s.stages[0].similarity = vec![Term::Iou { buffer: -0.1 }],

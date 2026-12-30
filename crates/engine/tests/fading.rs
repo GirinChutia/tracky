@@ -4,7 +4,9 @@
 mod common;
 
 use common::*;
-use tracky_engine::{AppearanceFloor, EmbeddingInput, Error, Memory, Motion, Plan, Spec, dets};
+use tracky_engine::{
+    AppearanceFloor, EmbeddingInput, Error, Memory, Motion, Plan, Spec, Term, dets, states,
+};
 
 /// Changes one value of a spec, for the refusal tests.
 type Breaker = fn(&mut Spec);
@@ -178,6 +180,48 @@ fn a_faded_lost_track_uses_the_appearance_floor_before_fading() {
         );
         assert_eq!(out.det_index, [0]);
     }
+}
+
+#[test]
+fn an_appearance_stage_does_not_fade_lost_tracks() {
+    // Track 1 is lost at t = 0.1 and unseen for 20 s, far past the point where the factor
+    // exp(-20) would drop its appearance similarity below any minimum. The appearance stage
+    // ignores fading, so the look alone revives the track at a place its box never reaches.
+    let mut s = fading(1.0, 0.5);
+    s.stages.push(stage(dets::STRONG, states::LOST, 0.75));
+    s.stages[1].similarity = vec![Term::Appearance];
+    s.memory = Some(Memory {
+        keep: 0.9,
+        by_score: false,
+    });
+    let mut e = engine(&s);
+    let look = [1.0_f32, 0.0];
+    let out = e
+        .update(
+            &flat(&[det(0.0, 0.0, 100.0, 100.0, 0.9)]),
+            0.0,
+            None,
+            Some(EmbeddingInput {
+                dim: 2,
+                values: &look,
+            }),
+        )
+        .unwrap();
+    assert_eq!(out.ids, [1]);
+    e.update(&flat(&[]), 0.1, None, None).unwrap();
+    let out = e
+        .update(
+            &flat(&[det(1000.0, 0.0, 1100.0, 100.0, 0.9)]),
+            20.0,
+            None,
+            Some(EmbeddingInput {
+                dim: 2,
+                values: &look,
+            }),
+        )
+        .unwrap();
+    assert_eq!(out.ids, [1]);
+    assert_eq!(out.det_index, [0]);
 }
 
 #[test]

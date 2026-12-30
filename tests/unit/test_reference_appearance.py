@@ -12,6 +12,7 @@ import pytest
 from numpy.typing import NDArray
 
 from reference.tracker import (
+    APPEARANCE,
     APPEARANCE_BONUS,
     APPEARANCE_FLOOR,
     DIRECTION,
@@ -23,7 +24,12 @@ from reference.tracker import (
 
 
 def make(
-    appearance: tuple[float, bool] | None = (0.9, False), stages: list[Stage] | None = None
+    appearance: tuple[float, bool] | None = (0.9, False),
+    stages: list[Stage] | None = None,
+    *,
+    max_unseen_s: float = 1.0,
+    fade_s: float = 0.0,
+    fade_to: float = 0.5,
 ) -> ReferenceEngine:
     """A reference with one stage that takes every detection and track."""
     # A floor makes the stage use appearance, so the memory exists.
@@ -38,7 +44,7 @@ def make(
         replay_gaps=False,
         stages=stages or [stage],
         confirm_hits=1,
-        max_unseen_s=1.0,
+        max_unseen_s=max_unseen_s,
         max_tracks=10,
         same_class=True,
         include=0,
@@ -47,6 +53,8 @@ def make(
         edge_margin=0.0,
         edge_unseen_s=1.0,
         appearance=appearance,
+        fade_s=fade_s,
+        fade_to=fade_to,
     )
 
 
@@ -248,3 +256,56 @@ def test_direction_comes_after_the_bonus() -> None:
         [(APPEARANCE_BONUS, 0.75, 0.5, 0.0), (DIRECTION, 0.2, 3, 1.0)],
     )
     assert values[0, 0] == pytest.approx(0.5 + 1.25)
+
+
+def test_appearance_product_is_clamped_cosine_and_skips_missing_vectors() -> None:
+    engine = make((0.9, False), stages=[(3, 7, [(APPEARANCE, 0.0)], 0.0, 0.0, [])])
+    assert engine.appearance == (0.9, False)
+    engine.vectors = [unit([1.0, 0.0]), None, unit([-1.0, 0.0]), unit([0.0, 1.0])]
+    engine.tracks = [
+        track_with(list(unit([1.0, 0.0])), observed=True),
+        track_with(None, observed=True),
+        track_with(list(unit([-1.0, 0.0])), observed=True),
+        track_with(list(unit([0.0, 1.0])), observed=True),
+    ]
+    product = engine.product(
+        [0, 1, 2, 3],
+        np.zeros((4, 6)),
+        [0, 1, 2, 3],
+        [(APPEARANCE, 0.0)],
+    )
+    expected = np.zeros((4, 4))
+    expected[0, 0] = 1.0
+    expected[2, 2] = 1.0
+    expected[3, 3] = 1.0
+    assert np.allclose(product, expected)
+
+
+def test_appearance_stage_finds_a_lost_track_by_look_and_uses_memory() -> None:
+    stage = (1, 4, [(APPEARANCE, 0.0)], 0.75, 0.0, [])
+    engine = make((0.9, False), stages=[stage], max_unseen_s=20.0)
+    look = np.array([[1.0, 0.0]], dtype=np.float32)
+    first = np.array([[0.0, 0.0, 100.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    empty = np.zeros((0, 6), dtype=np.float32)
+    far = np.array([[500.0, 0.0, 600.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    assert engine.update(first, 0.0, None, look)[0].tolist() == [1]
+    engine.update(empty, 0.1, None, np.zeros((0, 2), dtype=np.float32))
+    assert engine.update(far, 0.2, None, look)[0].tolist() == [1]
+
+
+def test_reference_does_not_fade_an_appearance_stage() -> None:
+    stage = (1, 4, [(APPEARANCE, 0.0)], 0.75, 0.0, [])
+    engine = make(
+        (0.9, False),
+        stages=[stage],
+        max_unseen_s=20.0,
+        fade_s=1.0,
+        fade_to=0.5,
+    )
+    look = np.array([[1.0, 0.0]], dtype=np.float32)
+    first = np.array([[0.0, 0.0, 100.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    empty = np.zeros((0, 6), dtype=np.float32)
+    far = np.array([[500.0, 0.0, 600.0, 100.0, 0.9, 0.0]], dtype=np.float32)
+    assert engine.update(first, 0.0, None, look)[0].tolist() == [1]
+    engine.update(empty, 0.1, None, np.zeros((0, 2), dtype=np.float32))
+    assert engine.update(far, 20.0, None, look)[0].tolist() == [1]

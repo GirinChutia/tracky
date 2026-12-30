@@ -32,7 +32,7 @@ Include = Sequence[Literal["tentative", "lost"]]
 _FLOAT32 = np.dtype(np.float32)
 _DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
 _STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
-_TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3}
+_TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3, "Appearance": 4}
 _LAST_SEEN_IOU = 2
 # The largest float32 below 1. A higher limit would round to 1, and a similarity is
 # above one exactly if it is above the other.
@@ -125,6 +125,8 @@ class Tracker:
         appearance_distance: float = 0.25,
         appearance_min_iou: float = 0.5,
         appearance_keep: float = 0.9,
+        reid: bool = False,
+        reid_min_similarity: float = 0.75,
     ) -> None: ...
 
     @overload
@@ -364,8 +366,9 @@ class Tracker:
         if embeddings is not None and not self._uses_appearance:
             raise ValueError(
                 "embeddings were given, but this tracker does not use appearance. Leave them "
-                "out, or use botsort(appearance=True), deepocsort, or an AppearanceFloor or "
-                "AppearanceBonus in a Match.prefer"
+                "out, or use botsort(appearance=True), deepocsort, tracky(reid=True), an "
+                "Appearance similarity, or an AppearanceFloor or AppearanceBonus in a "
+                "Match.prefer"
             )
         matrix = None if camera is None else _camera(camera)
         rounded = None

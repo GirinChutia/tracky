@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 __all__ = [
     "BBSI",
+    "Appearance",
     "AppearanceBonus",
     "AppearanceFloor",
     "AppearanceMemory",
@@ -99,6 +100,8 @@ def _instance(name: str, value: object, kind: type) -> None:
 def uses_appearance(config: Config) -> bool:
     """Whether some stage of ``config`` needs embeddings."""
     return any(
+        isinstance(term, Appearance) for stage in config.stages for term in _terms(stage.similarity)
+    ) or any(
         isinstance(preference, AppearanceFloor | AppearanceBonus)
         for stage in config.stages
         for preference in stage.prefer
@@ -163,8 +166,24 @@ class BBSI(Similarity):
 
 
 @dataclass(frozen=True, slots=True)
+class Appearance(Similarity):
+    """Similarity by looks alone: the cosine of the track's memory and the detection.
+
+    A stage with it compares every track and detection of the stage, wherever their boxes
+    are. The cosine is clamped to 0 to 1, and a pair with no vector on either side (a zero
+    embedding row, or a track that has never been matched to a strong embedding) is never
+    allowed. It reads the same `AppearanceMemory` as `AppearanceFloor` and
+    `AppearanceBonus`, and can be multiplied by `Score`. An ``Appearance`` stage cannot also
+    use `AppearanceFloor` or `AppearanceBonus`, since it already matches by appearance.
+    """
+
+
+@dataclass(frozen=True, slots=True)
 class Score(Similarity):
-    """The detection's score, 0 to 1. It is only useful multiplied by an `IoU` or `BBSI`."""
+    """The detection's score, 0 to 1.
+
+    It is only useful multiplied by an `IoU`, `BBSI` or `Appearance`.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,14 +191,16 @@ class Product(Similarity):
     """Several similarity terms multiplied, as made by ``*``."""
 
     terms: tuple[Similarity, ...]
-    """The factors, at least two, each an `IoU`, a `BBSI` or a `Score`. `Score` terms
-    come last, so that the order of multiplication does not matter."""
+    """The factors, at least two, each an `IoU`, a `BBSI`, an `Appearance` or a `Score`.
+    `Score` terms come last, so that the order of multiplication does not matter."""
 
     def __post_init__(self) -> None:
         """Check the values and put the terms in order."""
         for term in self.terms:
-            if not isinstance(term, IoU | BBSI | Score):
-                raise ConfigError(f"a similarity term must be IoU, BBSI or Score, got {term!r}")
+            if not isinstance(term, IoU | BBSI | Appearance | Score):
+                raise ConfigError(
+                    f"a similarity term must be IoU, BBSI, Appearance or Score, got {term!r}"
+                )
         ordered = sorted(self.terms, key=lambda term: isinstance(term, Score))
         object.__setattr__(self, "terms", tuple(ordered))
 
@@ -272,8 +293,9 @@ class Direction:
 class AppearanceMemory:
     """How each track remembers its appearance: one vector, updated from strong matches.
 
-    Only stages that prefer `AppearanceFloor` or `AppearanceBonus` use it. The vector
-    is the embedding that `Tracker.update` takes for each detection, scaled to length 1.
+    Stages with an `Appearance` similarity, or that prefer `AppearanceFloor` or
+    `AppearanceBonus`, use it. The vector is the embedding that `Tracker.update` takes for
+    each detection, scaled to length 1.
     A detection with a zero row has none. Only strong detections are read, so zero rows for
     the others are safe with the presets.
     """
@@ -357,8 +379,8 @@ class Match:
     """Which tracks, by their state when the frame began: one or more of
     ``"tentative"``, ``"confirmed"`` and ``"lost"``. Stored as a tuple in that order."""
     similarity: Similarity = field(default_factory=IoU)
-    """`IoU` or `BBSI`, alone or multiplied by `Score`, with exactly one `IoU` or
-    `BBSI`. 0 to 1."""
+    """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `Score`, with exactly one
+    of them. 0 to 1."""
     min_similarity: float = 0.2
     """A pair must have a similarity above this to match. At least 0, or 1/3 with
     `BBSI`, and below 1."""
@@ -368,7 +390,8 @@ class Match:
     prefer: Sequence[Direction | AppearanceFloor | AppearanceBonus] = ()
     """What to prefer among the allowed pairs: any of one `Direction`, one
     `AppearanceFloor` and one `AppearanceBonus`, in any order. The order they are applied
-    in is fixed. Stored as a tuple."""
+    in is fixed. `AppearanceFloor` and `AppearanceBonus` cannot be used with an
+    `Appearance` similarity. Stored as a tuple."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -385,13 +408,16 @@ class Match:
                 f"each once, got {self.tracks!r}"
             )
         _instance("Match.similarity", self.similarity, Similarity)
-        boxes = [term for term in _terms(self.similarity) if isinstance(term, IoU | BBSI)]
-        if len(boxes) != 1:
+        measures = [
+            term for term in _terms(self.similarity) if isinstance(term, IoU | BBSI | Appearance)
+        ]
+        if len(measures) != 1:
             raise ConfigError(
-                f"Match.similarity needs exactly one IoU or BBSI, got {self.similarity!r}"
+                "Match.similarity needs exactly one IoU, BBSI or Appearance, got "
+                f"{self.similarity!r}"
             )
         minimum = _number("Match.min_similarity", self.min_similarity, 0.0, 1.0, below_high=True)
-        if isinstance(boxes[0], BBSI) and minimum < _MIN_BBSI:
+        if isinstance(measures[0], BBSI) and minimum < _MIN_BBSI:
             raise ConfigError(f"Match.min_similarity must be at least 1/3 with BBSI, got {minimum}")
         step = _number(
             "Match.min_similarity_per_tenfold", self.min_similarity_per_tenfold, -1.0, 1.0
@@ -407,6 +433,14 @@ class Match:
             count = sum(isinstance(preference, kind) for preference in prefer)
             if count > 1:
                 raise ConfigError(f"Match.prefer can hold only one {kind.__name__}, got {count}")
+        if isinstance(measures[0], Appearance) and any(
+            isinstance(preference, AppearanceFloor | AppearanceBonus) for preference in prefer
+        ):
+            raise ConfigError(
+                "Match.prefer cannot hold AppearanceFloor or AppearanceBonus when "
+                "Match.similarity is Appearance: an Appearance stage already matches by "
+                "appearance"
+            )
         object.__setattr__(self, "tracks", tuple(s for s in TRACK_STATES if s in tracks))
         object.__setattr__(self, "min_similarity", minimum)
         object.__setattr__(self, "min_similarity_per_tenfold", step)
@@ -539,8 +573,9 @@ class Config:
     same_class: bool = True
     """True or False. If True, a track only matches detections of its own class."""
     appearance: AppearanceMemory = field(default_factory=AppearanceMemory)
-    """How tracks remember their appearance. Only stages that prefer `AppearanceFloor` or
-    `AppearanceBonus` use it. Other configs must leave it at its default."""
+    """How tracks remember their appearance. Only stages with an `Appearance` similarity
+    or that prefer `AppearanceFloor` or `AppearanceBonus` use it. Other configs must leave
+    it at its default."""
 
     def __post_init__(self) -> None:
         """Check the values and how they fit together."""
@@ -563,9 +598,9 @@ class Config:
         self._check_track_states()
         if self.appearance != AppearanceMemory() and not uses_appearance(self):
             raise ConfigError(
-                "Config.appearance is set, but no stage prefers an AppearanceFloor or "
-                "AppearanceBonus, so nothing would read it. Remove it, or add one of them "
-                "to a Match.prefer"
+                "Config.appearance is set, but no stage uses appearance, so nothing would "
+                "read it. Remove it, or add an Appearance similarity or an AppearanceFloor or "
+                "AppearanceBonus to a Match"
             )
 
     def _check_detections(self) -> None:

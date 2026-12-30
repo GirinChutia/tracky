@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 
 from tracky import (
     BBSI,
+    Appearance,
     AppearanceBonus,
     AppearanceFloor,
     AppearanceMemory,
@@ -54,17 +55,18 @@ def configs(draw: st.DrawFn) -> Config:
     boxes = st.one_of(
         st.builds(IoU, floats(0, 100), st.sampled_from(["predicted", "last_seen"])),
         st.just(BBSI()),
+        st.just(Appearance()),
     )
     similarity = st.builds(_multiply, boxes, st.integers(0, 3))
+    direction = st.none() | st.builds(
+        Direction,
+        per_radian=floats(0, 10),
+        steps=st.integers(1, 30),
+        min_shift=floats(0, 100),
+    )
     # At most one of each kind, as the config allows.
     prefer = st.tuples(
-        st.none()
-        | st.builds(
-            Direction,
-            per_radian=floats(0, 10),
-            steps=st.integers(1, 30),
-            min_shift=floats(0, 100),
-        ),
+        direction,
         st.none() | st.builds(AppearanceFloor, max_distance=floats(0, 2), min_iou=floats(0, 0.99)),
         st.none() | st.builds(AppearanceBonus, weight=floats(0, 10), boost=floats(0, 2)),
     ).map(lambda kinds: [kind for kind in kinds if kind is not None])
@@ -72,6 +74,9 @@ def configs(draw: st.DrawFn) -> Config:
     def stage(dets: str) -> Match:
         compared = draw(similarity)
         low = 1 / 3 if "BBSI" in repr(compared) else 0.0
+        # Appearance cannot be combined with AppearanceFloor or AppearanceBonus.
+        chosen = [draw(direction)] if "Appearance" in repr(compared) else draw(prefer)
+        chosen = [preference for preference in chosen if preference is not None]
         return Match(
             dets=dets,
             # "confirmed" always exists, so every such stage is possible.
@@ -79,7 +84,7 @@ def configs(draw: st.DrawFn) -> Config:
             similarity=compared,
             min_similarity=draw(st.floats(low, 1, exclude_max=True)),
             min_similarity_per_tenfold=draw(floats(-1, 1)),
-            prefer=draw(prefer),
+            prefer=chosen,
         )
 
     # A strong level that rises can leave weak detections, as a weak level does.
@@ -118,6 +123,7 @@ def configs(draw: st.DrawFn) -> Config:
         same_class=draw(st.booleans()),
         appearance=draw(st.builds(AppearanceMemory, keep=floats(0, 1), by_score=st.booleans()))
         if any(isinstance(p, AppearanceFloor | AppearanceBonus) for s in stages for p in s.prefer)
+        or any("Appearance" in repr(stage.similarity) for stage in stages)
         else AppearanceMemory(),
     )
 
@@ -193,6 +199,21 @@ def test_file_names_the_kind_of_each_block() -> None:
     sfsort = presets.sfsort().to_dict()
     assert sfsort["motion"] == {"type": "stationary"}
     assert sfsort["stages"][0]["similarity"] == [{"type": "bbsi"}]
+
+
+def test_appearance_term_round_trips(tmp_path: Path) -> None:
+    config = presets.tracky(reid=True)
+    data = config.to_dict()
+    assert data["stages"][2]["similarity"] == [{"type": "appearance"}]
+    for name in ("config.toml", "config.json"):
+        path = tmp_path / name
+        config.save(path)
+        assert Config.load(path) == config
+    weighted = Config(
+        stages=[Match(similarity=Appearance() * Score())],
+        scores=ScoreLevels(strong=0.6, weak=0.6),
+    )
+    assert Config.from_dict(weighted.to_dict()).stages[0].similarity == Appearance() * Score()
 
 
 def test_toml_strings_are_escaped() -> None:
@@ -284,7 +305,8 @@ def changed(path: list[Any], value: Any = ...) -> dict[str, Any]:
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"], "giou"),
-            r"^stages\[0\].similarity\[0\].type must be 'iou', 'bbsi' or 'score', got 'giou'",
+            r"^stages\[0\].similarity\[0\].type must be 'iou', 'bbsi', 'score' or "
+            r"'appearance', got 'giou'",
         ),
         (
             changed(["stages", 0, "similarity", 0, "type"]),

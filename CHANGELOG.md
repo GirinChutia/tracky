@@ -15,12 +15,18 @@ First release.
   `camera=` nothing is computed.
 - The `botsort` preset. Without `camera=` it is `bytetrack` with a higher bar for new tracks.
   With `appearance=True` its first stage also prefers pairs with similar embeddings.
-- The `tracky` preset: `botsort` with fading of lost tracks, `Lifecycle.fade_s` and `fade_to`.
-  It is ours, not a published method. See `docs/decisions/0006-tracky-preset.md`.
+- The `tracky` preset: `botsort` with fading of lost tracks, `Lifecycle.fade_s` and `fade_to`,
+  and optional appearance-only re-identification with `reid=True`. It is ours, not a published
+  method. See `docs/decisions/0006-tracky-preset.md`.
 - Appearance: `update(..., embeddings=...)` takes one row of numbers per detection, from any
   model. Each track keeps a memory of its look, updated by strong detections. `AppearanceMemory`,
   `AppearanceFloor` and `AppearanceBonus` are the settings, and `botsort(appearance=True)` and
   the `deepocsort` preset use them.
+- `Appearance()` similarity: a stage that matches tracks and detections by looks alone, with no
+  box overlap. It does not fade, and cannot use `AppearanceFloor` or `AppearanceBonus`.
+- `tracky(reid=True, reid_min_similarity=0.75)`: a final stage that finds lost people again by
+  their looks alone, even in another place. It uses `appearance_keep`, needs `embeddings=` and
+  `max_unseen_s` above 0, and defaults to off. See `docs/decisions/0007-appearance-only-reid.md`.
 - `tracky.reid`: `crops` cuts boxes out of a frame, and `OnnxEmbedder` runs your own ONNX model
   on them (extra `tracky[onnx]`). No model weights are included.
 - The `deepocsort` preset: `ocsort` with the appearance bonus and the score-weighted memory.

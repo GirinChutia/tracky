@@ -129,6 +129,17 @@ def test_another_motion_model_is_marked_once() -> None:
     assert "type                  Stationary (you; cbiou uses AverageVelocity)" in text
 
 
+def test_reid_shows_the_appearance_section_and_its_stage() -> None:
+    text = Tracker("tracky", fps=30, reid=True).explain()
+    assert "appearance" in text
+    assert "by_score" in text
+    assert "keep                  0.9" in text
+    assert "(you; tracky has no appearance)" in text
+    assert "stages[2]" in text
+    assert "Appearance()" in text
+    assert "(you; tracky has no stages[2])" in text
+
+
 def test_long_values_keep_a_space_before_the_mark() -> None:
     text = Tracker("bytetrack", max_unseen_s=1234567.0).explain()
     assert "1234567.0 (you; bytetrack uses 1.0)" in text

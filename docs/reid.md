@@ -3,14 +3,18 @@
 Boxes alone lose an object when it is hidden for a while, or when two people cross
 and their boxes meet. An *embedder* gives each crop a list of numbers, an embedding,
 that describes how the object looks. Crops that show the same person get similar
-embeddings. The tracker uses them to choose among boxes that already overlap a track.
-It does not find a hidden person again somewhere else.
+embeddings. `botsort(appearance=True)` and `deepocsort` use them only to choose among
+boxes that already overlap a track; they do not find a hidden person again somewhere
+else. For that, `tracky(reid=True)` adds a stage that compares lost tracks with strong
+detections by looks alone, wherever their boxes are.
 
 This guide is for you if you have a detector and want the ids to survive people
-crossing. It covers `tracky.reid`, which turns crops into embeddings, and passing
-them to `Tracker.update(..., embeddings=...)`. [Configuration](config.md#appearance)
+crossing, or to find a lost person again elsewhere with `tracky(reid=True)`. It covers
+`tracky.reid`, which turns crops into embeddings, and passing them to
+`Tracker.update(..., embeddings=...)`. [Configuration](config.md#appearance)
 covers what the tracker does with them, and the reasons are in
-[the appearance decision](decisions/0005-appearance.md).
+[the appearance decision](decisions/0005-appearance.md) and
+[the re-identification decision](decisions/0007-appearance-only-reid.md).
 
 tracky ships no model weights and downloads none. You bring a model.
 
@@ -88,6 +92,11 @@ for frame in video:  # uint8 [height, width, 3], RGB
 
 `detect` and `video` stand for your own code. `found.shape[1]` is `D` even when no
 detection is strong, because the embedder knows `D` from the model.
+
+For re-identification, use `Tracker("tracky", fps=30, reid=True)` instead. It adds a
+final stage matching lost tracks to strong detections by `Appearance` similarity, with
+no overlap needed. The same `embeddings=` loop applies, and `reid_min_similarity`
+(default 0.75) sets the cosine a match must exceed.
 
 ## A stand-in embedder
 

@@ -18,6 +18,7 @@ from numpy.lib.stride_tricks import as_strided
 
 import tracky
 from tracky import (
+    Appearance,
     AppearanceBonus,
     AppearanceFloor,
     AppearanceMemory,
@@ -26,6 +27,7 @@ from tracky import (
     Direction,
     Lifecycle,
     Match,
+    Score,
     ScoreLevels,
     Tracker,
     presets,
@@ -354,6 +356,84 @@ def test_saving_keeps_the_appearance_blocks(tmp_path: Path) -> None:
         path = tmp_path / name
         config.save(path)
         assert Config.load(path) == config
+
+
+def test_reid_finds_a_lost_person_by_looks_alone_in_another_place() -> None:
+    subject = Tracker("tracky", fps=30, reid=True)
+    look = unit(1, 0)
+    out = subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
+    assert list(out.ids) == [1]
+    # An empty frame makes track 1 lost; the next detection is far away, with the same look.
+    assert len(subject.update(dets(), embeddings=[])) == 0
+    out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[look])
+    assert list(out.ids) == [1]
+    assert list(out.det_index) == [0]
+    assert subject.stats.tracks_started == 1
+
+
+def test_reid_never_matches_missing_or_zero_vectors() -> None:
+    subject = Tracker("tracky", fps=30, reid=True)
+    look = unit(1, 0)
+    subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
+    subject.update(dets(), embeddings=[])
+    # The lost track has a look; this detection has a zero row, so it starts a new track.
+    out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[[0.0, 0.0]])
+    assert list(out.ids) == [2]
+    # A track started without a memory (a zero row) cannot be found again by its looks.
+    subject = Tracker("tracky", fps=30, reid=True)
+    subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[[0.0, 0.0]])
+    subject.update(dets(), embeddings=[])
+    out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[look])
+    assert list(out.ids) == [2]
+
+
+def test_reid_minimum_is_strict() -> None:
+    subject = Tracker("tracky", fps=30, reid=True, reid_min_similarity=0.0)
+    subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[unit(1, 0)])
+    subject.update(dets(), embeddings=[])
+    # Cosine 0 is not above a minimum of 0.
+    out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[unit(0, 1)])
+    assert list(out.ids) == [2]
+
+
+def test_appearance_can_be_multiplied_by_score() -> None:
+    config = Config(
+        scores=ScoreLevels(strong=0.6, weak=0.6, new_track=0.6),
+        stages=[
+            Match(
+                dets="strong",
+                tracks=("lost",),
+                similarity=Appearance() * Score(),
+                min_similarity=0.85,
+            )
+        ],
+        appearance=AppearanceMemory(),
+    )
+    subject = Tracker(config, fps=30)
+    look = unit(1, 0)
+    subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
+    subject.update(dets(), embeddings=[])
+    # Score 0.8 times cosine 1 is 0.8, not above 0.85, so a new track starts.
+    out = subject.update(dets([500, 0, 600, 100, 0.8, 0]), embeddings=[look])
+    assert list(out.ids) == [2]
+    # With a lower minimum it does match.
+    config = Config(
+        scores=ScoreLevels(strong=0.6, weak=0.6, new_track=0.6),
+        stages=[
+            Match(
+                dets="strong",
+                tracks=("lost",),
+                similarity=Appearance() * Score(),
+                min_similarity=0.75,
+            )
+        ],
+        appearance=AppearanceMemory(),
+    )
+    subject = Tracker(config, fps=30)
+    subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
+    subject.update(dets(), embeddings=[])
+    out = subject.update(dets([500, 0, 600, 100, 0.8, 0]), embeddings=[look])
+    assert list(out.ids) == [1]
 
 
 def memory_of(subject: Tracker) -> list[np.ndarray | None]:

@@ -93,10 +93,11 @@ tracker = tracky.Tracker(config, fps=30)
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
-| `tracky` | Ours, not published: `botsort` with fading of lost tracks, see [decision 0006](decisions/0006-tracky-preset.md) |
+| `tracky` | Ours, not published: `botsort` with fading of lost tracks, see [decision 0006](decisions/0006-tracky-preset.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
 
-All of them need only boxes, scores and classes. `botsort` and `tracky` also take the camera's
-motion as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
+By default they need only boxes, scores and classes; appearance (`botsort(appearance=True)`,
+`deepocsort` and `tracky(reid=True)`) also needs `embeddings=`. `botsort` and `tracky` also take
+the camera's motion as `camera=` in `update`; see [Moving cameras](quickstart.md#moving-cameras).
 
 ### Which preset
 
@@ -181,10 +182,13 @@ that its images are shrunk to before they are measured. It takes 64 to 4096.
 
 ### `tracky`
 
-Ours, not a published method: `botsort` with one more rule. A lost track counts for less
-the longer it is unseen, down to `fade_to`. Many id switches happen when a track that lost
-its person takes the detection of someone who is still tracked, and this makes that less
-likely. The reasons and the tests are in [decision 0006](decisions/0006-tracky-preset.md).
+Ours, not a published method: `botsort` with fading trust in lost tracks and optional
+appearance-only re-identification. A lost track counts for less the longer it is unseen,
+down to `fade_to`. Many id switches happen when a track that lost its person takes the
+detection of someone who is still tracked, and this makes that less likely. The reasons
+and the tests are in [decision 0006](decisions/0006-tracky-preset.md). With `reid=True`, a
+final stage matches lost tracks to strong detections by their looks alone, even far from
+the predicted box; see [decision 0007](decisions/0007-appearance-only-reid.md).
 
 | Option | Default | Range | Source |
 |---|---|---|---|
@@ -197,12 +201,17 @@ likely. The reasons and the tests are in [decision 0006](decisions/0006-tracky-p
 | `fade_s` | 1.0 | 0 or more, seconds | ours, from our tests; 0 gives `botsort`, and then `fade_to` must be left at its default |
 | `fade_to` | 0.5 | 0 to 1 | ours, from our tests; only with `fade_s` above 0 |
 | `same_class` | `True` | `True`, `False` | ours |
-| `appearance` and its `appearance_` options | `False`, as in `botsort` | as in `botsort` | paper, as in `botsort` |
+| `appearance`, `appearance_distance`, `appearance_min_iou` | `False`, 0.25, 0.5 | as in `botsort` | paper, as in `botsort` |
+| `appearance_keep` | 0.9 | 0 to 1 | paper: weight of a track's old embedding against a new one; also used by `reid=True` |
+| `reid` | `False` | `True`, `False` | ours: find lost people again by their looks alone, even in another place; adds a final `Appearance` stage for lost tracks to strong detections; needs `embeddings=` and `max_unseen_s` above 0 |
+| `reid_min_similarity` | 0.75 | 0 to below 1 | ours: the cosine a re-identification pair must exceed; 0.75 is BoT-SORT's `1 - 0.25` cosine distance |
 
 The camera's motion is given to `update` as `camera=`, as with `botsort`.
 
 `tracky(fade_s=0, fade_to=0.2)` is an error: with fading off `fade_to` has no effect, so
-leave it at 0.5.
+leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
+`max_unseen_s` above 0. `appearance_keep` may be set with `reid=True` alone;
+`appearance_distance` and `appearance_min_iou` still need `appearance=True`.
 
 #### Limits
 
@@ -216,6 +225,11 @@ leave it at 0.5.
   91 to 100% without fading. Keep `max_unseen_s` at its default unless you need longer.
 - `new_track_score` of 0.7 instead of 0.6 costs 4 to 7% of the correct boxes in the simulation,
   and gives fewer false tracks.
+- `reid=True` only sees unmatched lost tracks and unmatched strong detections, and is still
+  bounded by `max_unseen_s` (`edge_unseen_s` near the edge) and by predictions that leave the
+  usable coordinate range. It compares every such pair, so cost grows with lost tracks times
+  strong detections times the embedding size. Its 0.75 default is BoT-SORT's cosine distance,
+  not measured for re-identification.
 
 ### `ocsort`
 
@@ -314,13 +328,24 @@ crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 
 ## Appearance
 
-Appearance helps where boxes alone cannot tell people apart: people who cross each other.
-It chooses only among the pairs whose boxes already overlap enough, and a track is removed after
-`max_unseen_s`, so it does not find a hidden person again somewhere else. Pass one row of
-numbers for each detection, from any model you choose, to `update(..., embeddings=...)`.
-[Appearance embeddings](reid.md) covers `tracky.reid`, which makes crops and runs your own
-ONNX model with the `tracky[onnx]` extra; no model weights are included. The
-[quickstart](quickstart.md#appearance) has an example.
+Appearance helps where boxes alone cannot tell people apart: people who cross, or a hidden
+person who reappears somewhere else. Pass one row of numbers for each detection, from any
+model you choose, to `update(..., embeddings=...)`. [Appearance embeddings](reid.md) covers
+`tracky.reid`, which makes crops and runs your own ONNX model with the `tracky[onnx]` extra;
+no model weights are included. The [quickstart](quickstart.md#appearance) has examples.
+
+There are two ways to use appearance:
+
+- **Among overlapping boxes.** `AppearanceFloor` (BoT-SORT, `botsort(appearance=True)`) and
+  `AppearanceBonus` (Deep OC-SORT, `deepocsort`) go in a stage's `prefer`. They only choose
+  among the pairs whose boxes already overlap enough and never change which pairs may match.
+  A hidden person who reappears somewhere else is not found. The rules are in
+  [`docs/decisions/0005-appearance.md`](decisions/0005-appearance.md).
+- **By looks alone.** `Appearance()` is a similarity with no spatial gate. It compares a
+  track's memory with a detection's embedding wherever the boxes are, and `min_similarity`
+  decides which pairs match. `tracky(reid=True)` adds a final stage that matches lost tracks
+  to strong detections this way. The rules are in
+  [`docs/decisions/0007-appearance-only-reid.md`](decisions/0007-appearance-only-reid.md).
 
 A config with appearance does three things:
 
@@ -328,27 +353,32 @@ A config with appearance does three things:
   the memory towards its embedding: `keep` is the weight of the old memory, and the rest is the
   new embedding. Weak detections never change the memory. A row of zeros means "no embedding
   for this detection".
-- It prefers some pairs in the first stage. `AppearanceFloor` (BoT-SORT, `botsort(appearance=True)`)
-  counts a pair with similar appearance at least as much as its similarity. `AppearanceBonus`
-  (Deep OC-SORT, `deepocsort`) raises a pair whose appearance stands out among the others.
-- It never changes which pairs may match. `min_similarity` still decides that. Appearance only
-  chooses among the pairs that are allowed.
-
-The rules are in [`docs/decisions/0005-appearance.md`](decisions/0005-appearance.md).
+- A stage with `AppearanceFloor` or `AppearanceBonus` prefers some pairs. `AppearanceFloor`
+  counts a pair with similar appearance at least as much as its spatial similarity.
+  `AppearanceBonus` raises a pair whose appearance stands out among the others. Neither changes
+  which pairs may match.
+- A stage with `Appearance()` matches by the cosine of the track's memory and the detection's
+  embedding alone: `max(0, clamp(dot(a, b), -1, 1))`. The result must be strictly above
+  `min_similarity`. A pair where either side has no vector never matches. `same_class` still
+  applies, and `Appearance() * Score()` works. An `Appearance` stage does not fade, and cannot
+  use `AppearanceFloor` or `AppearanceBonus`.
 
 Rules for the input. The embeddings have one row for each row of `dets`, in the same order, and
 the same number of values in every call until `reset()`, from 1 to 8192. Each row is scaled to
 length 1 inside tracky. A value that is not finite is an error that names `embeddings`, and nothing
-changes then. A config with appearance needs embeddings in every call with detections, and a
-config without it refuses them, so that a missing embedding never passes silently. A frame without
+changes then. A config with appearance (including `tracky(reid=True)`) needs embeddings in every
+call with detections, and a config without it refuses them, so that a missing embedding never
+passes silently. A frame without
 detections takes `[0, D]` or an empty list, and nothing else. If you compute embeddings only for strong
 detections, give the others rows of zeros: with the presets only detections above `strong_score` (0.6)
 are read, so those rows are never used.
 
 Cost. Without appearance nothing is computed or stored. The floor compares only the pairs that
 overlap. The bonus needs every pair of the first stage, so its cost grows with the number of
-tracks times the number of detections, times the number of values per embedding. Computing the
-embeddings is usually the largest cost, and it is not counted here.
+tracks times the number of detections, times the number of values per embedding. An `Appearance`
+stage compares every selected track with every selected detection; in `tracky(reid=True)` that is
+every unmatched lost track with every unmatched strong detection. Computing the embeddings is
+usually the largest cost, and it is not counted here.
 
 Memory. Each track with a vector takes one of `D` numbers at 4 bytes: tracks x D x 4 bytes, so
 32 KB per track at `D` 8192, and removing a track frees its memory for the next one. A frame copies
@@ -492,7 +522,7 @@ All types take keyword arguments and check them when created. A wrong value rais
 | `motion` | `ConstantVelocity`, `AverageVelocity`, `Stationary` | `ConstantVelocity()` | [how tracks move between frames](#motion-models) |
 | `lifecycle` | `Lifecycle` | `Lifecycle()` | when tracks are confirmed and removed |
 | `same_class` | `True`, `False` | `True` | a track only matches detections of its own class |
-| `appearance` | `AppearanceMemory` | `AppearanceMemory()` | how tracks keep their appearance; only stages that prefer an `AppearanceFloor` or `AppearanceBonus` use it, and other configs must leave it alone |
+| `appearance` | `AppearanceMemory` | `AppearanceMemory()` | how tracks keep their appearance; used by stages with an `Appearance` similarity or that prefer `AppearanceFloor` or `AppearanceBonus`, and other configs must leave it alone |
 
 If `scores.weak` is below `scores.strong`, or `scores.strong_per_tenfold` is above 0,
 at least one stage must take weak detections. A stage must also be able to find tracks: `tentative` exists only if
@@ -525,16 +555,17 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
 | `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"` | all three | which tracks, by their state when the frame began |
-| `similarity` | `IoU()` or `BBSI()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
+| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `Score()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
 | `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
-| `prefer` | up to one each of `Direction`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction or their appearance |
+| `prefer` | up to one each of `Direction`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction or their appearance; the last two not with `Appearance()` |
 
 | Term | Field | Unit and range | Default | Effect |
 |---|---|---|---|---|
 | `IoU` | `buffer` | fraction of box width or height, 0 to 100 | 0.0 | grows each side of both boxes before comparing, so near misses still overlap |
 | | `track_box` | `"predicted"`, `"last_seen"` | `"predicted"` | compare with where the motion model puts the track, or with its latest matched detection |
 | `BBSI` | none | | | IoU that also compares widths, heights and centres |
+| `Appearance` | none | | | cosine of the track's memory and the detection's embedding, clamped to 0 to 1; no spatial gate |
 | `Score` | none | | | multiplies by the detection's score |
 
 `track_box="last_seen"` helps when an object stopped or turned while it was
@@ -545,8 +576,15 @@ moving, so it is used as a later stage.
 centre. Boxes that do not overlap never match, and `min_similarity` must be at
 least 1/3.
 
-Each similarity needs exactly one `IoU` or `BBSI`. `min_similarity` applies to the final
-product, so with `Score()` a low score also makes a pair harder to match.
+`Appearance` compares the track's [appearance memory](#appearancememory) with the detection's
+embedding, both scaled to length 1: `max(0, clamp(dot(a, b), -1, 1))`. A pair must be strictly
+above `min_similarity`; a missing vector on either side, a zero row or a track without a memory,
+never matches. `same_class` still applies. It does not fade, and cannot be used with
+`AppearanceFloor` or `AppearanceBonus` in `prefer`. `Appearance() * Score()` multiplies the
+cosine by the detection's score. See [Appearance](#appearance).
+
+Each similarity needs exactly one `IoU`, `BBSI` or `Appearance`. `min_similarity` applies to
+the final product, so with `Score()` a low score also makes a pair harder to match.
 
 ### `Direction`
 
@@ -570,8 +608,8 @@ switches against 3,125 with the default, and no more in any cell. `direction_wei
 
 ### `AppearanceMemory`
 
-Given as `Config(appearance=tracky.AppearanceMemory(keep=0.9))`. Used by the stages that prefer
-an appearance floor or bonus.
+Given as `Config(appearance=tracky.AppearanceMemory(keep=0.9))`. Used by stages with an
+`Appearance` similarity and by stages that prefer an appearance floor or bonus.
 
 | Field | Range | Default | Effect |
 |---|---|---|---|
@@ -616,7 +654,7 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 | `max_tracks` | tracks, 1 to 1,000,000 | 1000 | the most tracks held at once; when full, the longest unseen lost track makes room, or the new track is refused |
 | `edge_margin` | fraction of the image, 0 to below 0.5 | 0.0 (off) | width of the border in which `edge_unseen_s` applies |
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
-| `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; needs `max_unseen_s` above 0 |
+| `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's spatial similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; `Appearance` stages do not fade; needs `max_unseen_s` above 0 |
 | `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. Only with `fade_s` above 0; the `tracky` preset refuses another value when `fade_s=0`. See [`tracky`](#tracky) |
 
 The edge settings help when a new object takes the id of one that just left the
@@ -685,7 +723,7 @@ These change input and output, not tracking, so they are not saved in a config.
 | `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort` |
 
 `update(dets, ..., embeddings=None)` takes the embeddings of the appearance rules, one row per
-detection. See [Appearance](#appearance).
+detection, including for `tracky(reid=True)`. See [Appearance](#appearance).
 
 ## Save and load
 

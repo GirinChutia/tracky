@@ -284,6 +284,18 @@ def test_the_look_scene_agrees_with_the_reference_with_and_without_fading() -> N
                 assert list(out.ids) == [1]
 
 
+def test_the_reid_stage_does_not_fade_lost_tracks() -> None:
+    subject = Tracker("tracky", reid=True)
+    look = [1.0, 0.0]
+    assert list(subject.update(dets((0, 0, 100, 100)), 0.0, embeddings=[look]).ids) == [1]
+    subject.update(dets(), 0.1, embeddings=[])
+    # Unseen for 0.9 s with fade_s 1: a spatial stage would multiply the pair by e^-0.9 ~ 0.41,
+    # below 0.75, but the reid stage ignores fading and the look matches at 1.0.
+    out = subject.update(dets((500, 0, 600, 100)), 0.9, embeddings=[look])
+    assert list(out.ids) == [1]
+    assert list(out.det_index) == [0]
+
+
 def test_fading_off_preset_is_identical_to_botsort_with_appearance() -> None:
     assert presets.tracky(fade_s=0, appearance=True) == presets.botsort(appearance=True)
 

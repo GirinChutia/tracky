@@ -3,7 +3,10 @@
 mod common;
 
 use common::spec;
-use tracky_engine::{AppearanceFloor, EmbeddingInput, Engine, Error, Memory, Options, Plan, Spec};
+use tracky_engine::{
+    AppearanceFloor, EmbeddingInput, Engine, Error, Memory, Motion, Options, Plan, Spec, Stage,
+    Term, dets, states,
+};
 
 /// The `ByteTrack` preset, with the first stage preferring a floor and a memory.
 fn with_floor(keep: f32, by_score: bool) -> Spec {
@@ -301,6 +304,136 @@ fn an_embedding_error_names_the_input_row_after_a_dropped_row() {
         }
     );
     assert_eq!(e.stats().frames, 0);
+}
+
+/// `spec` with a final appearance-only stage for lost tracks, and a memory.
+fn with_reid(min_similarity: f32, similarity: Vec<Term>) -> Spec {
+    let mut s = spec();
+    s.motion = Motion::Stationary;
+    s.stages.push(Stage {
+        dets: dets::STRONG,
+        tracks: states::LOST,
+        similarity,
+        min_similarity,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
+        floor: None,
+        bonus: None,
+    });
+    s.memory = Some(Memory {
+        keep: 0.9,
+        by_score: false,
+    });
+    s
+}
+
+#[test]
+fn an_appearance_stage_finds_a_lost_track_far_away() {
+    let mut e = engine(&with_reid(0.75, vec![Term::Appearance]), Options::default());
+    e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[1.0, 0.0])))
+        .unwrap();
+    e.update(&[], 0.1, None, None).unwrap();
+    let out = e
+        .update(&one(500.0, 0.9), 0.2, None, Some(embedding(2, &[1.0, 0.0])))
+        .unwrap();
+    assert_eq!(out.ids, [1]);
+    assert_eq!(out.det_index, [0]);
+    assert_eq!(e.stats().tracks_started, 1);
+}
+
+#[test]
+fn appearance_matches_missing_or_zero_vectors_never() {
+    // The lost track has a look, the later detection has a zero row (no vector).
+    let mut e = engine(&with_reid(0.5, vec![Term::Appearance]), Options::default());
+    e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[1.0, 0.0])))
+        .unwrap();
+    e.update(&[], 0.1, None, None).unwrap();
+    let out = e
+        .update(&one(500.0, 0.9), 0.2, None, Some(embedding(2, &[0.0, 0.0])))
+        .unwrap();
+    assert_eq!(out.ids, [2]);
+    assert_eq!(out.det_index, [0]);
+
+    // The lost track has no memory (its first embedding was zeros).
+    let mut e = engine(&with_reid(0.5, vec![Term::Appearance]), Options::default());
+    e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[0.0, 0.0])))
+        .unwrap();
+    e.update(&[], 0.1, None, None).unwrap();
+    let out = e
+        .update(&one(500.0, 0.9), 0.2, None, Some(embedding(2, &[1.0, 0.0])))
+        .unwrap();
+    assert_eq!(out.ids, [2]);
+    assert_eq!(out.det_index, [0]);
+}
+
+#[test]
+fn an_appearance_stage_has_a_strict_minimum() {
+    // Orthogonal and opposite looks have a clamped similarity of 0, not above a minimum of 0.
+    for look in [[0.0_f32, 1.0], [-1.0, 0.0]] {
+        let mut e = engine(&with_reid(0.0, vec![Term::Appearance]), Options::default());
+        e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[1.0, 0.0])))
+            .unwrap();
+        e.update(&[], 0.1, None, None).unwrap();
+        let out = e
+            .update(&one(500.0, 0.9), 0.2, None, Some(embedding(2, &look)))
+            .unwrap();
+        assert_eq!(out.ids, [2], "{look:?}");
+    }
+}
+
+#[test]
+fn score_multiplies_the_appearance_similarity() {
+    // A pair with cosine 1 and score 0.8 is 0.8: above 0.75, not above 0.85.
+    for (minimum, winner) in [(0.75, 1_i64), (0.85, 2)] {
+        let mut e = engine(
+            &with_reid(minimum, vec![Term::Appearance, Term::Score]),
+            Options::default(),
+        );
+        e.update(&one(0.0, 0.9), 0.0, None, Some(embedding(2, &[1.0, 0.0])))
+            .unwrap();
+        e.update(&[], 0.1, None, None).unwrap();
+        let out = e
+            .update(&one(500.0, 0.8), 0.2, None, Some(embedding(2, &[1.0, 0.0])))
+            .unwrap();
+        assert_eq!(out.ids, [winner], "minimum {minimum}");
+    }
+}
+
+#[test]
+fn an_appearance_stage_needs_memory_and_rejects_appearance_preferences() {
+    let mut s = with_reid(0.75, vec![Term::Appearance]);
+    s.memory = None;
+    assert_eq!(Plan::new(&s).err(), Some(Error::NoMemory));
+
+    let mut s = with_reid(0.75, vec![Term::Appearance]);
+    s.stages.last_mut().unwrap().floor = Some(AppearanceFloor {
+        max_distance: 0.25,
+        min_iou: 0.5,
+    });
+    let error = Plan::new(&s).expect_err("floor refused");
+    assert!(matches!(error, Error::AppearancePreference { stage: 2 }));
+    assert!(error.to_string().contains("already matches by appearance"));
+
+    let mut s = with_reid(0.75, vec![Term::Appearance]);
+    s.stages.last_mut().unwrap().bonus = Some(tracky_engine::AppearanceBonus {
+        weight: 0.75,
+        boost: 0.5,
+    });
+    let error = Plan::new(&s).expect_err("bonus refused");
+    assert!(matches!(error, Error::AppearancePreference { stage: 2 }));
+}
+
+#[test]
+fn appearance_with_another_measure_is_refused() {
+    let mut s = with_reid(0.75, vec![Term::Appearance, Term::Iou { buffer: 0.0 }]);
+    let error = Plan::new(&s).expect_err("two measures refused");
+    assert!(matches!(
+        error,
+        Error::SimilarityTerms { stage: 2, count: 2 }
+    ));
+    assert!(error.to_string().contains("IoU, BBSI or Appearance"));
+    s.stages[2].similarity = vec![Term::Appearance];
+    assert!(Plan::new(&s).is_ok());
 }
 
 #[test]

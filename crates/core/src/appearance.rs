@@ -320,6 +320,41 @@ impl Rows for TrackVectors<'_> {
     }
 }
 
+/// Put in `out` the track and detection pairs whose appearance similarity is above `min`.
+///
+/// Row `i` of `out` is row `track_rows[i]` of `tracks` (row `i` if `None`), and column `j` is
+/// row `det_rows[j]` of `dets`. A missing vector on either side never matches. The similarity
+/// is `dot(a, b).clamp(-1.0, 1.0).max(0.0)`, and only pairs strictly above `min` are kept.
+pub fn appearance_candidates(
+    tracks: &impl Rows,
+    track_rows: Option<&[u32]>,
+    dets: &impl Rows,
+    det_rows: Option<&[u32]>,
+    min: f32,
+    out: &mut Candidates,
+) {
+    let det_count = det_rows.map_or(dets.count(), <[u32]>::len);
+    let track_count = track_rows.map_or(tracks.count(), <[u32]>::len);
+    out.reset(det_count);
+    for row in 0..track_count {
+        let t = track_rows.map_or(row, |rows| rows[row] as usize);
+        if let Some(a) = tracks.get(t) {
+            for col in 0..det_count {
+                let d = det_rows.map_or(col, |rows| rows[col] as usize);
+                let Some(b) = dets.get(d) else {
+                    continue;
+                };
+                let gain = dot(a, b).clamp(-1.0, 1.0).max(0.0);
+                if gain > min {
+                    out.col.push(col as u32);
+                    out.gain.push(gain);
+                }
+            }
+        }
+        out.finish_row();
+    }
+}
+
 /// Scratch of [`add_bonus`].
 #[derive(Default)]
 pub struct BonusScratch {
@@ -941,5 +976,49 @@ mod tests {
         // Only slots that were used take memory.
         assert_eq!(slots.take(), 2);
         assert_eq!(slots.held(), 6);
+    }
+
+    #[test]
+    fn appearance_candidates_keeps_only_pairs_strictly_above_the_minimum() {
+        let close = (0.75_f32).sqrt();
+        let tracks = vectors(2, &[Some(&[1.0, 0.0]), None, Some(&[0.0, 1.0])]);
+        let dets = vectors(2, &[Some(&[0.5, close]), Some(&[1.0, 0.0]), None]);
+        let mut out = full_table([[0.0; 2]; 2]);
+        // Selected tracks 2, 0, 1 and detections 1, 2, 0: columns count the selected detections.
+        appearance_candidates(
+            &tracks,
+            Some(&[2, 0, 1]),
+            &dets,
+            Some(&[1, 2, 0]),
+            0.5,
+            &mut out,
+        );
+        assert_eq!(out.cols, 3);
+        assert_eq!(out.row_start, [0, 1, 2, 2]);
+        assert_eq!(out.col, [2, 0]);
+        assert_eq!(out.gain.len(), 2);
+        assert!((out.gain[0] - close).abs() < 1e-6);
+        assert!((out.gain[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn appearance_candidates_skips_missing_and_non_positive_vectors() {
+        let tracks = vectors(2, &[Some(&[2.0, 0.0]), Some(&[1.0, 0.0])]);
+        let dets = vectors(
+            2,
+            &[
+                Some(&[2.0, 0.0]),
+                None,
+                Some(&[-1.0, 0.0]),
+                Some(&[0.0, 1.0]),
+            ],
+        );
+        let mut out = Candidates::default();
+        appearance_candidates(&tracks, None, &dets, None, 0.0, &mut out);
+        assert_eq!(out.cols, 4);
+        // Both rows match only detection 0: the clamp gives 1, and 0 is not above 0.
+        assert_eq!(out.row_start, [0, 1, 2]);
+        assert_eq!(out.col, [0, 0]);
+        assert_eq!(out.gain, [1.0, 1.0]);
     }
 }

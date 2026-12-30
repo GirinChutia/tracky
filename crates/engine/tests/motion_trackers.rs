@@ -462,14 +462,14 @@ fn a_plan_refuses_bad_values_of_the_new_blocks() {
         (|s| s.scores.new_track = 0.5, "new_track must not be below"),
         (
             |s| s.stages[0].similarity.push(Term::Bbsi),
-            "IoU or BBSI, got 2",
+            "IoU, BBSI or Appearance, got 2",
         ),
         (
             |s| {
                 let term = Term::IouLastSeen { buffer: 0.0 };
                 s.stages[0].similarity.push(term);
             },
-            "IoU or BBSI, got 2",
+            "IoU, BBSI or Appearance, got 2",
         ),
         (
             |s| s.stages[0].similarity = vec![Term::IouLastSeen { buffer: f32::NAN }],

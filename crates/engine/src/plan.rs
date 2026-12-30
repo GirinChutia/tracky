@@ -154,7 +154,8 @@ pub struct Stage {
     pub dets: u8,
     /// Which tracks, as [`states`] bits, by their state when the frame began.
     pub tracks: u8,
-    /// Terms that are multiplied. Exactly one must be an `IoU` or `BBSI`.
+    /// Terms that are multiplied. Exactly one must be an `IoU`, `BBSI` or
+    /// `Appearance`.
     pub similarity: Vec<Term>,
     /// A pair must be above this, in `[0, 1)`, and at least 1/3 with `BBSI`.
     pub min_similarity: f32,
@@ -200,6 +201,10 @@ pub enum Term {
     Score,
     /// Overlap, distance and shape of the predicted box and the detection.
     Bbsi,
+    /// Cosine similarity of the track's appearance memory and the detection's
+    /// embedding, clamped to 0 to 1. A pair without a vector on either side never
+    /// matches.
+    Appearance,
 }
 
 /// When tracks are confirmed and removed.
@@ -301,7 +306,7 @@ impl Edge {
 pub(crate) struct CompiledStage {
     pub(crate) dets: u8,
     pub(crate) tracks: u8,
-    /// The one `IoU` or `BBSI` term.
+    /// The one `IoU`, `BBSI` or `Appearance` term.
     pub(crate) measure: Measure,
     /// The other terms. Each is at most 1, so a pair that is not above
     /// `min_similarity` without them cannot pass, and they only lower it.
@@ -318,13 +323,24 @@ pub(crate) struct CompiledStage {
 pub(crate) enum Measure {
     Iou { buffer: f32, last_seen: bool },
     Bbsi,
+    Appearance,
+}
+
+impl Measure {
+    /// Whether lost tracks fade for a stage with this measure. Only spatial measures
+    /// do: an appearance match is not tied to a position and must not become less
+    /// likely as a track stays unseen.
+    #[allow(clippy::trivially_copy_pass_by_ref)] // Kept by value in the design; cheap either way.
+    pub(crate) fn fades(&self) -> bool {
+        !matches!(self, Measure::Appearance)
+    }
 }
 
 impl CompiledStage {
     /// The lowest minimum this stage may be given.
     pub(crate) fn lowest_minimum(&self) -> f32 {
         match self.measure {
-            Measure::Iou { .. } => 0.0,
+            Measure::Iou { .. } | Measure::Appearance => 0.0,
             Measure::Bbsi => BBSI_WITHOUT_OVERLAP,
         }
     }
@@ -423,9 +439,9 @@ impl Plan {
             .max()
             .unwrap_or(0);
         let scaled = scores_scaled || stages.iter().any(|s| s.per_tenfold != 0.0);
-        let uses_appearance = stages
-            .iter()
-            .any(|s| s.floor.is_some() || s.bonus.is_some());
+        let uses_appearance = stages.iter().any(|s| {
+            matches!(s.measure, Measure::Appearance) || s.floor.is_some() || s.bonus.is_some()
+        });
         if let Some(memory) = spec.memory {
             if !(0.0..=1.0).contains(&memory.keep) {
                 return Err(Error::Keep { value: memory.keep });
@@ -624,6 +640,10 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
                 measure = Measure::Bbsi;
                 measures += 1;
             }
+            Term::Appearance => {
+                measure = Measure::Appearance;
+                measures += 1;
+            }
             Term::Score => factors.push(Factor::Score),
         }
     }
@@ -638,6 +658,9 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
             stage,
             value: s.min_similarity,
         });
+    }
+    if matches!(measure, Measure::Appearance) && (s.floor.is_some() || s.bonus.is_some()) {
+        return Err(Error::AppearancePreference { stage });
     }
     let per_tenfold = s.min_similarity_per_tenfold;
     if !(-1.0..=1.0).contains(&per_tenfold) {

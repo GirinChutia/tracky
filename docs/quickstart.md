@@ -434,6 +434,30 @@ without appearance and it refuses it. Read [Appearance](config.md#appearance) fo
 and what it costs, and [Appearance embeddings](reid.md) for `tracky.reid`, which supplies crops
 and an ONNX embedder (no model weights are included).
 
+To find a lost person who reappears somewhere else, use `tracky(reid=True)`. Its last stage
+compares lost tracks with strong detections by their embeddings alone, with no box overlap
+needed:
+
+```python
+reid = tracky.Tracker("tracky", fps=30, reid=True)
+look = np.array([[1.0, 0.0, 0.0]], dtype=np.float32)
+first = np.array([[100, 50, 140, 130, 0.9, 0]], dtype=np.float32)
+print(reid.update(first, embeddings=look).ids)
+empty_embeddings = np.zeros((0, 3), dtype=np.float32)
+print(reid.update(np.zeros((0, 6), dtype=np.float32), embeddings=empty_embeddings).ids)
+far = np.array([[500, 50, 540, 130, 0.9, 0]], dtype=np.float32)
+print(reid.update(far, embeddings=look).ids)
+```
+
+```text
+[1]
+[]
+[1]
+```
+
+The lost track keeps its id when the same look appears far away. Embeddings are needed in
+every call with detections, and `max_unseen_s` must be above 0.
+
 ## Find problems with stats
 
 `tracker.stats` counts what has happened since the tracker was created.

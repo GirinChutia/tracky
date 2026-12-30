@@ -9,6 +9,8 @@ import pytest
 import tracky
 from tracky import (
     BBSI,
+    Appearance,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -264,6 +266,61 @@ def test_tracker_by_name(name: str) -> None:
     assert Tracker(name, image_size=size).config == presets.PRESETS[name]()
     changed = Tracker(name, image_size=size, max_unseen_s=3).config
     assert changed == presets.PRESETS[name](max_unseen_s=3)
+
+
+def test_tracky_reid_default_is_unchanged() -> None:
+    assert presets.tracky() == presets.tracky(reid=False)
+    assert presets.tracky() == presets.tracky(reid=False, reid_min_similarity=0.75)
+    assert presets.tracky(appearance=True) == presets.tracky(appearance=True, reid=False)
+
+
+def test_tracky_reid_adds_an_appearance_stage() -> None:
+    config = presets.tracky(reid=True)
+    plain = presets.tracky()
+    assert config.stages[:-1] == plain.stages
+    assert config.stages[-1] == Match(
+        dets="strong",
+        tracks=("lost",),
+        similarity=Appearance(),
+        min_similarity=0.75,
+    )
+    assert config.appearance == AppearanceMemory(keep=0.9)
+    # The memory weight and the minimum can be set with reid alone.
+    changed = presets.tracky(reid=True, appearance_keep=0.5, reid_min_similarity=0.8)
+    assert changed.appearance == AppearanceMemory(keep=0.5)
+    assert changed.stages[-1].min_similarity == 0.8
+    # With both, the floor stays in the first stage and the reid stage comes last.
+    both = presets.tracky(reid=True, appearance=True)
+    assert both.stages[:-1] == presets.tracky(appearance=True).stages
+    assert both.stages[-1].similarity == Appearance()
+
+
+def test_tracky_reid_options_are_checked() -> None:
+    with pytest.raises(ConfigError, match="reid must be a bool, got 1"):
+        presets.tracky(reid=1)  # type: ignore[arg-type]
+    with pytest.raises(ConfigError, match="reid_min_similarity must be at least 0 and below 1"):
+        presets.tracky(reid_min_similarity=1.0)
+    with pytest.raises(ConfigError, match="reid_min_similarity must be at least 0"):
+        presets.tracky(reid=True, reid_min_similarity=-0.1)
+    with pytest.raises(ConfigError, match=r"reid_min_similarity \(0\.8\) needs reid=True"):
+        presets.tracky(reid_min_similarity=0.8)
+    with pytest.raises(ConfigError, match="reid=True needs max_unseen_s above 0"):
+        presets.tracky(reid=True, max_unseen_s=0)
+    with pytest.raises(ConfigError, match="reid=True needs max_unseen_s above 0"):
+        Tracker("tracky", reid=True, max_unseen_s=0)
+    # The edges are allowed, and the maximum is strict.
+    assert presets.tracky(reid=True, reid_min_similarity=0).stages[-1].min_similarity == 0.0
+    assert presets.tracky(reid=True, max_unseen_s=0.1).lifecycle.max_unseen_s == 0.1
+
+
+def test_tracky_appearance_options_with_reid() -> None:
+    # appearance_keep is allowed with reid, but the floor options still need appearance=True.
+    assert presets.tracky(reid=True, appearance_keep=0.5).appearance.keep == 0.5
+    for name, value in [("appearance_distance", 0.1), ("appearance_min_iou", 0.3)]:
+        with pytest.raises(
+            ConfigError, match=rf"{name} \({value}\) needs tracky\(appearance=True\)"
+        ):
+            presets.tracky(reid=True, **{name: value})
 
 
 def test_unknown_option_message() -> None:

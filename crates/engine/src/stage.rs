@@ -2,7 +2,8 @@
 //! worth looking at, and solve the assignment.
 
 use tracky_core::appearance::{
-    BonusScratch, Rows, TrackVectors, Vectors, add_bonus, add_floor, floor_raises,
+    BonusScratch, Rows, TrackVectors, Vectors, add_bonus, add_floor, appearance_candidates,
+    floor_raises,
 };
 use tracky_core::assignment::Assigner;
 use tracky_core::boxes::{Boxes, BoxesRef};
@@ -277,9 +278,14 @@ impl Matcher {
         } else {
             self.dets.boxes.as_ref()
         };
-        let replaced = find_pairs(
+        let replaced = find_candidates(
             stage.measure,
             min,
+            sides,
+            &self.tracks.index,
+            &self.dets.index,
+            all_tracks,
+            all_dets,
             track_boxes,
             det_boxes,
             &mut self.overlap,
@@ -303,22 +309,25 @@ impl Matcher {
             }
         }
 
+        // Only spatial measures fade: an appearance match must not become less likely
+        // because the track has been unseen.
+        let fade = sides.fade.filter(|_| stage.measure.fades());
         // When fading is on, the floor's test reads the similarity before fading. Compute
         // what it would raise each pair to now; apply it after pruning, so the minimum
         // still decides which pairs are allowed using the faded value.
-        let floor_before_fade = sides.fade.is_some() && stage.floor.is_some();
+        let floor_before_fade = fade.is_some() && stage.floor.is_some();
         if floor_before_fade {
             self.prepare_floor(stage, sides, all_tracks, all_dets);
         }
 
         // Overlap pruning above used the value before fading. That is safe: a factor is at
         // most 1, so a pair below the minimum before fading stays below it after.
-        if let Some(fade) = sides.fade {
+        if let Some(fade) = fade {
             let index = (!all_tracks).then_some(&self.tracks.index[..]);
             fade_pairs(&mut self.candidates, fade, sides.now, sides.tracks, index);
         }
 
-        let lowered = replaced || !stage.factors.is_empty() || sides.fade.is_some();
+        let lowered = replaced || !stage.factors.is_empty() || fade.is_some();
         self.prune_pairs(
             sides,
             (all_tracks, all_dets),
@@ -367,6 +376,37 @@ impl Matcher {
     }
 }
 
+/// Fill `out` with the candidate pairs of a stage, from boxes or appearance vectors.
+#[allow(clippy::too_many_arguments)] // Each is a different side or buffer.
+fn find_candidates(
+    measure: Measure,
+    min: f32,
+    sides: &Sides<'_>,
+    track_index: &[u32],
+    det_index: &[u32],
+    all_tracks: bool,
+    all_dets: bool,
+    track_boxes: BoxesRef<'_>,
+    det_boxes: BoxesRef<'_>,
+    overlap: &mut OverlapScratch,
+    out: &mut Candidates,
+) -> bool {
+    match measure {
+        Measure::Appearance => {
+            appearance_candidates(
+                &sides.track_vectors,
+                (!all_tracks).then_some(track_index),
+                sides.det_vectors,
+                (!all_dets).then_some(det_index),
+                min,
+                out,
+            );
+            false
+        }
+        measure => find_pairs(measure, min, track_boxes, det_boxes, overlap, out),
+    }
+}
+
 /// Fill `out` with the pairs worth looking at and their `IoU` or `BBSI`. An
 /// `IoU` below `min` is already left out; `true` means that the values were
 /// replaced and still have to be compared with it.
@@ -389,6 +429,8 @@ fn find_pairs(
             bbsi(tracks, dets, out);
             true
         }
+        // Appearance pairs come from the vectors, not the boxes; see `Matcher::run`.
+        Measure::Appearance => unreachable!("appearance pairs are found from the vectors"),
     }
 }
 

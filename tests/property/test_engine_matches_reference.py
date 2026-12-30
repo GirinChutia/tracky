@@ -65,14 +65,19 @@ import pytest
 from numpy.typing import NDArray
 
 from reference.assignment import best_matching
+from reference.geometry import bbsi_matrix, iou_matrix
 from reference.tracker import (
+    APPEARANCE,
     APPEARANCE_BONUS,
     APPEARANCE_FLOOR,
     AVERAGE_VELOCITY,
     BBSI,
     CONSTANT_VELOCITY,
     DIRECTION,
+    IOU,
+    IOU_LAST_SEEN,
     LOST,
+    SCORE,
     ReferenceEngine,
     Stage,
     Track,
@@ -193,8 +198,9 @@ def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage
 
     The new blocks only if ``new``, and appearance preferences only if ``appearance``.
     """
-    kind = int(rng.choice([0, 2, 3])) if new else 0
-    buffer = 0.0 if kind == 3 else float(rng.choice([0, 0, 0.1, 0.5, 2.0]))
+    kinds = [0, 2, 3, 4] if new and appearance else [0, 2, 3] if new else [0]
+    kind = int(rng.choice(kinds))
+    buffer = 0.0 if kind in (3, 4) else float(rng.choice([0, 0, 0.1, 0.5, 2.0]))
     terms = [(kind, buffer)] + [(1, 0.0)] * int(rng.integers(0, 3))
     rng.shuffle(terms)
     minimum = float(rng.choice([0, 0.1, 0.2, 0.5, 0.9]))
@@ -209,7 +215,7 @@ def random_stage(rng: np.random.Generator, new: bool, appearance: bool) -> Stage
         min_shift = float(rng.choice([0, 0.05, 0.1, 0.25, 1]))
         steps = float(rng.choice([1, 2, 3, 3, 5, 30]))
         prefer.append((DIRECTION, per_radian, steps, min_shift))
-    if appearance:
+    if appearance and kind != APPEARANCE:
         if rng.random() < 0.6:
             distance = float(rng.choice([0.05, 0.25, 0.5, 1.0, 2.0]))
             minimum_iou = float(rng.choice([0.0, 0.2, 0.5, 0.7]))
@@ -255,7 +261,9 @@ def random_config(rng: np.random.Generator, width: float, appearance: bool) -> d
     weak = rng.choice([strong, rng.uniform(0, strong)])
     stages = [random_stage(rng, new, appearance) for _ in range(rng.integers(1, 4))]
     if appearance and not any(
-        kind in (APPEARANCE_FLOOR, APPEARANCE_BONUS) for stage in stages for kind, *_ in stage[5]
+        any(kind == APPEARANCE for kind, _ in stage[2])
+        or any(kind in (APPEARANCE_FLOOR, APPEARANCE_BONUS) for kind, *_ in stage[5])
+        for stage in stages
     ):
         first = stages[0]
         stages[0] = (*first[:5], [*first[5], (APPEARANCE_FLOOR, 0.25, 0.5, 0.0)])
@@ -1305,6 +1313,138 @@ def fade_after_prefer(base: type[ReferenceEngine]) -> type:
     return Mistake
 
 
+def fade_on_appearance(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def similarity(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> tuple[FloatArray, FloatArray]:
+            # Fades appearance stages too, which should not fade at all.
+            before = self.product(tracks, rows, dets, terms).astype(np.float32).astype(np.float64)
+            if self.fade is None:
+                return before, before
+            faded = before * self.fade_factors(tracks)[:, None]
+            return before, faded.astype(np.float32).astype(np.float64)
+
+    return Mistake
+
+
+def missing_vectors_match(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def product(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            # A missing vector counts as a perfect appearance match.
+            predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+            last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(
+                -1, 4
+            )
+            detections = rows[dets, :4]
+            result = np.ones((len(tracks), len(dets)))
+            for kind, buffer in terms:
+                if kind == IOU:
+                    result *= iou_matrix(predicted, detections, buffer)
+                elif kind == IOU_LAST_SEEN:
+                    result *= iou_matrix(last_seen, detections, buffer)
+                elif kind == BBSI:
+                    result *= bbsi_matrix(predicted, detections)
+                elif kind == APPEARANCE:
+                    cos = np.ones((len(tracks), len(dets)))
+                    for a, t in enumerate(tracks):
+                        vector = self.tracks[t].vector
+                        for b, i in enumerate(dets):
+                            other = self.vectors[i]
+                            if vector is not None and other is not None:
+                                cos[a, b] = min(1.0, max(0.0, float(vector @ other)))
+                    result *= cos
+                else:
+                    assert kind == SCORE
+                    result *= rows[dets, 4]
+            return result
+
+    return Mistake
+
+
+def appearance_threshold_inclusive(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def match(self, rows: FloatArray, level: dict[int, int]) -> dict[int, int]:
+            # Includes pairs equal to the minimum of an appearance stage.
+            matches: dict[int, int] = {}
+            for number, (dets_bits, state_bits, terms, _, _, prefer) in enumerate(self.stages):
+                tracks = [
+                    t
+                    for t, track in enumerate(self.tracks)
+                    if t not in matches and track.state & state_bits
+                ]
+                used = set(matches.values())
+                dets = [i for i in sorted(level) if i not in used and level[i] & dets_bits]
+                before, similarity = self.similarity(tracks, rows, dets, terms)
+                if any(kind == APPEARANCE for kind, _ in terms):
+                    allowed = similarity >= self.limits.min_similarity[number]
+                else:
+                    allowed = similarity > self.limits.min_similarity[number]
+                if self.same_class:
+                    for a, t in enumerate(tracks):
+                        for b, i in enumerate(dets):
+                            allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
+                values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
+                for a, b in best_matching(np.where(allowed, values, 0.0)):
+                    matches[tracks[a]] = dets[b]
+            return matches
+
+    return Mistake
+
+
+def appearance_absolute_cosine(base: type[ReferenceEngine]) -> type:
+    class Mistake(base):  # type: ignore[valid-type,misc]
+        def product(
+            self,
+            tracks: list[int],
+            rows: FloatArray,
+            dets: list[int],
+            terms: list[tuple[int, float]],
+        ) -> FloatArray:
+            # Takes the absolute cosine, so opposite looks match too.
+            predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
+            last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(
+                -1, 4
+            )
+            detections = rows[dets, :4]
+            result = np.ones((len(tracks), len(dets)))
+            for kind, buffer in terms:
+                if kind == IOU:
+                    result *= iou_matrix(predicted, detections, buffer)
+                elif kind == IOU_LAST_SEEN:
+                    result *= iou_matrix(last_seen, detections, buffer)
+                elif kind == BBSI:
+                    result *= bbsi_matrix(predicted, detections)
+                elif kind == APPEARANCE:
+                    cos = np.zeros((len(tracks), len(dets)))
+                    for a, t in enumerate(tracks):
+                        vector = self.tracks[t].vector
+                        if vector is None:
+                            continue
+                        for b, i in enumerate(dets):
+                            other = self.vectors[i]
+                            if other is None:
+                                continue
+                            cos[a, b] = min(1.0, abs(float(vector @ other)))
+                    result *= cos
+                else:
+                    assert kind == SCORE
+                    result *= rows[dets, 4]
+            return result
+
+    return Mistake
+
+
 MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "memory not normalized": not_normalized,
     "keep and 1 - keep swapped": keep_swapped,
@@ -1322,6 +1462,10 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
     "fade applied after the minimum": fade_after_minimum,
     "fade applied after prefer": fade_after_prefer,
     "fade_to ignored": fade_to_ignored,
+    "appearance stage fades": fade_on_appearance,
+    "missing appearance vectors match": missing_vectors_match,
+    "appearance minimum is inclusive": appearance_threshold_inclusive,
+    "appearance cosine uses absolute value": appearance_absolute_cosine,
 }
 
 

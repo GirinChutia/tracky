@@ -34,7 +34,7 @@ pub enum Error {
     StageDets { stage: usize, bits: u8 },
     /// A stage takes no tracks, or unknown states.
     StageTracks { stage: usize, bits: u8 },
-    /// A similarity without exactly one `IoU` or `BBSI` term.
+    /// A similarity without exactly one `IoU`, `BBSI` or `Appearance` term.
     SimilarityTerms { stage: usize, count: usize },
     /// A minimum similarity below 1/3 with `BBSI`.
     BbsiMinimum { stage: usize, value: f32 },
@@ -105,6 +105,8 @@ pub enum Error {
     BonusWeight { stage: usize, value: f32 },
     /// `AppearanceBonus.boost` outside its range.
     BonusBoost { stage: usize, value: f32 },
+    /// An `Appearance` stage with an `AppearanceFloor` or `AppearanceBonus`.
+    AppearancePreference { stage: usize },
     /// Embeddings given to a config that uses none.
     EmbeddingsUnused,
     /// No embeddings given to a config that uses them.
@@ -169,7 +171,7 @@ impl fmt::Display for Error {
             ),
             Self::SimilarityTerms { stage, count } => write!(
                 f,
-                "stages[{stage}].similarity needs exactly one IoU or BBSI, got {count}"
+                "stages[{stage}].similarity needs exactly one IoU, BBSI or Appearance, got {count}"
             ),
             Self::BbsiMinimum { stage, value } => write!(
                 f,
@@ -311,6 +313,11 @@ impl fmt::Display for Error {
                 f,
                 "stages[{stage}].prefer: AppearanceBonus.boost must be between 0 and 2, \
                  got {value:?}"
+            ),
+            Self::AppearancePreference { stage } => write!(
+                f,
+                "stages[{stage}] already matches by appearance, so AppearanceFloor and \
+                 AppearanceBonus are not allowed with an Appearance similarity"
             ),
             Self::EmbeddingsUnused => {
                 f.write_str("embeddings are not used: no stage of the config uses appearance")

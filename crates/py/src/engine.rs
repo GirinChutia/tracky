@@ -30,9 +30,11 @@ const DETACH_NUMBERS: usize = 1 << 18;
 const DETACH_PAIRS: usize = 1_500_000;
 
 /// `(detection bits, track-state bits, [(term, parameter)], min_similarity,
-/// min_similarity_per_tenfold, [(kind, a, b, c)])`. A preference is a `Direction`
-/// `(0, per_radian, steps, min_shift)`, an `AppearanceFloor` `(1, max_distance,
-/// min_iou, 0)` or an `AppearanceBonus` `(2, weight, boost, 0)`.
+/// min_similarity_per_tenfold, [(kind, a, b, c)])`. A term is an `IoU` `(0, buffer)`,
+/// a `Score` `(1, 0)`, an `IoULastSeen` `(2, buffer)`, a `BBSI` `(3, 0)` or an
+/// `Appearance` `(4, 0)`. A preference is a `Direction` `(0, per_radian, steps,
+/// min_shift)`, an `AppearanceFloor` `(1, max_distance, min_iou, 0)` or an
+/// `AppearanceBonus` `(2, weight, boost, 0)`.
 type StageTuple = (
     i64,
     i64,
@@ -165,6 +167,7 @@ fn stage(
             1 => Ok(Term::Score),
             2 => Ok(Term::IouLastSeen { buffer: parameter }),
             3 => Ok(Term::Bbsi),
+            4 => Ok(Term::Appearance),
             _ => Err(PyValueError::new_err(format!(
                 "unknown similarity term {kind}"
             ))),
@@ -194,8 +197,9 @@ pub struct PyEngine {
     stream: Mutex<Stream>,
     /// Frames per second, if frames are timed by counting them.
     fps: Option<f64>,
-    /// Whether a stage prefers the appearance bonus, which compares every pair of a stage.
-    bonus: bool,
+    /// Whether a stage compares every pair of tracks and detections: the appearance
+    /// bonus and an `Appearance` stage do.
+    all_pairs: bool,
 }
 
 /// Everything that changes from frame to frame, behind one lock.
@@ -253,10 +257,11 @@ impl PyEngine {
         fps: Option<f64>,
         appearance: Option<(f32, bool)>,
     ) -> PyResult<Self> {
-        // Kind 2 of a preference is the appearance bonus.
-        let bonus = stages
-            .iter()
-            .any(|stage| stage.5.iter().any(|&(kind, ..)| kind == 2));
+        // Kind 2 of a preference is the appearance bonus, and term 4 is Appearance.
+        let all_pairs = stages.iter().any(|stage| {
+            stage.2.iter().any(|&(kind, _)| kind == 4)
+                || stage.5.iter().any(|&(kind, ..)| kind == 2)
+        });
         let spec = Spec {
             scores: ScoreLevels {
                 strong,
@@ -294,7 +299,7 @@ impl PyEngine {
         Ok(Self {
             stream: Mutex::new(Stream { engine, frame: 0 }),
             fps,
-            bonus,
+            all_pairs,
         })
     }
 
@@ -411,7 +416,7 @@ impl PyEngine {
         // cost more than the frame. Large appearance work releases it too.
         let detach = size >= DETACH_FROM
             || size.saturating_mul(width) >= DETACH_NUMBERS
-            || (self.bonus
+            || (self.all_pairs
                 && tracks.saturating_mul(dets_count).saturating_mul(width) >= DETACH_PAIRS);
         let out = if detach {
             py.detach(|| frame.run())

@@ -9,6 +9,7 @@ from dataclasses import replace
 
 from tracky.config import (
     BBSI,
+    Appearance,
     AppearanceBonus,
     AppearanceFloor,
     AppearanceMemory,
@@ -51,18 +52,41 @@ def _check_shared(
 
 
 def _check_appearance_options(
-    preset: Callable[..., Config], appearance: bool, **given: object
+    preset: Callable[..., Config], appearance: bool, reid: bool = False, **given: object
 ) -> None:
     """Raise if an appearance option is changed although the preset does not use it."""
     if appearance:
         return
     defaults = preset.__kwdefaults__ or {}
     for name, value in given.items():
+        # The memory weight also applies to the appearance-only re-identification stage.
+        if name == "appearance_keep" and reid and "reid" in defaults:
+            continue
         if value != defaults[name]:
+            needs = f"{preset.__name__}(appearance=True)"
+            if name == "appearance_keep" and "reid" in defaults:
+                needs += f" or {preset.__name__}(reid=True)"
             raise ConfigError(
-                f"{name} ({value}) needs {preset.__name__}(appearance=True); without "
+                f"{name} ({value}) needs {needs}; without "
                 "appearance it has no effect, so leave it at its default"
             )
+
+
+def _check_reid_options(reid: bool, reid_min_similarity: float, max_unseen_s: float) -> None:
+    """Raise if a re-identification option is set when it cannot have an effect."""
+    if not reid:
+        if reid_min_similarity != 0.75:
+            raise ConfigError(
+                f"reid_min_similarity ({reid_min_similarity}) needs reid=True; with reid False "
+                "appearance-only re-identification is off and reid_min_similarity has no "
+                "effect, so leave it at its default"
+            )
+        return
+    if max_unseen_s == 0:
+        raise ConfigError(
+            "reid=True needs max_unseen_s above 0; with max_unseen_s 0 a lost track is "
+            "removed at its first miss, so re-identification has nothing to match"
+        )
 
 
 def _check_fading_options(preset: Callable[..., Config], fade_s: float, fade_to: float) -> None:
@@ -146,6 +170,8 @@ def _two_stage(
     appearance_keep: float,
     fade_s: float = 0.0,
     fade_to: float = 0.5,
+    reid: bool = False,
+    reid_min_similarity: float = 0.75,
 ) -> Config:
     """The matching of ``botsort`` and ``tracky``, checked with the names of ``preset``."""
     strong = _number("strong_score", strong_score, 0.0, 1.0)
@@ -155,12 +181,16 @@ def _two_stage(
     _check_order(preset, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
     _instance("appearance", appearance, bool)
+    _instance("reid", reid, bool)
+    reid_minimum = _number("reid_min_similarity", reid_min_similarity, 0.0, 1.0, below_high=True)
+    _check_reid_options(reid, reid_minimum, _number("max_unseen_s", max_unseen_s, 0.0))
     distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
     floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
     _check_appearance_options(
         preset,
         appearance,
+        reid,
         appearance_distance=distance,
         appearance_min_iou=floor_iou,
         appearance_keep=keep,
@@ -169,6 +199,15 @@ def _two_stage(
     stages = [Match(dets="strong", min_similarity=min_iou, prefer=prefer)]
     if weak < strong:
         stages.append(Match(dets="weak", min_similarity=min_iou))
+    if reid:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=("lost",),
+                similarity=Appearance(),
+                min_similarity=reid_minimum,
+            )
+        )
     return Config(
         scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
         stages=stages,
@@ -176,7 +215,7 @@ def _two_stage(
             confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, fade_s=fade_s, fade_to=fade_to
         ),
         same_class=same_class,
-        appearance=AppearanceMemory(keep=keep) if appearance else AppearanceMemory(),
+        appearance=AppearanceMemory(keep=keep) if appearance or reid else AppearanceMemory(),
     )
 
 
@@ -264,6 +303,8 @@ def tracky(
     appearance_distance: float = 0.25,
     appearance_min_iou: float = 0.5,
     appearance_keep: float = 0.9,
+    reid: bool = False,
+    reid_min_similarity: float = 0.75,
 ) -> Config:
     """tracky: our own preset, chosen by our simulated tests. Not a published method.
 
@@ -303,7 +344,15 @@ def tracky(
         appearance_min_iou: the similarity before fading above which the floor applies, 0 to 1.
             From the paper (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
-            From the paper, 0.9.
+            From the paper, 0.9. Allowed with ``appearance=True`` or ``reid=True``.
+        reid: find lost people again by their looks alone, even in another place. True adds
+            a final stage that matches lost tracks to strong detections by `Appearance`
+            similarity, and takes ``embeddings`` in ``update``. False, the default, leaves
+            the preset unchanged. Needs ``max_unseen_s`` above 0.
+        reid_min_similarity: the appearance cosine a re-identification pair must exceed, at
+            least 0 and below 1. 0.75 matches BoT-SORT's cosine distance 0.25 (1 - 0.25),
+            conservative for a match without boxes. Only with ``reid=True``; otherwise it
+            must be left at its default.
     """
     fade = _number("fade_s", fade_s, 0.0)
     fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
@@ -323,6 +372,8 @@ def tracky(
         appearance_keep=appearance_keep,
         fade_s=fade,
         fade_to=fade_floor,
+        reid=reid,
+        reid_min_similarity=reid_min_similarity,
     )
 
 

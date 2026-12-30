@@ -5,10 +5,10 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
-**In one paragraph:** tracky has eight trackers, camera motion and appearance matching, all on one
-Rust engine. Without camera motion and appearance it is at least 37 times faster than the other packages we
-could time. Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
-best one. Nothing is published yet.
+**In one paragraph:** tracky has eight trackers, camera motion, appearance matching and looks-only
+re-identification, all on one Rust engine. Without camera motion and appearance it is at least 37 times
+faster than the other packages we could time. Its accuracy is close to the best of them but not ahead, and it
+switches ids more often than the best one. Nothing is published yet.
 
 ## Done
 
@@ -25,7 +25,7 @@ All are configs of the same engine, so their parts can be mixed.
 | `sfsort` | SFSORT, 2024 | needs `image_size` |
 | `botsort` | BoT-SORT, 2022 | appearance is optional |
 | `deepocsort` | Deep OC-SORT, 2023 | needs embeddings |
-| `tracky` | our own | `botsort` with fading trust in lost tracks |
+| `tracky` | our own | `botsort` with fading trust in lost tracks; `reid=True` finds lost people by looks alone |
 
 ### Package
 
@@ -34,6 +34,8 @@ All are configs of the same engine, so their parts can be mixed.
 - [x] Time in seconds, so dropped frames and changing frame rates are handled
 - [x] Camera motion: `update(..., camera=)` with any matrix, and `CameraMotion`, which measures it without OpenCV
 - [x] Appearance: `update(..., embeddings=)`, a memory per track, two matching rules
+- [x] Appearance-only re-identification: `Appearance()` similarity and `tracky(reid=True)`,
+      see [decision 0007](decisions/0007-appearance-only-reid.md)
 - [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
 - [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models
 - [x] Release workflow for PyPI, prepared but never run
@@ -107,7 +109,7 @@ with other packages are not in the repository yet.
 3. **Trusting lost tracks less over time helps,** if the detector rarely misses people. With a detector that misses many it can hurt, because the tracker cannot tell "missed for a moment" from "gone".
 4. **A paper's rule can fail when read literally.** OC-SORT's direction rule multiplied id switches for people who stand or walk slowly: over three frames their direction is mostly detector noise.
 5. **Ideas that did not work:** matching tracks that are still followed before lost ones, letting the speed of lost tracks fade, a higher minimum overlap, and no new track on top of another.
-6. **Appearance as in these papers does not find people again.** It only helps to choose between boxes that already overlap a track.
+6. **Appearance as in these papers does not find people again.** It only helps to choose between boxes that already overlap a track. Finding a lost person by looks alone needs a separate stage with no spatial gate: `Appearance()` and `tracky(reid=True)`.
 7. **Part of a low id-switch count is reporting less.** A tracker that reports people later, or leaves out hard ones, switches less.
 
 ### About testing
@@ -123,14 +125,16 @@ with other packages are not in the repository yet.
 
 - More id switches than the best package.
 - `CameraMotion` can mistake a moving object for the camera if the background is completely blank.
-- Appearance has not been tested with a real model on real video.
+- Appearance and re-identification have not been tested with a real model on real video.
+- Re-identification is still bounded by `max_unseen_s` / `edge_unseen_s` and usable prediction
+  bounds; its 0.75 minimum is BoT-SORT's cosine distance, not tuned on real video.
 - Speed has only been measured on an Apple M5.
 - Upright boxes only.
 
 ## To do next
 
 1. [x] Finish the fixes from the joint review
-2. [ ] Find lost people again by their looks alone, even in another place, as an option of `tracky`
+2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [ ] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
 4. [ ] Test appearance on MOT17 with a real model whose licence allows it
 5. [ ] Presets `hybridsort`, `boosttrack`, `tracktrack`

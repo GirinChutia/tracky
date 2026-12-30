@@ -15,6 +15,10 @@ import pytest
 import tracky
 from tracky import (
     BBSI,
+    Appearance,
+    AppearanceBonus,
+    AppearanceFloor,
+    AppearanceMemory,
     AverageVelocity,
     Config,
     ConfigError,
@@ -130,6 +134,7 @@ def test_new_track_follows_strong() -> None:
         Direction,
         IoU,
         BBSI,
+        Appearance,
         Score,
     ],
 )
@@ -212,10 +217,22 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: Match(tracks=("new",)), "Match.tracks must hold one or more"),
         (lambda: Match(tracks=("lost", "lost")), "each once"),
         (lambda: Match(similarity=0.5), "Match.similarity must be a Similarity"),
-        (lambda: Match(similarity=Score()), "Match.similarity needs exactly one IoU or BBSI"),
-        (lambda: Match(similarity=Score() * Score()), "needs exactly one IoU or BBSI"),
-        (lambda: Match(similarity=IoU() * IoU()), "needs exactly one IoU or BBSI"),
-        (lambda: Match(similarity=IoU() * Score() * IoU()), "needs exactly one IoU or BBSI"),
+        (
+            lambda: Match(similarity=Score()),
+            "Match.similarity needs exactly one IoU, BBSI or Appearance",
+        ),
+        (
+            lambda: Match(similarity=Score() * Score()),
+            "needs exactly one IoU, BBSI or Appearance",
+        ),
+        (
+            lambda: Match(similarity=IoU() * IoU()),
+            "needs exactly one IoU, BBSI or Appearance",
+        ),
+        (
+            lambda: Match(similarity=IoU() * Score() * IoU()),
+            "needs exactly one IoU, BBSI or Appearance",
+        ),
         (lambda: Match(min_similarity=1.0), "Match.min_similarity must be at least 0 and below 1"),
         (lambda: Match(min_similarity=-0.1), "Match.min_similarity must be at least 0"),
         (lambda: Lifecycle(confirm_hits=0), "Lifecycle.confirm_hits must be between 1 and"),
@@ -237,7 +254,10 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: valid_config(lifecycle=1), "Config.lifecycle must be a Lifecycle"),
         (lambda: valid_config(same_class=1), "Config.same_class must be a bool"),
         (lambda: IoU(track_box="last"), "IoU.track_box must be 'predicted' or 'last_seen'"),
-        (lambda: Match(similarity=IoU() * BBSI()), "needs exactly one IoU or BBSI"),
+        (
+            lambda: Match(similarity=IoU() * BBSI()),
+            "needs exactly one IoU, BBSI or Appearance",
+        ),
         (
             lambda: Match(similarity=BBSI()),
             "min_similarity must be at least 1/3 with BBSI, got 0.2",
@@ -261,6 +281,37 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
 def test_rejects(build: Callable[[], object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         build()
+
+
+def test_appearance_is_a_similarity_measure() -> None:
+    assert repr(Appearance()) == "Appearance()"
+    assert Score() * Appearance() == Appearance() * Score()
+    assert repr(Score() * Appearance()) == "Appearance() * Score()"
+    stage = Match(similarity=Appearance(), min_similarity=0.0)
+    assert stage.similarity == Appearance()
+    assert Match(similarity=Score() * Appearance(), prefer=[Direction()]).similarity == (
+        Appearance() * Score()
+    )
+    # An Appearance term uses the appearance memory.
+    config = Config(
+        stages=[stage],
+        scores=ONE_LEVEL,
+        appearance=AppearanceMemory(keep=0.5),
+    )
+    assert config.appearance == AppearanceMemory(keep=0.5)
+    # A product can only multiply Appearance with Score and at most one measure.
+    with pytest.raises(ConfigError, match="exactly one IoU, BBSI or Appearance"):
+        Match(similarity=Appearance() * IoU())
+    with pytest.raises(ConfigError, match="exactly one IoU, BBSI or Appearance"):
+        Match(similarity=Appearance() * Appearance())
+
+
+@pytest.mark.parametrize("preference", [AppearanceFloor(), AppearanceBonus()])
+def test_appearance_rejects_floor_and_bonus(preference: Any) -> None:
+    with pytest.raises(ConfigError, match="already matches by appearance"):
+        Match(similarity=Appearance(), prefer=[preference])
+    with pytest.raises(ConfigError, match="already matches by appearance"):
+        Match(similarity=Appearance() * Score(), prefer=[preference])
 
 
 def test_config_error_is_a_value_error() -> None:

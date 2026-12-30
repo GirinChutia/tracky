@@ -12,7 +12,7 @@ use std::hint::black_box;
 use common::{KALMAN, Matrix, scene, spec, stage, with_options};
 use tracky_engine::{
     AppearanceBonus, AppearanceFloor, ConstantVelocity, Direction, EmbeddingInput, Memory, Motion,
-    Options, Spec, Term, dets, states,
+    Options, Spec, Stage, Term, dets, states,
 };
 
 thread_local! {
@@ -133,7 +133,24 @@ fn frames_do_not_allocate_after_warm_up() {
     fading.lifecycle.fade_s = 0.5;
     fading.lifecycle.fade_to = 0.3;
 
-    for s in [base(), observed, averaged, still, appearing, fading] {
+    // An appearance-only re-identification stage for lost tracks, with a memory.
+    let mut reid = base();
+    reid.stages.push(Stage {
+        dets: dets::STRONG,
+        tracks: states::LOST,
+        similarity: vec![Term::Appearance],
+        min_similarity: 0.75,
+        min_similarity_per_tenfold: 0.0,
+        prefer: Vec::new(),
+        floor: None,
+        bonus: None,
+    });
+    reid.memory = Some(Memory {
+        keep: 0.9,
+        by_score: false,
+    });
+
+    for s in [base(), observed, averaged, still, appearing, fading, reid] {
         check(&s);
     }
 }

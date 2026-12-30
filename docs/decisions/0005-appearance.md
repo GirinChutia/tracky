@@ -4,7 +4,8 @@ Status: accepted 2026-12-29.
 
 What an object looks like helps where boxes alone cannot: people who cross. Appearance only
 chooses among the pairs whose boxes already overlap enough, and a track is gone after
-`max_unseen_s`, so it does not find a person who reappears somewhere else. The looks come as an *embedding*, a list of numbers from a neural network:
+`max_unseen_s`, so it does not find a person who reappears somewhere else. That needs a
+stage with no spatial gate; see [0007](0007-appearance-only-reid.md). The looks come as an *embedding*, a list of numbers from a neural network:
 similar numbers mean similar looks. tracky takes embeddings from any source. Papers:
 
 - BoT-SORT: Aharon et al., 2022 (arXiv 2206.14651), 3.3

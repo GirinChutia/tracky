@@ -13,8 +13,9 @@ less than half:
 
     similarity = similarity * max(exp(-unseen_s / fade_s), fade_to)
 
-- For tracks that are lost when the frame begins, in every stage and with every similarity. `unseen_s` is the time of
-  this frame minus the time of the track's last match.
+- For tracks that are lost when the frame begins, in every spatial stage (`IoU` or `BBSI`) and with every such
+  similarity. `Appearance` stages do not fade: an appearance vector does not drift while the person is unseen; see
+  [0007](0007-appearance-only-reid.md). `unseen_s` is the time of this frame minus the time of the track's last match.
 - Applied after `Score` and before the minimum similarity, the class check and `prefer`.
 - `Lifecycle.fade_s`, seconds, 0 or more, default 0 (off). `Lifecycle.fade_to`, 0 to 1, default 0.5.
 - With a minimum of 0.2 and `fade_to` 0.5 a long-lost track still needs an IoU above 0.4. A
@@ -24,7 +25,8 @@ less than half:
 ## Preset
 
 `tracky(strong_score=0.6, weak_score=0.1, new_track_score=0.7, min_iou=0.2, confirm_hits=1, max_unseen_s=1.0,
-fade_s=1.0, fade_to=0.5, same_class=True)`, and the appearance options of `botsort`.
+fade_s=1.0, fade_to=0.5, same_class=True)`, the appearance options of `botsort`, and `reid=False`,
+`reid_min_similarity=0.75` from [0007](0007-appearance-only-reid.md).
 
 New objects are reported at once. `confirm_hits=3` waits for three matches: ids are a little steadier, but 2 to 3% of the correct boxes are lost.
 

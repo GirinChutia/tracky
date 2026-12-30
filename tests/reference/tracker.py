@@ -45,7 +45,7 @@ STRONG, WEAK = 1, 2
 TENTATIVE, CONFIRMED, LOST = 1, 2, 4
 STATE_NUMBER = {TENTATIVE: 0, CONFIRMED: 1, LOST: 2}
 # Similarity terms.
-IOU, SCORE, IOU_LAST_SEEN, BBSI = 0, 1, 2, 3
+IOU, SCORE, IOU_LAST_SEEN, BBSI, APPEARANCE = 0, 1, 2, 3, 4
 # Motion models.
 CONSTANT_VELOCITY, AVERAGE_VELOCITY, STATIONARY = 0, 1, 2
 # Preferences, as (kind, a, b, c). Each stage holds at most one of each kind.
@@ -336,8 +336,11 @@ class ReferenceEngine:
         self.edge_unseen_s = edge_unseen_s
         self.image_size = image_size
         self.fade = (fade_s, fade_to) if fade_s > 0 else None
-        # The memory exists only if some stage prefers an appearance floor or bonus.
-        uses = any(kind != DIRECTION for stage in stages for kind, *_ in stage[5])
+        # The memory exists if some stage matches by appearance or prefers an appearance floor
+        # or bonus.
+        uses = any(kind == APPEARANCE for stage in stages for kind, _buffer in stage[2]) or any(
+            kind != DIRECTION for stage in stages for kind, *_ in stage[5]
+        )
         self.appearance = appearance if uses else None
         self.dim: int | None = None  # embedding width, from the first accepted frame
         # How often each rule applied, for the property test's report.
@@ -675,7 +678,8 @@ class ReferenceEngine:
         so that a product that underflows is 0 in both.
         """
         before = self.product(tracks, rows, dets, terms).astype(np.float32).astype(np.float64)
-        if self.fade is None:
+        # An appearance stage never fades: a look does not depend on where a track was last seen.
+        if self.fade is None or any(kind == APPEARANCE for kind, _buffer in terms):
             return before, before
         faded = before * self.fade_factors(tracks)[:, None]
         return before, faded.astype(np.float32).astype(np.float64)
@@ -718,6 +722,18 @@ class ReferenceEngine:
                 result *= iou_matrix(last_seen, detections, buffer)
             elif kind == BBSI:
                 result *= bbsi_matrix(predicted, detections)
+            elif kind == APPEARANCE:
+                cos = np.zeros((len(tracks), len(dets)))
+                for a, t in enumerate(tracks):
+                    vector = self.tracks[t].vector
+                    if vector is None:
+                        continue
+                    for b, i in enumerate(dets):
+                        other = self.vectors[i]
+                        if other is None:
+                            continue
+                        cos[a, b] = clamp(float(vector @ other), 0.0, 1.0)
+                result *= cos
             else:
                 assert kind == SCORE
                 result *= rows[dets, 4]

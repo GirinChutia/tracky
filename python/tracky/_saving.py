@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 
 from tracky.config import (
     BBSI,
+    Appearance,
     AppearanceBonus,
     AppearanceFloor,
     AppearanceMemory,
@@ -49,7 +50,7 @@ _MOTIONS: dict[str, type] = {
     "average_velocity": AverageVelocity,
     "stationary": Stationary,
 }
-_TERMS: dict[str, type] = {"iou": IoU, "bbsi": BBSI, "score": Score}
+_TERMS: dict[str, type] = {"iou": IoU, "bbsi": BBSI, "score": Score, "appearance": Appearance}
 _PREFERENCES: dict[str, type] = {
     "direction": Direction,
     "appearance_floor": AppearanceFloor,
@@ -153,7 +154,7 @@ def _stage(data: object, path: str) -> Match:
         for i, term in enumerate(_array(values["similarity"], f"{path}.similarity"))
     ]
     if not terms:
-        raise ConfigError(f"{path}.similarity needs exactly one IoU or BBSI, got []")
+        raise ConfigError(f"{path}.similarity needs exactly one IoU, BBSI or Appearance, got []")
     values["similarity"] = terms[0] if len(terms) == 1 else Product(tuple(terms))
     values["prefer"] = [
         _typed(preference, f"{path}.prefer[{i}]", _PREFERENCES)

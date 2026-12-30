@@ -72,8 +72,10 @@ Early development: settings and names may still change between versions. The
 trackers, `sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `botsort`, `deepocsort` and `tracky`, for upright boxes. It has
 camera motion compensation: `CameraMotion` measures the motion, and `camera=` applies it. It has appearance:
 `update(..., embeddings=...)` takes the embeddings of your own model, for `botsort(appearance=True)` and
-`deepocsort`. `tracky.reid` supplies crops and `OnnxEmbedder` for an ONNX model (extra `tracky[onnx]`);
-no model weights are included. See [Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md).
+`deepocsort`, which choose among overlapping boxes. `Appearance()` matches by looks alone with no box overlap,
+and `tracky(reid=True)` uses it to find a lost person again elsewhere. `tracky.reid` supplies crops and
+`OnnxEmbedder` for an ONNX model (extra `tracky[onnx]`); no model weights are included. See
+[Appearance embeddings](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md).
 
 The plan is in [`docs/PLAN.md`](https://github.com/GirinChutia/tracky/blob/main/docs/PLAN.md).
 
