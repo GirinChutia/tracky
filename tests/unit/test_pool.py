@@ -188,7 +188,7 @@ def test_fast_camera_does_not_wait_for_slow_callback() -> None:
 
     with StreamPool(workers=2, fps=30) as pool:
         pool.add("slow", slow_tracker)
-        pool.add("fast", "bytetrack")
+        pool.add("fast", "bytetrack", confirm_hits=1)
         # The first slow frame starts a track; the second enters the callback.
         pool.submit("slow", box_a).result()
         slow_future = pool.submit("slow", box_b)
@@ -222,7 +222,7 @@ def test_errors_in_one_frame_do_not_break_the_stream_or_pool() -> None:
     good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
     moved = np.array([[1, 0, 11, 10, 0.9, 0]], dtype=np.float32)
     bad = np.array([[0, 0, 0, 0, 0.9, 0]], dtype=np.float32)
-    with StreamPool("bytetrack", workers=2) as pool:
+    with StreamPool("bytetrack", workers=2, confirm_hits=1) as pool:
         pool.add("cam")
         pool.add("other")
         assert pool.submit("cam", good, timestamp=0.0).result().ids.tolist() == [1]
@@ -235,7 +235,7 @@ def test_errors_in_one_frame_do_not_break_the_stream_or_pool() -> None:
 
 
 def test_add_remove_tracker_streams_and_defaults() -> None:
-    pool = StreamPool("bytetrack", workers=2, strong_score=0.5)
+    pool = StreamPool("bytetrack", workers=2, strong_score=0.5, confirm_hits=1)
     try:
         assert len(pool) == 0
         assert pool.streams == ()
@@ -288,7 +288,7 @@ def test_pool_without_default_config_needs_per_stream_config() -> None:
         with pytest.raises(ValueError, match="override"):
             pool.add("other", Tracker("bytetrack"), strong_score=0.5)
     # Explicit close and submitting afterwards.
-    pool = StreamPool("bytetrack", workers=2)
+    pool = StreamPool("bytetrack", workers=2, confirm_hits=1)
     pool.add("cam")
     good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
     pending = pool.submit("cam", good, timestamp=0.0)

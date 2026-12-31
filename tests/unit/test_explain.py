@@ -11,8 +11,9 @@ def test_design_example() -> None:
     text = Tracker("bytetrack", fps=30, max_unseen_s=2.0).explain()
     assert (
         "lifecycle\n"
-        "  confirm_hits          1\n"
+        "  confirm_hits          2\n"
         "  max_unseen_s          2.0    (you; bytetrack uses 1.0)\n"
+        "  new_track_max_iou     0.5\n"
         "  max_tracks            1000\n"
     ) in text
     assert text.count("(you") == 1
@@ -29,7 +30,6 @@ def test_every_value_is_shown() -> None:
         "edge_unseen_s",
         "fade_s",
         "fade_to",
-        "new_track_max_iou",
         "min_similarity_per_tenfold",
         "prefer",
     }
@@ -183,9 +183,9 @@ def test_reid_shows_the_appearance_section_and_its_stage() -> None:
     assert "by_score" in text
     assert "keep                  0.9" in text
     assert "(you; tracky has no appearance)" in text
-    assert "stages[2]" in text
+    assert "stages[4]" in text
     assert "Appearance()" in text
-    assert "(you; tracky has no stages[2])" in text
+    assert "(you; tracky has no stages[4])" in text
 
 
 def test_long_values_keep_a_space_before_the_mark() -> None:

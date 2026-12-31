@@ -252,7 +252,7 @@ def test_no_overlap_uses_new_track_level_and_appearance_stage() -> None:
 
     # With an Appearance stage for lost tracks, a lost track forces embedding of a far
     # strong detection even below new_track.
-    reid = Tracker(presets.tracky(reid=True, appearance_refresh_s=1.0))
+    reid = Tracker(presets.tracky(reid=True, appearance_refresh_s=1.0, confirm_hits=1))
     reid_recorder = Recorder()
     reid.update(dets(box(0.0)), timestamp=0.0, image=IMAGE, embedder=reid_recorder)
     assert reid_recorder.count == 1
@@ -424,7 +424,9 @@ def test_stats_expose_embedder_counters() -> None:
 
 def test_stream_pool_accepts_image_and_embedder() -> None:
     recorder = Recorder()
-    with StreamPool("botsort", fps=30, appearance=True, appearance_refresh_s=1.0) as pool:
+    with StreamPool(
+        "botsort", fps=30, appearance=True, appearance_refresh_s=1.0, confirm_hits=1
+    ) as pool:
         pool.add("cam")
         future = pool.submit("cam", dets(box(0.0)), image=IMAGE, embedder=recorder)
         out = future.result()

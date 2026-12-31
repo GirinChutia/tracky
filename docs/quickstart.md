@@ -38,11 +38,14 @@ dets = np.array(
     ],
     dtype=np.float32,
 )
+tracker.update(dets)
 tracks = tracker.update(dets)
 ```
 
 Call `update` once for each frame, in order. It returns the tracks seen in that
-frame. A track is one object followed over time.
+frame. A track is one object followed over time. `bytetrack` uses
+`confirm_hits=2`, so the first call starts its tracks as tentative and the second
+call confirms and returns them.
 
 `"bytetrack"` is a preset, a ready-made set of settings. The other presets are
 `"sort"`, `"ocsort"`, `"cbiou"`, `"sfsort"` and `"tracky"`, our own preset.
@@ -208,6 +211,7 @@ optional and is 0 if you leave it out.
 scores = np.array([0.9])
 class_ids = np.array([0])
 converted = tracky.Tracker("bytetrack", fps=30)
+converted.update(boxes=boxes, scores=scores, class_ids=class_ids)
 tracks = converted.update(boxes=boxes, scores=scores, class_ids=class_ids)
 print(tracks.ids)
 ```
@@ -260,9 +264,10 @@ print(tracks.det_index, forgiving.stats.invalid_boxes)
 ```
 
 ```text
-[1] 1
+[] 1
 ```
 
+The valid box starts a tentative track, so it is not returned yet; `invalid_boxes` is 1.
 An array with the wrong shape always raises.
 
 ## Show lost tracks
@@ -273,6 +278,7 @@ are left out of the results unless you ask for them.
 
 ```python
 shown = tracky.Tracker("bytetrack", fps=30, include=("lost",))
+shown.update(np.array([[100, 50, 140, 130, 0.9, 0]], dtype=np.float32))
 shown.update(np.array([[100, 50, 140, 130, 0.9, 0]], dtype=np.float32))
 tracks = shown.update(empty)
 for track in tracks:
@@ -286,8 +292,8 @@ for track in tracks:
 The box of a lost track is a prediction, not something the detector saw.
 
 `include` can also hold `"tentative"`: new tracks that have not yet been matched
-often enough to be confirmed. `sort` has these, and `bytetrack` has them only if
-you set `confirm_hits` above 1.
+often enough to be confirmed. `sort` has these, and `bytetrack` has them because it
+uses `confirm_hits=2` by default.
 
 `sort` removes a track at its first miss, so it has no lost tracks unless you set
 `max_unseen_s` above 0.
@@ -302,6 +308,7 @@ time. Ids and stats carry on, so ids stay unique across both videos.
 
 ```python
 tracker.reset()
+tracker.update(dets)
 tracks = tracker.update(dets)
 print(tracks.ids)
 ```
@@ -344,7 +351,7 @@ for pan in (0, 20, 40):
 ```
 
 ```text
-[1] False 0.0
+[] False 0.0
 [1] True 20.0
 [1] True 20.0
 ```
@@ -420,6 +427,7 @@ tracker = tracky.Tracker("botsort", fps=30, appearance=True)
 dets = np.array([[100, 50, 140, 130, 0.9, 0], [300, 50, 340, 130, 0.9, 0]], dtype=np.float32)
 # One row for each row of dets, in the same order. Every call uses the same width.
 embeddings = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+tracker.update(dets, embeddings=embeddings)
 tracks = tracker.update(dets, embeddings=embeddings)
 print(tracks.ids)
 ```
@@ -442,6 +450,7 @@ needed:
 reid = tracky.Tracker("tracky", fps=30, reid=True)
 look = np.array([[1.0, 0.0, 0.0]], dtype=np.float32)
 first = np.array([[100, 50, 140, 130, 0.9, 0]], dtype=np.float32)
+reid.update(first, embeddings=look)
 print(reid.update(first, embeddings=look).ids)
 empty_embeddings = np.zeros((0, 3), dtype=np.float32)
 print(reid.update(np.zeros((0, 6), dtype=np.float32), embeddings=empty_embeddings).ids)

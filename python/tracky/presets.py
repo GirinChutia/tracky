@@ -282,6 +282,11 @@ def boosttrack(
     )
 
 
+def _tracks_with_tentative(confirm_hits: int) -> tuple[TrackState, ...]:
+    """The tracks a weak or rescue stage takes: tentative ones only if they exist."""
+    return ("tentative", "confirmed") if confirm_hits > 1 else ("confirmed",)
+
+
 def _two_stage(
     preset: Callable[..., Config],
     *,
@@ -289,8 +294,10 @@ def _two_stage(
     weak_score: float,
     new_track_score: float,
     min_iou: float,
+    weak_min_iou: float,
     confirm_hits: int,
     max_unseen_s: float,
+    new_track_max_iou: float,
     same_class: bool,
     appearance: bool,
     appearance_distance: float,
@@ -303,13 +310,15 @@ def _two_stage(
     reid_min_similarity: float = 0.75,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
-    """The matching of ``botsort`` and ``tracky``, checked with the names of ``preset``."""
+    """The matching of ``botsort``, checked with the names of ``preset``."""
     strong = _number("strong_score", strong_score, 0.0, 1.0)
     weak = _number("weak_score", weak_score, 0.0, 1.0)
     _check_order(preset, "weak_score", weak, "strong_score", strong)
     new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
     _check_order(preset, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    weak_minimum = _number("weak_min_iou", weak_min_iou, 0.0, 1.0, below_high=True)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
     _instance("appearance", appearance, bool)
     _instance("reid", reid, bool)
     reid_minimum = _number("reid_min_similarity", reid_min_similarity, 0.0, 1.0, below_high=True)
@@ -331,7 +340,13 @@ def _two_stage(
     prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
     stages = [Match(dets="strong", min_similarity=min_iou, prefer=prefer)]
     if weak < strong:
-        stages.append(Match(dets="weak", min_similarity=min_iou))
+        stages.append(
+            Match(
+                dets="weak",
+                tracks=_tracks_with_tentative(confirm_hits),
+                min_similarity=weak_minimum,
+            )
+        )
     if reid:
         stages.append(
             Match(
@@ -345,7 +360,11 @@ def _two_stage(
         scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
         stages=stages,
         lifecycle=Lifecycle(
-            confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, fade_s=fade_s, fade_to=fade_to
+            confirm_hits=confirm_hits,
+            max_unseen_s=max_unseen_s,
+            new_track_max_iou=max_iou,
+            fade_s=fade_s,
+            fade_to=fade_to,
         ),
         same_class=same_class,
         appearance=(
@@ -363,8 +382,10 @@ def botsort(
     weak_score: float = 0.1,
     new_track_score: float = 0.7,
     min_iou: float = 0.2,
-    confirm_hits: int = 1,
+    weak_min_iou: float = 0.5,
+    confirm_hits: int = 2,
     max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
     same_class: bool = True,
     appearance: bool = False,
     appearance_distance: float = 0.25,
@@ -376,9 +397,10 @@ def botsort(
     """BoT-SORT: Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022.
 
     The association with boxes and with the camera's motion is always used. Strong
-    detections are matched first, then weak ones to the tracks left over. The camera's
-    motion is given to ``update`` as ``camera=``, which moves the tracks before they are
-    predicted. Without it, this is ``bytetrack`` with a higher bar for new tracks.
+    detections are matched first, then weak ones to the tentative and confirmed tracks
+    left over (confirmed only when ``confirm_hits`` is 1; ours). The camera's motion is
+    given to ``update`` as ``camera=``, which moves the tracks before they are predicted.
+    Without it, this is ``bytetrack`` with a higher bar for new tracks.
 
     With ``appearance=True``, the first stage also prefers pairs whose embeddings are
     similar (paper, 3.3), and ``update`` then needs ``embeddings=``. Only strong
@@ -394,13 +416,19 @@ def botsort(
             ``strong_score``. Ours. Equal to ``strong_score``, there is no second stage.
         new_track_score: an unmatched strong detection above this starts a track,
             ``strong_score`` to 1. From the paper.
-        min_iou: a pair must overlap more than this in both stages, at least 0 and
-            below 1. The paper's value for the first stage is 0.2; the second stage
-            uses the same value, which is ours.
+        min_iou: a pair must overlap more than this in the first stage, at least 0 and
+            below 1. The paper's value is 0.2.
+        weak_min_iou: a pair must overlap more than this in the weak stage, at least 0 and
+            below 1. Ours, 0.5 instead of the paper's second-stage rule of one threshold
+            for both stages.
         confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
-            probation, is from the paper.
+            probation, is from the paper; 2 is ours and suppresses tracks from a single
+            detection.
         max_unseen_s: seconds a lost track is kept. The paper keeps it 30 frames, which
             is 1 second at 30 frames per second.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization; the 0.5 value is ours.
         same_class: only match detections of the track's class. Ours.
         appearance: prefer pairs with similar embeddings in the first stage, and take
             ``embeddings`` in ``update``. False, the default, uses boxes only, as the
@@ -421,8 +449,10 @@ def botsort(
         weak_score=weak_score,
         new_track_score=new_track_score,
         min_iou=min_iou,
+        weak_min_iou=weak_min_iou,
         confirm_hits=confirm_hits,
         max_unseen_s=max_unseen_s,
+        new_track_max_iou=new_track_max_iou,
         same_class=same_class,
         appearance=appearance,
         appearance_distance=appearance_distance,
@@ -439,9 +469,13 @@ def tracky(
     weak_score: float = 0.1,
     new_track_score: float = 0.7,
     min_iou: float = 0.2,
-    confirm_hits: int = 1,
-    max_unseen_s: float = 1.0,
-    fade_s: float = 1.0,
+    weak_min_iou: float = 0.5,
+    tentative_min_iou: float = 0.3,
+    rescue_buffer: float = 0.5,
+    confirm_hits: int = 2,
+    max_unseen_s: float = 1.5,
+    new_track_max_iou: float = 0.5,
+    fade_s: float = 0.0,
     fade_to: float = 0.5,
     same_class: bool = True,
     appearance: bool = False,
@@ -453,45 +487,54 @@ def tracky(
     reid_min_similarity: float = 0.75,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
-    """tracky: our own preset, chosen by our simulated tests. Not a published method.
+    """tracky: our own preset, chosen by our benchmarks. Not a published method.
 
-    It is ``botsort`` with one more rule: a lost track counts for less the longer it is
-    unseen, down to ``fade_to``. Many id switches happen when a track that lost its person
-    takes the detection of someone still tracked, and this makes that less likely. The
-    reasons, the evidence and the limits are in ``docs/decisions/0006-tracky-preset.md``.
+    Four matching stages on ``IoU() * HeightOverlap()``, with constant-velocity motion:
+    confirmed and lost tracks first on strong detections, then confirmed tracks on weak
+    ones, then tentative tracks on strong ones, and finally a rescue stage on enlarged
+    boxes for tentative and confirmed tracks. New tracks are suppressed on top of live
+    tracks, and lost tracks are kept 1.5 seconds. The stage layout and these values are
+    ours. Optional fading of lost tracks and appearance-only re-identification remain
+    available.
 
-    Where the values come from: ``strong_score`` and ``new_track_score`` are from the
-    BoT-SORT paper. ``weak_score`` and the second stage's ``min_iou`` are ours, as in
-    ``botsort``. ``min_iou`` is the paper's 0.2 for the first stage. ``confirm_hits`` 1
-    comes from the paper, which has no probation; 3 is steadier, but drops 2 to 3% of the
-    correct boxes in our tests. ``max_unseen_s`` is the paper's 30 frames at 30 frames per
-    second. ``fade_s``, ``fade_to``, and ``same_class`` are ours. The appearance options are
-    the paper's, as in ``botsort``.
+    The design and evidence are in ``docs/decisions/0010-tracky-preset-v2.md``, which
+    replaces decision 0006. Sources: BYTE's weak stage, Hybrid-SORT's height overlap,
+    TrackTrack's start suppression and tentative-last staging, and C-BIoU's enlarged
+    rescue boxes.
 
     Args:
-        strong_score: a detection above this score is strong, 0 to 1. From the paper.
+        strong_score: a detection above this score is strong, 0 to 1. From BoT-SORT.
         weak_score: above this, and not strong, a detection is weak, 0 to
-            ``strong_score``. Ours.
+            ``strong_score``. Ours, as in ``botsort``.
         new_track_score: an unmatched strong detection above this starts a track,
-            ``strong_score`` to 1. From the paper.
-        min_iou: a pair must overlap more than this in both stages, at least 0 and
-            below 1. See above.
-        confirm_hits: matches in a row before a track is confirmed, at least 1. See above.
-        max_unseen_s: seconds a lost track is kept at most, before fading. See above.
+            ``strong_score`` to 1. From BoT-SORT.
+        min_iou: a pair must have a similarity above this in the first and rescue stages,
+            at least 0 and below 1. Ours.
+        weak_min_iou: a pair must have a similarity above this in the weak stage, at
+            least 0 and below 1. Ours.
+        tentative_min_iou: a pair must have a similarity above this in the tentative
+            stage, at least 0 and below 1. Ours.
+        rescue_buffer: each side of both boxes grows by this fraction before the rescue
+            stage, 0 to 100. 0 turns the rescue stage off. Ours, from C-BIoU.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours.
+        max_unseen_s: seconds a lost track is kept, at least 0. Ours.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization.
         fade_s: seconds over which a lost track fades: its similarities are multiplied by
-            ``exp(-unseen_s / fade_s)``. 0 is ``botsort``. Ours, from the tests of
-            decision 0006.
-        fade_to: the lowest factor of fading, 0 to 1. Ours, from the same tests. Only with
-            ``fade_s`` above 0; otherwise it must be left at its default.
+            ``exp(-unseen_s / fade_s)``, down to ``fade_to``. 0 turns fading off. Ours,
+            from decision 0006.
+        fade_to: the lowest factor of fading, 0 to 1. Only with ``fade_s`` above 0;
+            otherwise it must be left at its default.
         same_class: only match detections of the track's class. Ours.
-        appearance: prefer pairs with similar embeddings in the first stage, and take
-            ``embeddings`` in ``update``. As in ``botsort``.
+        appearance: prefer pairs with similar embeddings in the first and tentative
+            stages, and take ``embeddings`` in ``update``. As in ``botsort``.
         appearance_distance: the cosine distance below which the floor applies, 0 to 2.
-            From the paper (Eq. 12).
+            From BoT-SORT (Eq. 12).
         appearance_min_iou: the similarity before fading above which the floor applies, 0 to 1.
-            From the paper (Eq. 13).
+            From BoT-SORT (Eq. 13).
         appearance_keep: the weight of a track's old embedding against a new one, 0 to 1.
-            From the paper, 0.9. Allowed with ``appearance=True`` or ``reid=True``.
+            From BoT-SORT, 0.9. Allowed with ``appearance=True`` or ``reid=True``.
         appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
             finite and at least 0. Allowed with ``appearance=True`` or ``reid=True``. Ours.
         reid: find lost people again by their looks alone, even in another place. True adds
@@ -504,27 +547,102 @@ def tracky(
             must be left at its default.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
+    strong = _number("strong_score", strong_score, 0.0, 1.0)
+    weak = _number("weak_score", weak_score, 0.0, 1.0)
+    _check_order(tracky, "weak_score", weak, "strong_score", strong)
+    new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
+    _check_order(tracky, "strong_score", strong, "new_track_score", new_track)
+    _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    weak_minimum = _number("weak_min_iou", weak_min_iou, 0.0, 1.0, below_high=True)
+    tentative_minimum = _number("tentative_min_iou", tentative_min_iou, 0.0, 1.0, below_high=True)
+    rescue = _number("rescue_buffer", rescue_buffer, 0.0, 100.0)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
     fade = _number("fade_s", fade_s, 0.0)
     fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
     _check_fading_options(tracky, fade, fade_floor)
-    return _two_stage(
+    _instance("appearance", appearance, bool)
+    _instance("reid", reid, bool)
+    reid_minimum = _number("reid_min_similarity", reid_min_similarity, 0.0, 1.0, below_high=True)
+    _check_reid_options(reid, reid_minimum, max_unseen_s)
+    distance = _number("appearance_distance", appearance_distance, 0.0, 2.0)
+    floor_iou = _number("appearance_min_iou", appearance_min_iou, 0.0, 1.0, below_high=True)
+    keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
+    refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
+    _check_appearance_options(
         tracky,
-        strong_score=strong_score,
-        weak_score=weak_score,
-        new_track_score=new_track_score,
-        min_iou=min_iou,
-        confirm_hits=confirm_hits,
-        max_unseen_s=max_unseen_s,
+        appearance,
+        reid,
+        appearance_distance=distance,
+        appearance_min_iou=floor_iou,
+        appearance_keep=keep,
+        appearance_refresh_s=refresh,
+    )
+    geometry = _geometry("geometry", geometry)
+    similarity = IoU() * HeightOverlap()
+    prefer = [AppearanceFloor(max_distance=distance, min_iou=floor_iou)] if appearance else []
+    stages = [
+        Match(
+            dets="strong",
+            tracks=("confirmed", "lost") if max_unseen_s > 0 else ("confirmed",),
+            similarity=similarity,
+            min_similarity=min_iou,
+            prefer=prefer,
+        )
+    ]
+    if weak < strong:
+        stages.append(
+            Match(
+                dets="weak",
+                tracks=("confirmed",),
+                similarity=similarity,
+                min_similarity=weak_minimum,
+            )
+        )
+    if confirm_hits > 1:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=("tentative",),
+                similarity=similarity,
+                min_similarity=tentative_minimum,
+                prefer=prefer,
+            )
+        )
+    if rescue > 0:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=_tracks_with_tentative(confirm_hits),
+                similarity=IoU(buffer=rescue) * HeightOverlap(),
+                min_similarity=min_iou,
+            )
+        )
+    if reid:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=("lost",),
+                similarity=Appearance(),
+                min_similarity=reid_minimum,
+            )
+        )
+    return Config(
+        scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
+        stages=stages,
+        motion=ConstantVelocity(),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits,
+            max_unseen_s=max_unseen_s,
+            new_track_max_iou=max_iou,
+            fade_s=fade,
+            fade_to=fade_floor,
+        ),
         same_class=same_class,
-        appearance=appearance,
-        appearance_distance=appearance_distance,
-        appearance_min_iou=appearance_min_iou,
-        appearance_keep=appearance_keep,
-        appearance_refresh_s=appearance_refresh_s,
-        fade_s=fade,
-        fade_to=fade_floor,
-        reid=reid,
-        reid_min_similarity=reid_min_similarity,
+        appearance=(
+            AppearanceMemory(keep=keep, refresh_s=refresh)
+            if appearance or reid
+            else AppearanceMemory()
+        ),
         geometry=geometry,
     )
 
@@ -535,14 +653,18 @@ def bytetrack(
     weak_score: float = 0.1,
     new_track_score: float | None = None,
     min_iou: float = 0.2,
-    confirm_hits: int = 1,
+    weak_min_iou: float = 0.5,
+    confirm_hits: int = 2,
     max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
     same_class: bool = True,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """ByteTrack: Zhang et al., "Multi-Object Tracking by Associating Every Detection Box", 2022.
 
-    Strong detections are matched first, then weak ones to the tracks left over.
+    Strong detections are matched first, then weak ones to the tentative and confirmed
+    tracks left over (confirmed only when ``confirm_hits`` is 1). Keeping weak
+    detections away from lost tracks is ours.
 
     Args:
         strong_score: a detection above this score is strong, 0 to 1. From the paper.
@@ -551,12 +673,17 @@ def bytetrack(
         new_track_score: an unmatched strong detection above this starts a track,
             ``strong_score`` to 1. None means ``strong_score``; that any unmatched
             strong detection starts a track is from the paper.
-        min_iou: a pair must overlap more than this in both stages, at least 0 and
+        min_iou: a pair must overlap more than this in the strong stage, at least 0 and
             below 1. From the paper.
-        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
-            probation, is from the paper.
+        weak_min_iou: a pair must overlap more than this in the weak stage, at least 0 and
+            below 1. Ours, 0.5 instead of the paper's one threshold for both stages.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours, 2;
+            the paper has no probation.
         max_unseen_s: seconds a lost track is kept. The paper keeps it 30 frames,
             which is 1 second at 30 frames per second.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization; the 0.5 value is ours.
         same_class: only match detections of the track's class. Ours.
         geometry: the box geometry, ``"axis_aligned"`` or ``"oriented"``. Ours.
     """
@@ -567,15 +694,25 @@ def bytetrack(
         new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
         _check_order(bytetrack, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    weak_minimum = _number("weak_min_iou", weak_min_iou, 0.0, 1.0, below_high=True)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
     geometry = _geometry("geometry", geometry)
     scores = ScoreLevels(strong=strong_score, weak=weak_score, new_track=new_track_score)
     stages = [Match(dets="strong", min_similarity=min_iou)]
     if scores.weak < scores.strong:
-        stages.append(Match(dets="weak", min_similarity=min_iou))
+        stages.append(
+            Match(
+                dets="weak",
+                tracks=_tracks_with_tentative(confirm_hits),
+                min_similarity=weak_minimum,
+            )
+        )
     return Config(
         scores=scores,
         stages=stages,
-        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, new_track_max_iou=max_iou
+        ),
         same_class=same_class,
         geometry=geometry,
     )
@@ -588,23 +725,27 @@ def ocsort(
     direction_weight: float = 0.2,
     direction_steps: int = 3,
     direction_min_shift: float = 1.0,
-    confirm_hits: int = 1,
+    rescue_buffer: float = 0.5,
+    rescue_min_iou: float = 0.2,
+    confirm_hits: int = 2,
     max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
     same_class: bool = True,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
     """OC-SORT: Cao et al., "Observation-Centric SORT", CVPR 2023.
 
-    Two matching stages on IoU. The first uses the predicted box and prefers
-    detections that lie the way the track was heading. The second compares the
-    detections left over with where each track was last seen. A track found again
-    has its filter corrected over the frames it missed.
+    Two matching stages on IoU, followed by a rescue stage on enlarged boxes for
+    tentative and confirmed tracks (confirmed only when ``confirm_hits`` is 1; ours). The
+    first uses the predicted box and prefers detections that lie the way the track was
+    heading. The second compares the detections left over with where each track was last
+    seen. A track found again has its filter corrected over the frames it missed.
 
     Args:
         min_score: detections at or below this score are ignored, 0 to 1. From the
             paper.
-        min_iou: a pair must overlap more than this in both stages, at least 0 and
-            below 1. From the paper.
+        min_iou: a pair must overlap more than this in the first two stages, at least 0
+            and below 1. From the paper.
         direction_weight: how much the direction counts in the first stage, per
             radian, 0 to 10. 0 turns it off. From the paper.
         direction_steps: how many earlier matches a direction spans, 1 to 30. From
@@ -612,10 +753,18 @@ def ocsort(
         direction_min_shift: a movement shorter than this, in sizes of the track's
             latest box, has no direction, 0 to 100. Ours, not the paper's: 0 gives
             the paper's rule.
-        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
-            probation, is ours: the paper's Algorithm 1 has none, though its KITTI
-            experiments mention SORT's minimum hits.
+        rescue_buffer: each side of both boxes grows by this fraction before the final
+            rescue stage, 0 to 100. 0 turns the rescue stage off. Ours, from C-BIoU;
+            the 0.5 value is ours.
+        rescue_min_iou: a pair must overlap more than this in the rescue stage, at least
+            0 and below 1. Ours, 0.2.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours, 2;
+            the paper's Algorithm 1 has no probation, though its KITTI experiments mention
+            SORT's minimum hits.
         max_unseen_s: seconds a lost track is kept. Ours.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization; the 0.5 value is ours.
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection above ``min_score`` starts a track.
@@ -626,16 +775,31 @@ def ocsort(
     weight = _number("direction_weight", direction_weight, 0.0, 10.0)
     steps = _count("direction_steps", direction_steps, 30)
     shift = _number("direction_min_shift", direction_min_shift, 0.0, 100.0)
+    rescue = _number("rescue_buffer", rescue_buffer, 0.0, 100.0)
+    rescue_minimum = _number("rescue_min_iou", rescue_min_iou, 0.0, 1.0, below_high=True)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
     geometry = _geometry("geometry", geometry)
     prefer = [Direction(per_radian=weight, steps=steps, min_shift=shift)] if weight else []
+    stages = [
+        Match(min_similarity=min_iou, prefer=prefer),
+        Match(similarity=IoU(track_box="last_seen"), min_similarity=min_iou),
+    ]
+    if rescue > 0:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=_tracks_with_tentative(confirm_hits),
+                similarity=IoU(buffer=rescue),
+                min_similarity=rescue_minimum,
+            )
+        )
     return Config(
         scores=ScoreLevels(strong=min_score, weak=min_score),
-        stages=[
-            Match(min_similarity=min_iou, prefer=prefer),
-            Match(similarity=IoU(track_box="last_seen"), min_similarity=min_iou),
-        ],
+        stages=stages,
         motion=ConstantVelocity(replay_gaps=True),
-        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, new_track_max_iou=max_iou
+        ),
         same_class=same_class,
         geometry=geometry,
     )
@@ -652,8 +816,11 @@ def deepocsort(
     appearance_boost: float = 0.5,
     appearance_keep: float = 0.95,
     appearance_refresh_s: float = 1.0,
-    confirm_hits: int = 1,
+    rescue_buffer: float = 0.5,
+    rescue_min_iou: float = 0.2,
+    confirm_hits: int = 2,
     max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
     same_class: bool = True,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
@@ -664,13 +831,14 @@ def deepocsort(
     It is ``ocsort`` with appearance. The first stage also gives a bonus to pairs whose
     embeddings stand out (paper, 3.4), and each track's embedding is updated with a weight
     that depends on the detection's score (paper, 3.3). The second stage still uses boxes
-    only, as in the paper. ``update`` needs ``embeddings=``. See ``docs/config.md``.
+    only, as in the paper. The final rescue stage of ``ocsort`` follows it. ``update``
+    needs ``embeddings=``. See ``docs/config.md``.
 
     Args:
         min_score: detections at or below this score are ignored, 0 to 1. From OC-SORT,
             which Deep OC-SORT builds on.
-        min_iou: a pair must overlap more than this in both stages, at least 0 and
-            below 1. From OC-SORT.
+        min_iou: a pair must overlap more than this in the first two stages, at least 0
+            and below 1. From OC-SORT.
         direction_weight: how much the direction counts in the first stage, per
             radian, 0 to 10. 0 turns it off. From OC-SORT.
         direction_steps: how many earlier matches a direction spans, 1 to 30. From
@@ -686,9 +854,16 @@ def deepocsort(
             value, 0.95, with the weight then adapted by the score of the detection.
         appearance_refresh_s: seconds a stored appearance stays fresh for selective ReID,
             finite and at least 0. Ours.
-        confirm_hits: matches in a row before a track is confirmed, at least 1. 1, no
-            probation, is ours.
+        rescue_buffer: each side of both boxes grows by this fraction before the final
+            rescue stage, 0 to 100. 0 turns the rescue stage off. Ours, from C-BIoU;
+            the 0.5 value is ours.
+        rescue_min_iou: a pair must overlap more than this in the rescue stage, at least
+            0 and below 1. Ours, 0.2.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours, 2.
         max_unseen_s: seconds a lost track is kept. Ours.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization; the 0.5 value is ours.
         same_class: only match detections of the track's class. Ours.
 
     Any unmatched detection above ``min_score`` starts a track.
@@ -700,8 +875,11 @@ def deepocsort(
         direction_weight=direction_weight,
         direction_steps=direction_steps,
         direction_min_shift=direction_min_shift,
+        rescue_buffer=rescue_buffer,
+        rescue_min_iou=rescue_min_iou,
         confirm_hits=confirm_hits,
         max_unseen_s=max_unseen_s,
+        new_track_max_iou=new_track_max_iou,
         same_class=same_class,
         geometry=geometry,
     )
@@ -709,13 +887,14 @@ def deepocsort(
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
     keep = _number("appearance_keep", appearance_keep, 0.0, 1.0)
     refresh = _number("appearance_refresh_s", appearance_refresh_s, 0.0)
-    first, second = base.stages
+    first, second, *rest = base.stages
     stages = [
         replace(
             first,
             prefer=[*first.prefer, AppearanceBonus(weight=weight, boost=boost)],
         ),
         second,
+        *rest,
     ]
     return replace(
         base,
@@ -730,11 +909,15 @@ def hybridsort(
     weak_score: float = 0.1,
     new_track_score: float = 0.7,
     min_iou: float = 0.3,
-    confirm_hits: int = 1,
+    weak_min_iou: float = 0.5,
+    confirm_hits: int = 2,
     max_unseen_s: float = 1.0,
+    new_track_max_iou: float = 0.5,
     direction_weight: float = 0.2,
     direction_steps: int = 3,
     confidence_weight: float = 0.2,
+    rescue_buffer: float = 0.5,
+    rescue_min_iou: float = 0.2,
     same_class: bool = True,
     appearance: bool = False,
     appearance_weight: float = 0.75,
@@ -750,9 +933,11 @@ def hybridsort(
     It is ``ocsort`` with the weak-cue association of Hybrid-SORT. Strong detections
     are matched first on the product of `IoU` and `HeightOverlap`, which multiplies in
     the vertical overlap of the boxes; then weak detections are matched on the same
-    product; then strong detections left over are matched with the last-seen box, as in
-    ``ocsort``. The first two stages also prefer detections whose score is close to the
-    track's latest matched score, with `Confidence`. Motion uses a Kalman filter that
+    product against tentative and confirmed tracks (confirmed only when ``confirm_hits``
+    is 1; ours); then strong detections left over are matched with the last-seen box, as
+    in ``ocsort``, and finally a rescue stage matches tentative and confirmed tracks on
+    enlarged boxes. The first two stages also prefer detections whose score is close to
+    the track's latest matched score, with `Confidence`. Motion uses a Kalman filter that
     replays missed frames.
 
     With ``appearance=True``, the first stage also gives a bonus to pairs whose
@@ -766,17 +951,27 @@ def hybridsort(
             ``strong_score``. Ours. Equal to ``strong_score``, there is no weak stage.
         new_track_score: an unmatched strong detection above this starts a track,
             ``strong_score`` to 1. Ours.
-        min_iou: a pair must have a similarity above this in every stage, at least 0 and
-            below 1. From ``ocsort``.
-        confirm_hits: matches in a row before a track is confirmed, at least 1. From
-            ``ocsort``: no probation.
+        min_iou: a pair must have a similarity above this in every stage except the
+            rescue stage, at least 0 and below 1. From ``ocsort``.
+        weak_min_iou: a pair must have a similarity above this in the weak stage, at
+            least 0 and below 1. Ours, 0.5.
+        confirm_hits: matches in a row before a track is confirmed, at least 1. Ours, 2;
+            ``ocsort`` has no probation.
         max_unseen_s: seconds a lost track is kept. From ``ocsort``.
+        new_track_max_iou: a new track is suppressed if its box overlaps a non-lost track
+            more than this, above 0 and at most 1. 1 turns suppression off. Ours, from
+            TrackTrack's Track-Aware Initialization; the 0.5 value is ours.
         direction_weight: how much the direction counts in the first stage, per radian,
             0 to 10. 0 turns it off. From ``ocsort``.
         direction_steps: how many earlier matches a direction spans, 1 to 30. From
             ``ocsort``.
         confidence_weight: how much a perfect score match adds in the first two stages,
             0 to 1. 0 turns it off. Ours, from Hybrid-SORT's confidence cue.
+        rescue_buffer: each side of both boxes grows by this fraction before the final
+            rescue stage, 0 to 100. 0 turns the rescue stage off. Ours, from C-BIoU;
+            the 0.5 value is ours.
+        rescue_min_iou: a pair must overlap more than this in the rescue stage, at least
+            0 and below 1. Ours, 0.2.
         same_class: only match detections of the track's class. Ours.
         appearance: prefer pairs with similar embeddings in the first stage, and take
             ``embeddings`` in ``update``. False, the default, uses boxes only, as the
@@ -797,9 +992,13 @@ def hybridsort(
     new_track = _number("new_track_score", new_track_score, 0.0, 1.0)
     _check_order(hybridsort, "strong_score", strong, "new_track_score", new_track)
     _check_shared(min_iou, confirm_hits, max_unseen_s, same_class)
+    weak_minimum = _number("weak_min_iou", weak_min_iou, 0.0, 1.0, below_high=True)
+    max_iou = _number("new_track_max_iou", new_track_max_iou, 0.0, 1.0, above_low=True)
     direction = _number("direction_weight", direction_weight, 0.0, 10.0)
     steps = _count("direction_steps", direction_steps, 30)
     confidence = _number("confidence_weight", confidence_weight, 0.0, 1.0)
+    rescue = _number("rescue_buffer", rescue_buffer, 0.0, 100.0)
+    rescue_minimum = _number("rescue_min_iou", rescue_min_iou, 0.0, 1.0, below_high=True)
     _instance("appearance", appearance, bool)
     weight = _number("appearance_weight", appearance_weight, 0.0, 10.0)
     boost = _number("appearance_boost", appearance_boost, 0.0, 2.0)
@@ -826,7 +1025,13 @@ def hybridsort(
     if weak < strong:
         weak_prefer = [Confidence(weight=confidence)] if confidence else []
         stages.append(
-            Match(dets="weak", similarity=similarity, min_similarity=min_iou, prefer=weak_prefer)
+            Match(
+                dets="weak",
+                tracks=_tracks_with_tentative(confirm_hits),
+                similarity=similarity,
+                min_similarity=weak_minimum,
+                prefer=weak_prefer,
+            )
         )
     stages.append(
         Match(
@@ -835,11 +1040,22 @@ def hybridsort(
             min_similarity=min_iou,
         )
     )
+    if rescue > 0:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=_tracks_with_tentative(confirm_hits),
+                similarity=IoU(buffer=rescue) * HeightOverlap(),
+                min_similarity=rescue_minimum,
+            )
+        )
     return Config(
         scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
         stages=stages,
         motion=ConstantVelocity(replay_gaps=True),
-        lifecycle=Lifecycle(confirm_hits=confirm_hits, max_unseen_s=max_unseen_s),
+        lifecycle=Lifecycle(
+            confirm_hits=confirm_hits, max_unseen_s=max_unseen_s, new_track_max_iou=max_iou
+        ),
         same_class=same_class,
         appearance=(
             AppearanceMemory(keep=keep, by_score=True, refresh_s=refresh)

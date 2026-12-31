@@ -104,9 +104,9 @@ def test_presets_with_appearance() -> None:
                 min_similarity=0.2,
                 prefer=[AppearanceFloor(max_distance=0.25, min_iou=0.5)],
             ),
-            Match(dets="weak", min_similarity=0.2),
+            Match(dets="weak", tracks=("tentative", "confirmed"), min_similarity=0.5),
         ],
-        lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0),
+        lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=1.0, new_track_max_iou=0.5),
         appearance=AppearanceMemory(keep=0.9),
     )
     deep = presets.deepocsort()
@@ -314,7 +314,7 @@ def test_width_is_fixed_until_reset() -> None:
 
 
 def test_dropped_detections_take_their_embeddings_away() -> None:
-    subject = Tracker("deepocsort", fps=30, invalid="drop")
+    subject = Tracker("deepocsort", fps=30, invalid="drop", confirm_hits=1)
     # The second box is invalid. Its embedding is NaN, which is not checked: it is dropped.
     out = subject.update(
         dets([0, 0, 10, 10, 0.9, 0], [5, 5, 1, 1, 0.9, 0]),
@@ -332,7 +332,7 @@ def test_a_floor_decides_between_two_equal_boxes() -> None:
     same embedding the value 1, against about 0.9 for the others, so each track takes the
     detection that looks like it. Without the floor the outcome is a tie.
     """
-    config = presets.botsort(appearance=True)
+    config = presets.botsort(appearance=True, new_track_max_iou=1)
     subject = Tracker(config, fps=30)
     first = dets([0, 0, 10, 10, 0.9, 0], [0.5, 0, 10.5, 10, 0.9, 0])
     subject.update(first, embeddings=[unit(1, 0), unit(0, 1)])
@@ -359,7 +359,7 @@ def test_saving_keeps_the_appearance_blocks(tmp_path: Path) -> None:
 
 
 def test_reid_finds_a_lost_person_by_looks_alone_in_another_place() -> None:
-    subject = Tracker("tracky", fps=30, reid=True)
+    subject = Tracker("tracky", fps=30, reid=True, confirm_hits=1)
     look = unit(1, 0)
     out = subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
     assert list(out.ids) == [1]
@@ -372,7 +372,7 @@ def test_reid_finds_a_lost_person_by_looks_alone_in_another_place() -> None:
 
 
 def test_reid_never_matches_missing_or_zero_vectors() -> None:
-    subject = Tracker("tracky", fps=30, reid=True)
+    subject = Tracker("tracky", fps=30, reid=True, confirm_hits=1)
     look = unit(1, 0)
     subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[look])
     subject.update(dets(), embeddings=[])
@@ -380,7 +380,7 @@ def test_reid_never_matches_missing_or_zero_vectors() -> None:
     out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[[0.0, 0.0]])
     assert list(out.ids) == [2]
     # A track started without a memory (a zero row) cannot be found again by its looks.
-    subject = Tracker("tracky", fps=30, reid=True)
+    subject = Tracker("tracky", fps=30, reid=True, confirm_hits=1)
     subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[[0.0, 0.0]])
     subject.update(dets(), embeddings=[])
     out = subject.update(dets([500, 0, 600, 100, 0.9, 0]), embeddings=[look])
@@ -388,7 +388,7 @@ def test_reid_never_matches_missing_or_zero_vectors() -> None:
 
 
 def test_reid_minimum_is_strict() -> None:
-    subject = Tracker("tracky", fps=30, reid=True, reid_min_similarity=0.0)
+    subject = Tracker("tracky", fps=30, reid=True, reid_min_similarity=0.0, confirm_hits=1)
     subject.update(dets([0, 0, 100, 100, 0.9, 0]), embeddings=[unit(1, 0)])
     subject.update(dets(), embeddings=[])
     # Cosine 0 is not above a minimum of 0.

@@ -95,7 +95,7 @@ tracker = tracky.Tracker(config, fps=30)
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
-| `tracky` | Ours, not published: `botsort` with fading of lost tracks, see [decision 0006](decisions/0006-tracky-preset.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
+| `tracky` | Ours, not published: four-stage preset with HIoU, weak, tentative and enlarged rescue stages, see [decision 0010](decisions/0010-tracky-preset-v2.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
 | `hybridsort` | Yang et al., "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking", AAAI 2024 (arXiv 2308.00783), with appearance as an option |
 | `boosttrack` | Stanojevic and Todorovic, "BoostTrack++", MVA 2024 (arXiv 2408.13003), with appearance as an option |
 | `tracktrack` | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 (arXiv 2411.15838), with appearance as an option |
@@ -114,7 +114,7 @@ more accurate on your video, so compare them there.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular tracker in mind, and your detector rarely misses an object | `tracky` | A track that lost its object no longer takes the detections of others so easily: 20 to 36% fewer id switches than `botsort` and `bytetrack` in our simulated tests, 22% fewer than `botsort` on MOT17 with camera motion and its better detector (16% without camera motion) | Ours, not a published method. With a detector that often misses objects it can be worse: on MOT17 with the weaker one, HOTA was 0.6 lower than `botsort` ([accuracy](accuracy.md#the-tracky-preset)) |
+| You have no particular tracker in mind | `tracky` | Four stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, and an enlarged-box rescue stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Its S1 layout was #1 on MOT20 and DanceTrack in our boxes benchmark and #2 on MOT17 ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. The settings are tuned on the same benchmark splits, so the margins are optimistic; on SportsMOT it was fourth |
 | Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More id switches in crowds |
 | You want a published method | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
@@ -148,12 +148,14 @@ the paper.
 | `strong_score` | 0.6 | `weak_score` to 1 | paper |
 | `weak_score` | 0.1 | 0 to `strong_score` | ours |
 | `new_track_score` | same as `strong_score` | `strong_score` to 1 | paper: any unmatched strong detection starts a track |
-| `min_iou` | 0.2 | 0 to below 1 | paper, both stages |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper |
+| `min_iou` | 0.2 | 0 to below 1 | paper, strong stage |
+| `weak_min_iou` | 0.5 | 0 to below 1 | ours: the paper uses one threshold for both stages |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours: the paper has no probation |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `same_class` | `True` | `True`, `False` | ours |
 
-Two stages: strong detections first, then weak ones against the tracks left over.
+Two stages: strong detections first, then weak ones against the tentative and confirmed tracks left over (confirmed only when `confirm_hits=1`). Weak detections never revive lost tracks. New tracks that overlap a live track by more than `new_track_max_iou` are suppressed.
 
 In `sort`, `bytetrack` and `ocsort` the motion noise is [ours](motion-noise.md). Two further things
 differ from the papers. The motion model tracks width and height, where the SORT
@@ -168,9 +170,11 @@ settings released by the ByteTrack authors.
 | `strong_score` | 0.6 | `weak_score` to 1 | paper |
 | `weak_score` | 0.1 | 0 to `strong_score` | ours |
 | `new_track_score` | 0.7 | `strong_score` to 1 | paper |
-| `min_iou` | 0.2 | 0 to below 1, both stages | paper for the first stage, ours for the second |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper |
+| `min_iou` | 0.2 | 0 to below 1 | paper, first stage |
+| `weak_min_iou` | 0.5 | 0 to below 1 | ours: the paper uses one threshold for both stages |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours: the paper has no probation |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `same_class` | `True` | `True`, `False` | ours |
 | `appearance` | `False` | `True`, `False` | paper: the first stage prefers similar embeddings (3.3); needs `embeddings=` |
 | `appearance_distance` | 0.25 | 0 to 2 | paper, Eq. 12: a pair counts for appearance below this cosine distance |
@@ -181,7 +185,7 @@ settings released by the ByteTrack authors.
 The `appearance_` options have no effect without `appearance=True`, and passing one
 with another value is an error.
 
-Two stages, as in `bytetrack`. The motion noise is [ours](motion-noise.md). With
+Two stages, as in `bytetrack`, with the weak stage matching only tentative and confirmed tracks (confirmed only when `confirm_hits=1`). The motion noise is [ours](motion-noise.md). With
 `appearance=True` the first stage also prefers pairs whose embeddings are similar, and
 `update` then takes `embeddings=`. See [Appearance](#appearance).
 
@@ -194,30 +198,40 @@ that its images are shrunk to before they are measured. It takes 64 to 4096.
 
 ### `tracky`
 
-Ours, not a published method: `botsort` with fading trust in lost tracks and optional
-appearance-only re-identification. A lost track counts for less the longer it is unseen,
-down to `fade_to`. Many id switches happen when a track that lost its person takes the
-detection of someone who is still tracked, and this makes that less likely. The reasons
-and the tests are in [decision 0006](decisions/0006-tracky-preset.md). With `reid=True`, a
-final stage matches lost tracks to strong detections by their looks alone, even far from
-the predicted box; see [decision 0007](decisions/0007-appearance-only-reid.md).
+Ours, not a published method: four matching stages on `IoU() * HeightOverlap()` with
+`ConstantVelocity` motion, plus optional fading and appearance-only re-identification.
+Strong detections first match confirmed and lost tracks; weak detections then match
+confirmed tracks; strong detections left over match tentative tracks; finally a rescue
+stage matches tentative and confirmed tracks on boxes enlarged by `rescue_buffer`. New
+tracks are suppressed when they overlap a live track too much, and lost tracks are kept
+for 1.5 seconds. The design and evidence are in
+[decision 0010](decisions/0010-tracky-preset-v2.md), which replaces
+[decision 0006](decisions/0006-tracky-preset.md). With `reid=True`, a final stage matches
+lost tracks to strong detections by their looks alone, even far from the predicted box;
+see [decision 0007](decisions/0007-appearance-only-reid.md).
 
 | Option | Default | Range | Source |
 |---|---|---|---|
-| `strong_score` | 0.6 | `weak_score` to 1 | paper |
+| `strong_score` | 0.6 | `weak_score` to 1 | BoT-SORT |
 | `weak_score` | 0.1 | 0 to `strong_score` | ours |
-| `new_track_score` | 0.7 | `strong_score` to 1 | paper |
-| `min_iou` | 0.2 | 0 to below 1, both stages | paper for the first stage, ours for the second |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | paper; 3 is steadier, but drops 2 to 3% of the correct boxes in our tests |
-| `max_unseen_s` | 1.0 | 0 or more, seconds | paper: 30 frames, which is 1 second at 30 frames per second |
-| `fade_s` | 1.0 | 0 or more, seconds | ours, from our tests; 0 gives `botsort`, and then `fade_to` must be left at its default |
-| `fade_to` | 0.5 | 0 to 1 | ours, from our tests; only with `fade_s` above 0 |
+| `new_track_score` | 0.7 | `strong_score` to 1 | BoT-SORT |
+| `min_iou` | 0.2 | 0 to below 1 | ours: first and rescue stages |
+| `weak_min_iou` | 0.5 | 0 to below 1 | ours: weak stage |
+| `tentative_min_iou` | 0.3 | 0 to below 1 | ours: tentative stage |
+| `rescue_buffer` | 0.5 | 0 to 100, 0 turns the rescue stage off | ours, from C-BIoU |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours |
+| `max_unseen_s` | 1.5 | 0 or more, seconds | ours |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization |
+| `fade_s` | 0.0 | 0 or more, seconds | ours, from decision 0006; 0 turns fading off, and then `fade_to` must be left at its default |
+| `fade_to` | 0.5 | 0 to 1 | ours, from decision 0006; only with `fade_s` above 0 |
 | `same_class` | `True` | `True`, `False` | ours |
-| `appearance`, `appearance_distance`, `appearance_min_iou` | `False`, 0.25, 0.5 | as in `botsort` | paper, as in `botsort` |
+| `appearance`, `appearance_distance`, `appearance_min_iou` | `False`, 0.25, 0.5 | as in `botsort` | paper, as in `botsort`; used by the first and tentative stages |
 | `appearance_keep` | 0.9 | 0 to 1 | paper: weight of a track's old embedding against a new one; also used by `reid=True` |
 | `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; allowed with `appearance=True` or `reid=True`; see [Selective ReID](#selective-reid) |
 | `reid` | `False` | `True`, `False` | ours: find lost people again by their looks alone, even in another place; adds a final `Appearance` stage for lost tracks to strong detections; needs `embeddings=` and `max_unseen_s` above 0 |
 | `reid_min_similarity` | 0.75 | 0 to below 1 | ours: the cosine a re-identification pair must exceed; 0.75 is BoT-SORT's `1 - 0.25` cosine distance |
+
+The stages follow the lifecycle. When `max_unseen_s` is 0, the first stage matches only confirmed tracks. When `confirm_hits` is 1, there is no tentative stage and the rescue stage matches only confirmed tracks. `weak_score` equal to `strong_score` removes the weak stage, and `rescue_buffer=0` removes the rescue stage.
 
 The camera's motion is given to `update` as `camera=`, as with `botsort`.
 
@@ -229,16 +243,19 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
 
 #### Limits
 
-- The tests used simulated detections: jitter, misses, partial, duplicate, merged and false
-  boxes, on MEVA annotations and on made-up crowds. On MOT17, run once afterwards, it did better than
-  `botsort` with the detector that misses few people and worse with the one that misses many:
-  see [accuracy](accuracy.md#the-tracky-preset).
-- At 10 frames per second on crowds, the rule was missed by 0.05 HOTA in the worst detector
-  quality.
-- With `max_unseen_s` of 3, people hidden for 2.5 s kept their id about half the time, against
-  91 to 100% without fading. Keep `max_unseen_s` at its default unless you need longer.
-- `new_track_score` of 0.7 instead of 0.6 costs 4 to 7% of the correct boxes in the simulation,
-  and gives fewer false tracks.
+- The S1 layout and its values were chosen on the MOT17, MOT20, DanceTrack and SportsMOT
+  boxes splits, so the margins are optimistic. In the diagnosis report S1 scored HOTA 60.75
+  on MOT17 (#2), 71.67 on MOT20 (#1), 56.00 on DanceTrack (#1) and 77.23 on SportsMOT
+  (#4). Only the MOT20 lead cleared zero in the paired bootstrap over sequences.
+- On MOT17 it is second, not first. On public detections it scored 55.05 on SDP and 48.69
+  on FRCNN, above `tracktrack` and the best competitor in `docs/accuracy.md`, though those
+  videos overlap the MOT17 half-val split.
+- `confirm_hits=2` reports a new object one frame later than the old 1, and `fade_s=0`
+  means lost tracks are no longer faded by default. Fading remains available as an option.
+- With fading on, the limits of [decision 0006](decisions/0006-tracky-preset.md) still
+  apply: at 10 frames per second on crowds the rule was missed by 0.05 HOTA in the worst
+  detector quality, and with `max_unseen_s=3` people hidden for 2.5 s kept their id about
+  half the time.
 - `reid=True` only sees unmatched lost tracks and unmatched strong detections, and is still
   bounded by `max_unseen_s` (`edge_unseen_s` near the edge) and by predictions that leave the
   usable coordinate range. It compares every such pair, so cost grows with lost tracks times
@@ -250,17 +267,20 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
 | Option | Default | Range | Source |
 |---|---|---|---|
 | `min_score` | 0.6 | 0 to 1 | paper |
-| `min_iou` | 0.3 | 0 to below 1 | paper, both stages |
+| `min_iou` | 0.3 | 0 to below 1 | paper, first two stages |
 | `direction_weight` | 0.2 | 0 to 10, 0 turns it off | paper |
 | `direction_steps` | 3 | 1 to 30 | paper |
 | `direction_min_shift` | 1 | 0 to 100, in box sizes; 0 gives the paper's rule | ours |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours: the paper's Algorithm 1 has no probation, but its KITTI experiments mention SORT's minimum hits |
+| `rescue_buffer` | 0.5 | 0 to 100, 0 turns the rescue stage off | ours, from C-BIoU |
+| `rescue_min_iou` | 0.2 | 0 to below 1 | ours |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours: the paper's Algorithm 1 has no probation, but its KITTI experiments mention SORT's minimum hits |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `same_class` | `True` | `True`, `False` | ours |
 
 The first stage compares predicted boxes and uses [`Direction`](#direction). The
 second compares the detections left over with where each track was
-[last seen](#match). The Kalman filter has [`replay_gaps`](#constantvelocity)
+[last seen](#match). A final rescue stage compares strong detections with tentative and confirmed tracks (confirmed only when `confirm_hits=1`) on boxes enlarged by `rescue_buffer`, as in C-BIoU. The Kalman filter has [`replay_gaps`](#constantvelocity)
 on.
 
 `direction_min_shift` is ours, not the paper's. Raise it if people who stand still keep
@@ -272,13 +292,13 @@ and `direction_weight=0` gave slightly fewer in total, so compare both on your o
 
 It is `ocsort` with appearance. The first stage also gives a bonus to pairs whose embeddings
 stand out, and each track's embedding is updated with a weight that depends on the score of the
-detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in the paper, and
-`update` needs `embeddings=`. See [Appearance](#appearance).
+detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in the paper, and the
+final rescue stage of `ocsort` follows it. `update` needs `embeddings=`. See [Appearance](#appearance).
 
 | Option | Default | Range | Source |
 |---|---|---|---|
 | `min_score` | 0.6 | 0 to 1 | OC-SORT, which Deep OC-SORT builds on |
-| `min_iou` | 0.3 | 0 to below 1, both stages | OC-SORT |
+| `min_iou` | 0.3 | 0 to below 1 | OC-SORT, first two stages |
 | `direction_weight` | 0.2 | 0 to 10, 0 turns it off | OC-SORT |
 | `direction_steps` | 3 | 1 to 30 | OC-SORT |
 | `direction_min_shift` | 1.0 | 0 to 100 | ours, not OC-SORT's: 0 gives its rule |
@@ -286,8 +306,11 @@ detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in th
 | `appearance_boost` | 0.5 | 0 to 2 | paper |
 | `appearance_keep` | 0.95 | 0 to 1 | paper: the weight of the old embedding, before the score adapts it |
 | `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | ours |
+| `rescue_buffer` | 0.5 | 0 to 100, 0 turns the rescue stage off | ours, from C-BIoU |
+| `rescue_min_iou` | 0.2 | 0 to below 1 | ours |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | ours |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `same_class` | `True` | `True`, `False` | ours |
 
 ### `cbiou`
@@ -349,11 +372,15 @@ crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 | `weak_score` | 0.1 | 0 to `strong_score` | ours |
 | `new_track_score` | 0.7 | `strong_score` to 1 | ours |
 | `min_iou` | 0.3 | 0 to below 1 | from `ocsort` |
-| `confirm_hits` | 1 (no trial period) | 1 to 1,000,000 | from `ocsort`: no probation |
+| `weak_min_iou` | 0.5 | 0 to below 1 | ours: the weak stage's minimum |
+| `confirm_hits` | 2 | 1 to 1,000,000 | ours, 2; `ocsort` has no probation |
 | `max_unseen_s` | 1.0 | 0 or more, seconds | from `ocsort` |
+| `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `direction_weight` | 0.2 | 0 to 10, 0 turns it off | from `ocsort` |
 | `direction_steps` | 3 | 1 to 30 | from `ocsort` |
 | `confidence_weight` | 0.2 | 0 to 1, 0 turns it off | ours, from Hybrid-SORT's confidence cue |
+| `rescue_buffer` | 0.5 | 0 to 100, 0 turns the rescue stage off | ours, from C-BIoU |
+| `rescue_min_iou` | 0.2 | 0 to below 1 | ours |
 | `same_class` | `True` | `True`, `False` | ours |
 | `appearance` | `False` | `True`, `False` | ours: the first stage prefers similar embeddings by Deep OC-SORT's bonus (3.4); needs `embeddings=` |
 | `appearance_weight` | 0.75 | 0 to 10 | Deep OC-SORT, section 3.4 |
@@ -363,13 +390,16 @@ crowd = tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))
 
 Strong detections are matched first on `IoU() * HeightOverlap()`, preferring direction
 and [`Confidence`](#confidence), then weak detections on the same product with
-[`Confidence`](#confidence), then leftover strong detections with
-`IoU(track_box="last_seen") * HeightOverlap()`. Motion is
+[`Confidence`](#confidence) against tentative and confirmed tracks (confirmed only when
+`confirm_hits=1`), then leftover strong detections with
+`IoU(track_box="last_seen") * HeightOverlap()`, and finally a rescue stage on
+`IoU(buffer=rescue_buffer) * HeightOverlap()` for tentative and confirmed tracks. Motion is
 [`ConstantVelocity`](#constantvelocity) with `replay_gaps=True`. The direction uses the
 default `min_shift` of 1 box size. Equal `weak_score` and `strong_score` means there is no
-weak stage. The `appearance_` options have no effect without `appearance=True`, and
-passing one with another value is an error; `appearance=True` uses Deep OC-SORT's bonus
-and score-weighted memory, not a separate model, and `update` then needs `embeddings=`.
+weak stage, and `rescue_buffer=0` removes the rescue stage. The `appearance_` options have
+no effect without `appearance=True`, and passing one with another value is an error;
+`appearance=True` uses Deep OC-SORT's bonus and score-weighted memory, not a separate
+model, and `update` then needs `embeddings=`.
 
 ### `boosttrack`
 
@@ -438,6 +468,7 @@ for the geometry, overlap, angle filter and block details.
 ```python
 rotated = tracky.Tracker("bytetrack", geometry="oriented", fps=30)
 dets = np.array([[100, 50, 40, 20, 0.3, 0.9, 0]], dtype=np.float32)
+rotated.update(dets)
 tracks = rotated.update(dets)
 print(tracks.boxes.shape)
 ```
@@ -1180,8 +1211,9 @@ print(text[text.index("lifecycle") : text.index("classes")].rstrip())
 
 ```text
 lifecycle
-  confirm_hits          1
+  confirm_hits          2
   max_unseen_s          2.0    (you; bytetrack uses 1.0)
+  new_track_max_iou     0.5
   max_tracks            1000
 ```
 

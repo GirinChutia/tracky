@@ -209,13 +209,13 @@ def test_file_holds_every_value() -> None:
     assert data["motion"]["type"] == "constant_velocity"
     assert len(data["motion"]) == 7
     assert len(data["lifecycle"]) == 8
-    assert data["lifecycle"]["new_track_max_iou"] == 1.0
+    assert data["lifecycle"]["new_track_max_iou"] == 0.5
     assert (data["lifecycle"]["fade_s"], data["lifecycle"]["fade_to"]) == (0.0, 0.5)
     assert data["stages"][1] == {
         "dets": "weak",
-        "tracks": ["tentative", "confirmed", "lost"],
+        "tracks": ["tentative", "confirmed"],
         "similarity": [{"type": "iou", "buffer": 0.0, "track_box": "predicted"}],
-        "min_similarity": 0.2,
+        "min_similarity": 0.5,
         "min_similarity_per_tenfold": 0.0,
         "prefer": [],
     }
@@ -235,7 +235,7 @@ def test_file_names_the_kind_of_each_block() -> None:
 def test_appearance_term_round_trips(tmp_path: Path) -> None:
     config = presets.tracky(reid=True)
     data = config.to_dict()
-    assert data["stages"][2]["similarity"] == [{"type": "appearance"}]
+    assert data["stages"][4]["similarity"] == [{"type": "appearance"}]
     for name in ("config.toml", "config.json"):
         path = tmp_path / name
         config.save(path)

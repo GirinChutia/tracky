@@ -21,10 +21,22 @@ Tools.
   best result as an ordinary `Config` TOML or JSON file.
 - `tracky.debug`: `trace` records matches, misses, recoveries, removals and CLEAR-matched
   ID switches with a root-cause reason (`track_removed_before_reappear`,
-  `stolen_by_lost_track`, `stolen_by_active_track`, `missed_and_new_track`, `other`),
-  plus `summary()`, `switches_by_reason()`, `to_dict()` and `to_json()`. The normal
-  `Tracker.update()` path is unchanged.
+  `stolen_by_lost_track`, `stolen_by_active_track`, `missed_and_new_track`,
+  `tentative_removed`, `other`), plus `summary()`, `switches_by_reason()`, `to_dict()`
+  and `to_json()`. The normal `Tracker.update()` path is unchanged.
 - Guide: `docs/tools.md` covers all four tools with runnable examples.
+- `tracky` now uses the four-stage S1 layout: `IoU() * HeightOverlap()`, confirmed and
+  lost tracks on strong detections, weak detections on confirmed tracks at 0.5,
+  tentative tracks on strong detections at 0.3, and an enlarged-box rescue stage at
+  buffer 0.5. It adds `weak_min_iou`, `tentative_min_iou`, `rescue_buffer`,
+  `new_track_max_iou`, `confirm_hits=2` and `max_unseen_s=1.5`, and turns fading off by
+  default (`fade_s=0.0`). See `docs/decisions/0010-tracky-preset-v2.md`.
+- Preset default fixes: `bytetrack` and `botsort` add `weak_min_iou=0.5`,
+  `confirm_hits=2`, `new_track_max_iou=0.5` and restrict the weak stage to tentative and
+  confirmed tracks; `ocsort`, `deepocsort` and `hybridsort` add the enlarged-box rescue
+  stage (`rescue_buffer=0.5`, `rescue_min_iou=0.2`), `confirm_hits=2` and
+  `new_track_max_iou=0.5`; `hybridsort` also gets `weak_min_iou=0.5`. All are optional and
+  documented as ours.
 
 ## 0.4.0
 

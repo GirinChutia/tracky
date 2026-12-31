@@ -23,7 +23,7 @@ def dets(*rows: list[float]) -> np.ndarray[Any, np.dtype[np.float32]]:
 
 
 def tracker(**options: Any) -> Tracker:
-    return Tracker("bytetrack", **{"fps": 10} | options)
+    return Tracker("bytetrack", **{"fps": 10, "confirm_hits": 1} | options)
 
 
 class Recorder:

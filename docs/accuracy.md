@@ -324,6 +324,9 @@ that ran it, not in this repository yet.
 
 ## The `tracky` preset
 
+This section describes the first `tracky` preset, from [decision 0006](decisions/0006-tracky-preset.md).
+It was replaced by the four-stage S1 design in [decision 0010](decisions/0010-tracky-preset-v2.md).
+
 `tracky` was run once, with settings chosen on simulated detections beforehand
 ([decision 0006](decisions/0006-tracky-preset.md)). With camera motion and SDP it switches
 ids 22% less often than `botsort`, at a slightly higher HOTA. With FRCNN it is 7% less often,

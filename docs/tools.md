@@ -282,8 +282,8 @@ The event records are:
 Miss reasons are `no_detections`, `below_min_similarity_or_unmatched` and
 `class_mismatch`. Removal reasons are `unseen_timeout`, `tentative_missed` and
 `evicted_or_removed`. Switch reasons are `track_removed_before_reappear`,
-`stolen_by_lost_track`, `stolen_by_active_track`, `missed_and_new_track` and
-`other`.
+`stolen_by_lost_track`, `stolen_by_active_track`, `missed_and_new_track`,
+`tentative_removed` and `other`.
 
 ```python
 data = traced.to_dict()

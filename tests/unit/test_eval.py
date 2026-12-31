@@ -156,7 +156,7 @@ def test_accepts_lists_and_float_arrays() -> None:
 
 
 def test_pred_can_be_tracks_objects() -> None:
-    tracker = tracky.Tracker("bytetrack", fps=30)
+    tracker = tracky.Tracker("bytetrack", fps=30, confirm_hits=1)
     dets = np.array([[10, 20, 30, 60, 0.9, 0], [100, 100, 120, 140, 0.9, 0]], dtype=np.float32)
     pred = [tracker.update(dets), tracker.update(dets)]
     assert all(isinstance(frame, Tracks) for frame in pred)

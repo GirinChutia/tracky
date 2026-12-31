@@ -28,10 +28,13 @@ for frame in range(3):
 ```
 
 ```text
-[1] (1, 4)
+[] (0, 4)
 [1] (1, 4)
 [1] (1, 4)
 ```
+
+The first frame has no track yet: `bytetrack` uses `confirm_hits=2`, so a new object
+is reported on its second match.
 
 ## Install
 

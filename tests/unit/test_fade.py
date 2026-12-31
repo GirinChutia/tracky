@@ -24,6 +24,8 @@ from reference.tracker import (
     Track,
 )
 from tracky import (
+    AppearanceFloor,
+    AppearanceMemory,
     Config,
     ConfigError,
     IoU,
@@ -154,16 +156,24 @@ def test_a_long_lost_track_is_revived_only_above_iou_0_4(x: int, revived: bool) 
     assert list(tracks.ids) == [1 if revived else 2]
 
 
-def test_preset_fades_by_default_and_botsort_does_not() -> None:
-    assert presets.tracky().lifecycle == Lifecycle(fade_s=1.0, fade_to=0.5)
-    assert presets.botsort().lifecycle == Lifecycle()
+def test_presets_have_fading_off_by_default() -> None:
+    assert presets.tracky().lifecycle == Lifecycle(
+        confirm_hits=2, max_unseen_s=1.5, new_track_max_iou=0.5, fade_s=0.0, fade_to=0.5
+    )
+    assert presets.botsort().lifecycle == Lifecycle(
+        confirm_hits=2, max_unseen_s=1.0, new_track_max_iou=0.5
+    )
     assert Tracker("tracky").config == presets.tracky()
+    # Fading is still an option.
+    assert presets.tracky(fade_s=1.0).lifecycle.fade_s == 1.0
 
 
-def test_tracky_is_botsort_with_fading() -> None:
-    assert presets.tracky(fade_s=0) == presets.botsort()
-    assert presets.tracky(fade_s=0, appearance=True) == presets.botsort(appearance=True)
-    assert presets.tracky(appearance=True).stages == presets.botsort(appearance=True).stages
+def test_tracky_differs_from_botsort_and_can_still_fade() -> None:
+    assert presets.tracky(fade_s=0) != presets.botsort()
+    assert presets.tracky(fade_s=0, appearance=True) != presets.botsort(appearance=True)
+    assert (
+        presets.tracky(fade_s=1.0, appearance=True).stages == presets.tracky(appearance=True).stages
+    )
 
 
 def test_tracky_options_are_checked_by_name() -> None:
@@ -199,14 +209,15 @@ def test_the_edges_are_allowed() -> None:
 
 def test_explain_shows_fading_only_when_it_is_on() -> None:
     assert "fade" not in Tracker("botsort").explain()
+    assert "fade" not in Tracker("tracky").explain()
     # A floor with no fade time means nothing, so it is hidden too.
     floor_only = replace(presets.botsort(), lifecycle=Lifecycle(fade_to=0.2))
     assert "fade" not in Tracker(floor_only).explain()
-    text = Tracker("tracky").explain()
+    text = Tracker("tracky", fade_s=1.0).explain()
     assert "fade_s" in text
     assert "fade_to" in text
-    assert "(you" not in text
-    assert "(you; tracky uses 1.0)" in Tracker("tracky", fade_s=2.0).explain()
+    assert "(you; tracky uses 0.0)" in text
+    assert "(you; tracky uses 0.0)" in Tracker("tracky", fade_s=2.0).explain()
 
 
 def test_a_lost_track_with_its_own_look_comes_back_after_fading() -> None:
@@ -218,7 +229,7 @@ def test_a_lost_track_with_its_own_look_comes_back_after_fading() -> None:
     and A's look gives the pair 1.0. A takes D.
     """
     look_a, look_b = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
-    subject = Tracker("tracky", appearance=True)
+    subject = Tracker("tracky", appearance=True, fade_s=1.0, confirm_hits=1)
     subject.update(dets((0, 0, 100, 100), (81.5, 0, 181.5, 100)), 0.0, embeddings=[look_a, look_b])
     subject.update(dets((81.5, 0, 181.5, 100)), 0.35, embeddings=[look_b])
     out = subject.update(dets((30, 0, 130, 100)), 0.7, embeddings=[look_a])
@@ -257,22 +268,29 @@ def appearance_reference(fade_s: float, fade_to: float, appearance: bool = True)
 
 
 def test_the_look_scene_agrees_with_the_reference_with_and_without_fading() -> None:
-    """The appearance floor reads the similarity before fading in both implementations.
-
-    Presets without fading (``botsort(appearance=True)``, ``tracky(fade_s=0, ...)``) keep
-    their old behavior: the same floor raises the same pair.
-    """
+    """The appearance floor reads the similarity before fading in both implementations."""
     look_a, look_b = [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
     frames = [
         (0.0, dets((0, 0, 100, 100), (81.5, 0, 181.5, 100)), [look_a, look_b]),
         (0.35, dets((81.5, 0, 181.5, 100)), [look_b]),
         (0.7, dets((30, 0, 130, 100)), [look_a]),
     ]
-    for subject, want in [
-        (Tracker("tracky", appearance=True), appearance_reference(1.0, 0.5)),
-        (Tracker("botsort", appearance=True), appearance_reference(0.0, 0.5)),
-        (Tracker("tracky", fade_s=0, appearance=True), appearance_reference(0.0, 0.5)),
-    ]:
+    for fade_s in (0.0, 1.0):
+        config = Config(
+            scores=ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
+            stages=[
+                Match(
+                    dets="strong",
+                    min_similarity=0.2,
+                    prefer=[AppearanceFloor(max_distance=0.25, min_iou=0.5)],
+                ),
+                Match(dets="weak", min_similarity=0.2),
+            ],
+            lifecycle=Lifecycle(confirm_hits=1, max_unseen_s=1.0, fade_s=fade_s, fade_to=0.5),
+            appearance=AppearanceMemory(keep=0.9),
+        )
+        subject = Tracker(config)
+        want = appearance_reference(fade_s, 0.5)
         for time, rows, embeddings in frames:
             out = subject.update(rows, time, embeddings=embeddings)
             reference_out = want.update(
@@ -285,7 +303,7 @@ def test_the_look_scene_agrees_with_the_reference_with_and_without_fading() -> N
 
 
 def test_the_reid_stage_does_not_fade_lost_tracks() -> None:
-    subject = Tracker("tracky", reid=True)
+    subject = Tracker("tracky", reid=True, fade_s=1.0, confirm_hits=1)
     look = [1.0, 0.0]
     assert list(subject.update(dets((0, 0, 100, 100)), 0.0, embeddings=[look]).ids) == [1]
     subject.update(dets(), 0.1, embeddings=[])
@@ -296,15 +314,23 @@ def test_the_reid_stage_does_not_fade_lost_tracks() -> None:
     assert list(out.det_index) == [0]
 
 
-def test_fading_off_preset_is_identical_to_botsort_with_appearance() -> None:
-    assert presets.tracky(fade_s=0, appearance=True) == presets.botsort(appearance=True)
+def test_fading_is_optional_and_does_not_change_the_stages() -> None:
+    assert presets.tracky(fade_s=0).stages == presets.tracky(fade_s=1.0).stages
+    assert (
+        presets.tracky(fade_s=0, appearance=True).stages
+        == presets.tracky(fade_s=1.0, appearance=True).stages
+    )
+    assert presets.tracky().lifecycle.fade_s == 0.0
+    assert presets.tracky(fade_s=1.0).lifecycle.fade_s == 1.0
 
 
 def test_fade_to_needs_fade_s() -> None:
     with pytest.raises(ConfigError, match=re.escape("fade_to (0.2) needs fade_s above 0")):
         presets.tracky(fade_s=0, fade_to=0.2)
-    # Without fading, the default fade_to is accepted, as it was before.
-    assert presets.tracky(fade_s=0).lifecycle == Lifecycle(fade_s=0.0, fade_to=0.5)
+    # Without fading, the default fade_to is accepted.
+    assert presets.tracky().lifecycle.fade_s == 0.0
+    assert presets.tracky().lifecycle.fade_to == 0.5
+    assert presets.tracky(fade_s=0, fade_to=0.5) == presets.tracky()
 
 
 @pytest.mark.parametrize(
@@ -324,11 +350,21 @@ def test_fade_to_other_than_default_needs_fade_s(
 
 def test_fade_to_default_and_positive_fade_s_are_accepted() -> None:
     # An explicit default is indistinguishable from leaving it out, and is accepted.
-    assert presets.tracky(fade_s=0, fade_to=0.5) == presets.botsort()
-    assert Tracker("tracky", fade_s=0, fade_to=0.5).config == presets.botsort()
-    assert presets.tracky(fade_s=1.0, fade_to=0.2).lifecycle == Lifecycle(fade_s=1.0, fade_to=0.2)
+    assert presets.tracky(fade_s=0, fade_to=0.5) == presets.tracky()
+    assert Tracker("tracky", fade_s=0, fade_to=0.5).config == presets.tracky()
+    assert presets.tracky(fade_s=1.0, fade_to=0.2).lifecycle == Lifecycle(
+        confirm_hits=2,
+        max_unseen_s=1.5,
+        new_track_max_iou=0.5,
+        fade_s=1.0,
+        fade_to=0.2,
+    )
     assert Tracker("tracky", fade_s=1.0, fade_to=1.0).config.lifecycle == Lifecycle(
-        fade_s=1.0, fade_to=1.0
+        confirm_hits=2,
+        max_unseen_s=1.5,
+        new_track_max_iou=0.5,
+        fade_s=1.0,
+        fade_to=1.0,
     )
     # Out-of-range fade_to is still reported as a range error first.
     with pytest.raises(ConfigError, match=re.escape("fade_to must be between 0 and 1, got 1.5")):

@@ -24,7 +24,7 @@ def box_frame(x1: float, y1: float, x2: float, y2: float) -> np.ndarray[Any, Any
 
 def lost_tracker(name: str = "bytetrack") -> Tracker:
     """A tracker that reports lost tracks, with one track of a 10 by 10 box at 0, 0."""
-    tracker = Tracker(name, include=("lost",))
+    tracker = Tracker(name, include=("lost",), confirm_hits=1)
     tracker.update(box_frame(0, 0, 10, 10), 0.0)
     return tracker
 
@@ -42,7 +42,7 @@ def test_a_zoom_scales_the_centre_and_the_size() -> None:
 
 
 def test_a_quarter_turn_moves_the_centre_and_keeps_the_sizes() -> None:
-    tracker = Tracker("bytetrack", include=("lost",))
+    tracker = Tracker("bytetrack", include=("lost",), confirm_hits=1)
     tracker.update(box_frame(100, 50, 140, 130), 0.0)  # centre (120, 90), 40 by 80
     tracks = tracker.update(NOTHING, 0.1, camera=TURN)
     # The centre goes to (-90, 120). A turn has stretches 1, so the size stays.
@@ -51,7 +51,8 @@ def test_a_quarter_turn_moves_the_centre_and_keeps_the_sizes() -> None:
 
 def test_the_identity_changes_nothing() -> None:
     rng = np.random.default_rng(4)
-    plain, same = Tracker("bytetrack", fps=10), Tracker("bytetrack", fps=10)
+    plain = Tracker("bytetrack", fps=10, confirm_hits=1)
+    same = Tracker("bytetrack", fps=10, confirm_hits=1)
     for _ in range(40):
         corner = rng.uniform(0, 500, (3, 2))
         frame = np.c_[corner, corner + 30, rng.random(3), np.zeros(3)].astype(np.float32)
@@ -115,7 +116,7 @@ def test_any_array_of_numbers_gives_the_same_motion() -> None:
 
 
 def test_a_skipped_frame_keeps_its_matrix_for_the_next_frame() -> None:
-    options = {"include": ("lost",), "on_bad_time": "skip"}
+    options = {"include": ("lost",), "on_bad_time": "skip", "confirm_hits": 1}
     kept, once = Tracker("bytetrack", **options), Tracker("bytetrack", **options)
     for tracker in (kept, once):
         tracker.update(box_frame(0, 0, 10, 10), 0.0)
@@ -130,7 +131,7 @@ def test_a_skipped_frame_keeps_its_matrix_for_the_next_frame() -> None:
 
 
 def test_without_a_matrix_the_kept_motion_still_applies() -> None:
-    tracker = Tracker("bytetrack", include=("lost",), on_bad_time="skip")
+    tracker = Tracker("bytetrack", include=("lost",), on_bad_time="skip", confirm_hits=1)
     tracker.update(box_frame(0, 0, 10, 10), 0.0)
     tracker.update(NOTHING, 0.0, camera=PAN)
     tracks = tracker.update(NOTHING, 0.1)
@@ -138,7 +139,7 @@ def test_without_a_matrix_the_kept_motion_still_applies() -> None:
 
 
 def test_reset_forgets_the_kept_motion() -> None:
-    tracker = Tracker("bytetrack", include=("lost",), on_bad_time="skip")
+    tracker = Tracker("bytetrack", include=("lost",), on_bad_time="skip", confirm_hits=1)
     tracker.update(box_frame(0, 0, 10, 10), 0.0)
     tracker.update(NOTHING, 0.0, camera=PAN)
     tracker.reset()
@@ -147,7 +148,7 @@ def test_reset_forgets_the_kept_motion() -> None:
 
 
 def test_the_first_frame_checks_its_matrix_and_moves_nothing() -> None:
-    tracker = Tracker("bytetrack", include=("lost",))
+    tracker = Tracker("bytetrack", include=("lost",), confirm_hits=1)
     tracks = tracker.update(box_frame(0, 0, 10, 10), 0.0, camera=PAN)
     np.testing.assert_array_equal(tracks.boxes, [[0, 0, 10, 10]])
     with pytest.raises(ValueError, match="camera must not mirror"):
@@ -159,10 +160,10 @@ def test_a_track_survives_a_sudden_pan_only_with_the_matrix() -> None:
     jump = [[1, 0, 300], [0, 1, 0]]
     moved = box_frame(300, 0, 310, 10)
 
-    with_matrix = Tracker("botsort")
+    with_matrix = Tracker("botsort", confirm_hits=1)
     with_matrix.update(box_frame(0, 0, 10, 10), 0.0)
     assert with_matrix.update(moved, 0.1, camera=jump).ids.tolist() == [1]
 
-    without = Tracker("botsort")
+    without = Tracker("botsort", confirm_hits=1)
     without.update(box_frame(0, 0, 10, 10), 0.0)
     assert without.update(moved, 0.1).ids.tolist() == [2]

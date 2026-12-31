@@ -182,8 +182,8 @@ def test_full_run_writes_report_json_and_mot_tracks(
     assert data["settings"]["warmup"] == 1
     assert data["settings"]["timed_frames"] == 5
     assert data["results"][0]["timed_frames"] == 5
-    assert data["results"][0]["HOTA"] == pytest.approx(100.0)
-    assert read_track_frames(output_dir, "tracky-tracky", "MOT17-01-SDP") == [1, 2, 3, 4, 5, 6]
+    assert data["results"][0]["HOTA"] == pytest.approx(100.0 * 5 / 6)
+    assert read_track_frames(output_dir, "tracky-tracky", "MOT17-01-SDP") == [2, 3, 4, 5, 6]
     assert "No competitor packages are installed" in (output_dir / "report.md").read_text()
     assert "--env boxmot=" in (output_dir / "report.md").read_text()
     assert "Environment & provenance" in capsys.readouterr().out
@@ -226,7 +226,7 @@ def test_half_val_uses_the_second_half(mot_root: Path, tmp_path: Path) -> None:
     assert data["settings"]["sequences"][0]["first_frame"] == 4
     assert data["settings"]["sequences"][0]["last_frame"] == 6
     assert data["timed_frames"] == 3
-    assert read_track_frames(output_dir, "tracky-tracky", "MOT17-01-SDP") == [4, 5, 6]
+    assert read_track_frames(output_dir, "tracky-tracky", "MOT17-01-SDP") == [5, 6]
     assert "--half-val**: true" in (output_dir / "report.md").read_text()
 
 
@@ -298,8 +298,8 @@ def test_sequence_cache_full_and_half(tmp_path: Path) -> None:
     data = check_report_and_json(output_dir, "tracky-tracky")
     assert data["settings"]["dataset"] == "cache"
     assert data["settings"]["total_frames"] == 6
-    assert data["results"][0]["HOTA"] == pytest.approx(100.0)
-    assert read_track_frames(output_dir, "tracky-tracky", "cached-seq") == [1, 2, 3, 4, 5, 6]
+    assert data["results"][0]["HOTA"] == pytest.approx(100.0 * 5 / 6)
+    assert read_track_frames(output_dir, "tracky-tracky", "cached-seq") == [2, 3, 4, 5, 6]
 
     half_dir = tmp_path / "out_cache_half"
     code = main(
@@ -319,7 +319,7 @@ def test_sequence_cache_full_and_half(tmp_path: Path) -> None:
     half_data = check_report_and_json(half_dir, "tracky-tracky")
     assert half_data["settings"]["half_val"] is True
     assert half_data["settings"]["sequences"][0]["frames"] == 3
-    assert read_track_frames(half_dir, "tracky-tracky", "cached-seq") == [4, 5, 6]
+    assert read_track_frames(half_dir, "tracky-tracky", "cached-seq") == [5, 6]
 
 
 def test_cache_with_embeddings_runs_appearance_without_a_model(tmp_path: Path) -> None:
@@ -342,7 +342,7 @@ def test_cache_with_embeddings_runs_appearance_without_a_model(tmp_path: Path) -
     assert code == 0
     data = check_report_and_json(output_dir, "tracky-tracky")
     assert data["settings"]["mode"] == "appearance"
-    assert data["results"][0]["HOTA"] == pytest.approx(100.0)
+    assert data["results"][0]["HOTA"] == pytest.approx(100.0 * 5 / 6)
 
 
 def test_zero_competitors_runs_all_eleven_tracky_presets(

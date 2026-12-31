@@ -334,7 +334,7 @@ def test_no_value_may_be_nan_or_infinite(column: int, value: float) -> None:
     tracker = Tracker("bytetrack", fps=30)
     with pytest.raises(ValueError, match=r"dets\[1\]"):
         tracker.update(dets)
-    dropping = Tracker("bytetrack", fps=30, invalid="drop")
+    dropping = Tracker("bytetrack", fps=30, invalid="drop", confirm_hits=1)
     assert dropping.update(dets).det_index.tolist() == [0]
     assert dropping.stats.invalid_boxes == 1
 
@@ -371,10 +371,10 @@ def test_crowds(name: str) -> None:
             tracks = tracker.update(frame.astype(np.float32), embeddings=rows)
             check(tracks, len(frame), ("tentative", "lost"))
             assert len(tracks) <= 1000
-    # In a crowd sfsort raises new_track_score to nearly 1, and tracktrack suppresses
-    # overlapping new boxes, so fewer tracks start.
+    # In a crowd sfsort raises new_track_score to nearly 1, and presets with
+    # new_track_max_iou suppress overlapping new boxes, so fewer tracks start.
     assert tracker.stats.tracks_started > 0
-    if name not in ("sfsort", "tracktrack"):
+    if name != "sfsort" and tracker.config.lifecycle.new_track_max_iou == 1.0:
         assert tracker.stats.tracks_started > 1000
 
 

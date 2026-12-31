@@ -120,7 +120,7 @@ def test_invalid_and_on_bad_time_change_live() -> None:
 
 
 def test_include_changes_live() -> None:
-    subject = Tracker("bytetrack", fps=10)
+    subject = Tracker("bytetrack", fps=10, confirm_hits=1)
     subject.update(dets())
     assert subject.update(EMPTY).ids.tolist() == []
     subject.reconfigure(include=("lost", "tentative"))
@@ -374,7 +374,7 @@ def test_appearance_can_be_enabled_late_with_existing_tracks() -> None:
 
 
 def test_reconfigure_resets_tracks_only_when_asked() -> None:
-    subject = Tracker("bytetrack", fps=10)
+    subject = Tracker("bytetrack", fps=10, confirm_hits=1)
     config = dataclasses.replace(
         subject.config,
         lifecycle=dataclasses.replace(subject.config.lifecycle, max_tracks=16),

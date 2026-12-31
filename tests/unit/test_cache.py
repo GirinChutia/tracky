@@ -275,8 +275,8 @@ def test_replay_matches_direct_update_and_feeds_evaluate(tmp_path: Path) -> None
     cache.save(path)
     loaded = load_cache(path)
 
-    direct = Tracker("botsort", appearance=True)
-    replayed = Tracker("botsort", appearance=True)
+    direct = Tracker("botsort", appearance=True, confirm_hits=1)
+    replayed = Tracker("botsort", appearance=True, confirm_hits=1)
     direct_tracks = [
         direct.update(
             frame.detections,

@@ -108,8 +108,8 @@ def test_every_preset_runs_on_oriented_input(name: str, style: str) -> None:
 
 
 def test_wrong_shapes_raise_clear_value_errors() -> None:
-    oriented = Tracker("bytetrack", geometry="oriented", fps=30)
-    axis = Tracker("bytetrack", fps=30)
+    oriented = Tracker("bytetrack", geometry="oriented", fps=30, confirm_hits=1)
+    axis = Tracker("bytetrack", fps=30, confirm_hits=1)
     box = [100.0, 80.0, 40.0, 20.0, 0.3]
     det6 = np.array([[60.0, 70.0, 140.0, 90.0, 0.9, 0.0]], dtype=np.float32)
     det7 = np.array([[*box, 0.9, 0.0]], dtype=np.float32)
@@ -127,7 +127,7 @@ def test_wrong_shapes_raise_clear_value_errors() -> None:
 
 
 def test_smooth_rotation_across_wraparound_and_quarter_turn_flips() -> None:
-    tracker = Tracker("bytetrack", geometry="oriented", fps=30)
+    tracker = Tracker("bytetrack", geometry="oriented", fps=30, confirm_hits=1)
     angle = 1.35
     out = None
     for frame in range(90):
@@ -152,7 +152,7 @@ def test_smooth_rotation_across_wraparound_and_quarter_turn_flips() -> None:
 
 
 def test_camera_rotation_moves_oriented_boxes() -> None:
-    tracker = Tracker("bytetrack", geometry="oriented", fps=30, include=("lost",))
+    tracker = Tracker("bytetrack", geometry="oriented", fps=30, include=("lost",), confirm_hits=1)
     first = tracker.update(oriented_frame(cx=100.0, cy=80.0, w=30.0, h=10.0, angle=0.3))
     before = first.boxes[0].copy()
     # A 90 degree rotation: x' = -y, y' = x. In this convention the visual rotation is -pi/2.
@@ -307,7 +307,7 @@ def test_input_validation_drop_and_messages() -> None:
             tracker.update(row)
     assert tracker.stats.frames == 0
 
-    dropping = Tracker("bytetrack", geometry="oriented", fps=30, invalid="drop")
+    dropping = Tracker("bytetrack", geometry="oriented", fps=30, invalid="drop", confirm_hits=1)
     rows = np.concatenate(
         [
             oriented_frame(cx=50.0, cy=50.0),
@@ -489,7 +489,7 @@ def test_custom_callback_receives_five_column_oriented_boxes() -> None:
 
 
 def test_stream_pool_with_oriented_trackers() -> None:
-    with StreamPool("bytetrack", workers=2, geometry="oriented") as pool:
+    with StreamPool("bytetrack", workers=2, geometry="oriented", confirm_hits=1) as pool:
         pool.add("cam")
         first = pool.submit("cam", oriented_frame(angle=0.2), timestamp=0.0).result()
         assert first.boxes.shape == (1, 5)

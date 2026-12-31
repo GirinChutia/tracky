@@ -1,5 +1,7 @@
 # 0006: The `tracky` preset
 
+Superseded for the `tracky` preset by [0010](0010-tracky-preset-v2.md); the fading rule remains an option.
+
 Status: accepted 2026-12-29.
 
 The other presets follow their papers. `tracky` is our own: what works best in our own tests.

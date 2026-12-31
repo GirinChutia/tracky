@@ -14,13 +14,18 @@ def test_hybridsort_vertical_gate_blocks_a_match_ocsort_makes() -> None:
     # so the product is 1/9, below min_iou 0.3. OC-SORT matches on IoU 1/3 > 0.3.
     first = dets([0.0, 0.0, 10.0, 10.0, 0.9, 0.0])
     shifted = dets([0.0, 5.0, 10.0, 15.0, 0.9, 0.0])
-    hybrid = Tracker("hybridsort")
+    hybrid = Tracker("hybridsort", confirm_hits=1, rescue_buffer=0)
     assert hybrid.update(first, timestamp=0.0).ids.tolist() == [1]
     assert hybrid.update(shifted, timestamp=0.1).ids.tolist() == [2]
 
-    ocsort = Tracker("ocsort")
+    ocsort = Tracker("ocsort", confirm_hits=1)
     assert ocsort.update(first, timestamp=0.0).ids.tolist() == [1]
     assert ocsort.update(shifted, timestamp=0.1).ids.tolist() == [1]
+
+    # The default rescue stage catches the box that the vertical gate rejects.
+    rescued = Tracker("hybridsort", confirm_hits=1)
+    assert rescued.update(first, timestamp=0.0).ids.tolist() == [1]
+    assert rescued.update(shifted, timestamp=0.1).ids.tolist() == [1]
 
 
 def test_confidence_prefers_the_detection_with_the_matching_score() -> None:
@@ -32,12 +37,24 @@ def test_confidence_prefers_the_detection_with_the_matching_score() -> None:
     second = dets([1.5, 0.0, 11.5, 10.0, 0.9, 0.0])
 
     confident = Tracker(
-        "hybridsort", new_track_score=0.6, direction_weight=0, confidence_weight=1.0
+        "hybridsort",
+        new_track_score=0.6,
+        direction_weight=0,
+        confidence_weight=1.0,
+        confirm_hits=1,
+        new_track_max_iou=1,
     )
     assert confident.update(first, timestamp=0.0).ids.tolist() == [1, 2]
     assert confident.update(second, timestamp=0.1).ids.tolist() == [1]
 
-    plain = Tracker("hybridsort", new_track_score=0.6, direction_weight=0, confidence_weight=0.0)
+    plain = Tracker(
+        "hybridsort",
+        new_track_score=0.6,
+        direction_weight=0,
+        confidence_weight=0.0,
+        confirm_hits=1,
+        new_track_max_iou=1,
+    )
     assert plain.update(first, timestamp=0.0).ids.tolist() == [1, 2]
     assert plain.update(second, timestamp=0.1).ids.tolist() == [2]
 

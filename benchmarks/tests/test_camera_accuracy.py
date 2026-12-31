@@ -60,7 +60,8 @@ def test_rows_follow_the_frames_and_the_track(dataset: tuple[Path, Path], tmp_pa
     results = tmp_path / "results"
     track(data, images, results, "SDP", read=textured)
     lines = (results / "botsort+camera" / "MOT17-02-SDP.txt").read_text().splitlines()
-    assert [line.split(",")[:2] for line in lines] == [["1", "1"], ["2", "1"]]
+    # botsort waits for two matches before reporting a track, so frame 1 has no row.
+    assert [line.split(",")[:2] for line in lines] == [["2", "1"]]
     assert lines[0].endswith(",1,-1,-1,-1")
 
 
@@ -70,7 +71,7 @@ def test_each_tracker_writes_its_own_rows(dataset: tuple[Path, Path], tmp_path: 
     results = tmp_path / "results"
     track(data, images, results, "SDP", read=textured)
     without = (results / "botsort" / "MOT17-02-SDP.txt").read_text()
-    assert without.count("\n") == 2
+    assert without.count("\n") == 1
     assert (results / "ocsort+camera" / "MOT17-02-SDP.txt").exists()
 
 

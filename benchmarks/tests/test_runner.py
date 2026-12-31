@@ -275,7 +275,9 @@ def test_only_botsort_takes_the_camera() -> None:
     bytetrack = REGISTRY.get("tracky-bytetrack").create(CONFIG)
     bytetrack(first, 0.5, None)
     tracks = bytetrack(moved, 0.6, jump)
-    assert tracks.ids.tolist() == [2]  # the camera is ignored, so a new id
+    assert tracks.ids.tolist() == []  # the camera is ignored, so a new tentative track
+    tracks = bytetrack(moved, 0.7, jump)
+    assert tracks.ids.tolist() == [2]
 
 
 def test_long_names_stay_out_of_the_next_column(capsys: pytest.CaptureFixture[str]) -> None:

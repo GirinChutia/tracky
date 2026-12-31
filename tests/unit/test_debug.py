@@ -129,7 +129,7 @@ def test_module_exports_and_event_types() -> None:
 def test_clean_single_object_tracking() -> None:
     box = [10.0, 20.0, 50.0, 80.0, 0.9, 0.0]
     frames = [frame(box) for _ in range(5)]
-    result = trace("bytetrack", frames, fps=30)
+    result = trace("bytetrack", frames, fps=30, confirm_hits=1)
     assert result.total_matches == 5
     assert result.total_starts == 1
     assert result.total_misses == 0
@@ -207,7 +207,7 @@ def test_miss_reasons_classify_overlap_and_class() -> None:
     other_class = [0.0, 0.0, 20.0, 20.0, 0.9, 1.0]
     far = [200.0, 200.0, 220.0, 220.0, 0.9, 0.0]
     frames = [frame(box), frame(box), frame(), frame(other_class), frame(far)]
-    result = trace("bytetrack", frames, fps=30, max_unseen_s=1.0)
+    result = trace("bytetrack", frames, fps=30, max_unseen_s=1.0, confirm_hits=1)
 
     assert result.frames[2].misses[0].reason == "no_detections"
     class_miss = result.frames[3].misses[0]
@@ -272,7 +272,7 @@ def test_switch_stolen_by_lost_track() -> None:
         ([1], [[0.0, 0.0, 20.0, 20.0]]),
         ([1], [[100.0, 0.0, 120.0, 20.0]]),
     )
-    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0)
+    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0, confirm_hits=1)
     assert result.frames[1].misses[0].track_id == 2
     assert result.frames[1].misses[0].reason == "below_min_similarity_or_unmatched"
     recovery = result.frames[2].matches[0]
@@ -303,7 +303,7 @@ def test_switch_stolen_by_active_track() -> None:
         ([1, 2], [[0.0, 0.0, 20.0, 20.0], [100.0, 0.0, 120.0, 20.0]]),
         ([1], [[100.0, 0.0, 120.0, 20.0]]),
     )
-    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0)
+    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0, confirm_hits=1)
     assert len(result.switches) == 1
     switch = result.switches[0]
     assert switch.frame == 1
@@ -328,7 +328,7 @@ def test_switch_missed_and_new_track() -> None:
         ([1], [[0.0, 0.0, 20.0, 20.0]]),
         ([1], [[200.0, 200.0, 220.0, 220.0]]),
     )
-    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0)
+    result = trace("bytetrack", frames, ground_truth=gt, fps=30, max_unseen_s=1.0, confirm_hits=1)
     assert result.frames[0].matches[0].prev_state is None
     assert result.frames[1].matches[0].prev_state is None
     assert [event.track_id for event in result.frames[1].misses] == [1]
@@ -372,6 +372,30 @@ def test_tentative_and_evicted_removal_reasons() -> None:
     assert removal.track_id == 1
     assert removal.last_state == "lost"
     assert removal.reason == "evicted_or_removed"
+
+
+def test_switch_tentative_removed() -> None:
+    a = [0.0, 0.0, 20.0, 20.0, 0.9, 0.0]
+    b = [100.0, 100.0, 120.0, 120.0, 0.9, 0.0]
+    frames = [frame(a), frame(b)]
+    gt = truth(
+        ([1], [[0.0, 0.0, 20.0, 20.0]]),
+        ([1], [[100.0, 100.0, 120.0, 120.0]]),
+    )
+    result = trace("bytetrack", frames, ground_truth=gt, fps=30, confirm_hits=2)
+    assert result.frames[0].matches[0].new_state == "tentative"
+    assert result.frames[1].removals[0].track_id == 1
+    assert result.frames[1].removals[0].reason == "tentative_missed"
+    assert len(result.switches) == 1
+    switch = result.switches[0]
+    assert switch.frame == 1
+    assert switch.gt_id == 1
+    assert switch.old_track_id == 1
+    assert switch.new_track_id == 2
+    assert switch.reason == "tentative_removed"
+    assert switch.old_track_state == "tentative"
+    assert switch.new_track_state == "started"
+    assert result.switches_by_reason() == {"tentative_removed": 1}
 
 
 def test_sequence_cache_uses_timestamps_and_ground_truth_automatically() -> None:

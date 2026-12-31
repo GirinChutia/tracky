@@ -44,6 +44,7 @@ _SWITCH_REASONS = (
     "stolen_by_lost_track",
     "stolen_by_active_track",
     "missed_and_new_track",
+    "tentative_removed",
     "other",
 )
 _EPSILON = float(np.finfo(np.float64).eps)
@@ -122,7 +123,7 @@ class IdSwitch:
     reason: str
     """Root cause: ``"track_removed_before_reappear"``,
     ``"stolen_by_lost_track"``, ``"stolen_by_active_track"``,
-    ``"missed_and_new_track"`` or ``"other"``."""
+    ``"missed_and_new_track"``, ``"tentative_removed"`` or ``"other"``."""
     gap_frames: int
     """Number of frames between the old track's last match to this ground-truth
     object and the switch frame. Zero for consecutive-frame switches."""
@@ -659,6 +660,8 @@ def _classify_switch(
     old_alive = old_track_id in current
     if old_alive and new_prev is None:
         return "missed_and_new_track"
+    if old_prev is not None and old_prev.state == "tentative" and removed_frame == frame:
+        return "tentative_removed"
     return "other"
 
 

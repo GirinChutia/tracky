@@ -29,7 +29,8 @@ def test_track_writes_motchallenge_rows(dataset: Path, tmp_path: Path) -> None:
     files = [path.relative_to(results).as_posix() for path in results.rglob("*.txt")]
     assert files == ["bytetrack/A-X.txt"]
     row = "1,10.00,20.00,30.00,40.00,1,-1,-1,-1"
-    assert (results / files[0]).read_text() == f"1,{row}\n2,{row}\n"
+    # bytetrack waits for two matches before reporting a track, so frame 1 has no row.
+    assert (results / files[0]).read_text() == f"2,{row}\n"
 
 
 def test_sequences(dataset: Path) -> None:
