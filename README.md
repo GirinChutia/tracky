@@ -5,17 +5,18 @@
     <img src="docs/assets/banner-light.png" alt="tracky" width="320">
   </picture>
 
-  <p><strong>Multi-object tracking in Rust, for Python and Rust.<br />
-  Pass in boxes from any detector and get persistent track IDs back.</strong></p>
+  <p><strong>Ultra-fast, microsecond-latency 2D object tracking in Rust, for Python and Rust.<br />
+  ~3 µs/frame at 30 boxes (56 µs at 500) &middot; zero heap allocations &middot; NumPy only.</strong></p>
 
   <p>
     <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+"></a>
     <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-dea584?style=flat-square" alt="Rust 1.85+"></a>
-    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0d9488?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
+    <a href="#benchmarks"><img src="https://img.shields.io/badge/latency-~3%20%C2%B5s%2Fframe-0d9488?style=flat-square" alt="Latency ~3 us/frame"></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-475569?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
   </p>
 </div>
 
-One update takes about 3 µs for 30 boxes and 56 µs for 500, on one Apple M5 core with the NumPy conversion included. The Python package depends only on NumPy.
+Pass in detections from any object detector, and `tracky` returns persistent track IDs across frames on one Apple M5 core in microseconds (NumPy conversion included).
 
 <!-- Demo clip goes here: 6 to 10 seconds of real footage with boxes, IDs and trails. -->
 
@@ -88,7 +89,7 @@ A tracker does many small steps that depend on each other: predict, gate, match,
 </picture>
 </p>
 
-These are 11 tracky presets and 14 trackers from three other packages, all at default settings on the same YOLOX-X boxes, timed in one session on an Apple M5.
+These are 11 tracky presets and 14 trackers from three other packages, all at default settings on the same YOLOX-X boxes, timed in one session on an Apple M5. In the same session, `tracky` runs **43x to 67x faster** than the fastest other tracker (and **187x to 373x faster** than the highest-HOTA other tracker).
 
 | Dataset | tracky HOTA | Best other HOTA | tracky ID switches | Median | p99 |
 |---|---:|---:|---:|---:|---:|
