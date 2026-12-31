@@ -39,6 +39,7 @@ PANELS: tuple[_PanelSpec, ...] = (
 
 THEMES: dict[str, dict[str, str]] = {
     "light": {
+        "bg": "#ffffff",
         "title": "#1f2328",
         "sub": "#59636e",
         "axis": "#59636e",
@@ -49,6 +50,7 @@ THEMES: dict[str, dict[str, str]] = {
         "best_other": "#1f2328",
     },
     "dark": {
+        "bg": "#0d1117",
         "title": "#f0f6fc",
         "sub": "#9198a1",
         "axis": "#9198a1",
@@ -100,6 +102,7 @@ def render_svg(
             'aria-label="HOTA against frames per second for 25 trackers across '
             'MOT20, DanceTrack, SportsMOT, and MOT17">'
         ),
+        f'<rect width="{width}" height="{height}" rx="8" fill="{theme["bg"]}"/>',
         # Top legend (transparent background)
         _diamond(20, 18, 5.2, theme["teal"]),
         (

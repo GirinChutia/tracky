@@ -1,9 +1,5 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
-    <img src="docs/assets/banner-light.png" alt="tracky" width="320">
-  </picture>
+  <img src="docs/assets/banner.png" alt="tracky" width="320">
 
   <p><strong>Ultra-fast, microsecond-latency 2D object tracking in Rust, for Python and Rust.<br />
   ~3 µs/frame at 30 boxes (56 µs at 500) &middot; zero heap allocations &middot; NumPy only.</strong></p>
