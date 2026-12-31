@@ -46,7 +46,25 @@ Single default `tracky` preset evaluated with `python -m benchmarks.compare` (si
 | SportsMOT (`val`, 26,970) | 80.93 | 91.26 | 71.80 | 98.38 | 83.79 | 520 | 428,449 (0.0023 ms) |
 | MOT17 (`half-val`, 2,659) | 61.45 | 58.70 | 64.98 | 61.97 | 71.87 | 210 | 311,624 (0.0032 ms) |
 
-The `tracky` preset defaults were tuned after diagnosing errors on these four validation splits; confirmation on unseen test splits is still pending. See [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for full tables, MOT17 public-detection splits, camera motion, and real-model ReID (`osnet_x0_25.onnx`) results.
+With `CameraMotion` enabled on MOT17 `half-val` (YOLOX-X), `tracky` reaches 62.19 HOTA, 73.86 IDF1, and 159 IDSW at 1,387 FPS (0.721 ms median). The `tracky` preset defaults were tuned after diagnosing errors on these four validation splits; confirmation on unseen test splits is still pending.
+
+For reference context from peer-reviewed papers (motion-only, YOLOX detections, evaluated on official `test` servers, so not directly comparable to the local `val` / `half-val` splits above):
+
+| Benchmark (official `test` server) | Published paper baselines (HOTA) |
+|---|---|
+| DanceTrack `test` | ByteTrack 47.3, SORT 47.9, OC-SORT 54.6, Hybrid-SORT 62.2 (AAAI 2024) |
+| SportsMOT `test` | ByteTrack 64.1, OC-SORT 73.7 (SportsMOT, ICCV 2023) |
+| MOT17 `half-val` (ablation) | ByteTrack 63.1, OC-SORT 63.2, BoT-SORT 63.0 to 64.6 (ECCV 2022 / CVPR 2023 / arXiv 2022) |
+
+Run the exact same benchmark pipeline on your own hardware, datasets, or installed trackers:
+
+```sh
+python -m benchmarks.compare \
+  --dataset mot17 --root /path/to/MOT17/train --detector SDP --half-val \
+  --output-dir benchmarks/results/mot17
+```
+
+See [benchmarks/README.md](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) for MOT20, DanceTrack, SportsMOT, `SequenceCache`, and multi-environment (`--env`) commands, and [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for full preset tables, MOT17 public-detection splits, camera motion, and real-model ReID (`osnet_x0_25.onnx`) results.
 
 ### Synthetic scaling and camera motion
 
@@ -60,15 +78,7 @@ Median `update()` time on an Apple M5, single thread, NumPy input and output:
 | `bytetrack`, 500 boxes | 0.048 ms |
 | Any preset + `CameraMotion` (1080p MOT17) | 0.73 to 0.75 ms |
 
-Linux x86_64 speed numbers have not been recorded yet. Run the same comparison on your own machine or dataset:
-
-```sh
-python -m benchmarks.compare \
-  --dataset mot17 --root /path/to/MOT17/train --detector SDP --half-val \
-  --output-dir benchmarks/results/mot17
-```
-
-See [benchmarks/README.md](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) for MOT20, DanceTrack, SportsMOT, `SequenceCache`, and multi-environment (`--env`) commands.
+Linux x86_64 speed numbers have not been recorded yet.
 
 ## What tracky includes
 
