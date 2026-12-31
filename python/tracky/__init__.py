@@ -4,8 +4,10 @@
 x1, y1, x2, y2, score, class.
 """
 
-from tracky import cache, debug, presets, tune
-from tracky import eval as _eval
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+from tracky import presets
 from tracky._core import __version__
 from tracky.calibrate import calibrate
 from tracky.camera import CameraMotion
@@ -39,7 +41,26 @@ from tracky.presets import boosttrack, hybridsort, tracktrack
 from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
-evaluate = _eval.evaluate
+if TYPE_CHECKING:
+    from tracky import cache, debug, tune
+    from tracky import eval as eval  # noqa: A004
+    from tracky.eval import evaluate
+
+_LAZY_SUBMODULES: frozenset[str] = frozenset({"cache", "debug", "eval", "tune"})
+
+
+def __getattr__(name: str) -> object:
+    """Load the tool submodules on first access so ``import tracky`` stays fast."""
+    if name in _LAZY_SUBMODULES:
+        module = import_module(f"tracky.{name}")
+        globals()[name] = module
+        return module
+    if name == "evaluate":
+        fn: object = import_module("tracky.eval").evaluate
+        globals()[name] = fn
+        return fn
+    raise AttributeError(f"module 'tracky' has no attribute {name!r}")
+
 
 __all__ = [
     "BBSI",

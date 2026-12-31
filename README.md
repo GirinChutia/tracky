@@ -37,16 +37,16 @@ The first frame returns no track because `tracky` uses `confirm_hits=2`, reporti
 
 ### Accuracy and speed on standard datasets (YOLOX-X, boxes only)
 
-Single default `tracky` preset evaluated with `python -m benchmarks.compare` (single thread, Apple M5, release build) against 25 trackers from BoxMOT 26.0.0, Roboflow `trackers` 2.7.1, and `supervision` 0.30.0 on shared Apache-2.0 YOLOX-X detections:
+Single default `tracky` preset evaluated with `python -m benchmarks.compare` (single thread, Apple M5, release build) on shared Apache-2.0 YOLOX-X detections:
 
-| Dataset (split, frames) | Best competitor HOTA | `tracky` HOTA | `tracky` MOTA | `tracky` IDSW | `tracky` FPS (median ms) |
-|---|---:|---:|---:|---:|---:|
-| MOT20 (`half-val`, 4,467) | 71.35 (`trackers-botsort`) | 71.53 | 88.36 | 838 | 47,619 (0.0210 ms) |
-| DanceTrack (`val`, 25,508) | 54.78 (`boxmot-hybridsort`) | 56.45 | 90.14 | 1,785 | 489,956 (0.0020 ms) |
-| SportsMOT (`val`, 26,970) | 80.51 (`boxmot-hybridsort`) | 80.93 | 98.38 | 520 | 428,449 (0.0023 ms) |
-| MOT17 (`half-val`, 2,659) | 62.01 (`boxmot-occluboost`) | 61.45 | 61.97 | 210 | 311,624 (0.0032 ms) |
+| Dataset (split, frames) | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | FPS (median ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| MOT20 (`half-val`, 4,467) | 71.53 | 73.18 | 70.13 | 88.36 | 86.43 | 838 | 47,619 (0.0210 ms) |
+| DanceTrack (`val`, 25,508) | 56.45 | 78.17 | 40.99 | 90.14 | 56.71 | 1,785 | 489,956 (0.0020 ms) |
+| SportsMOT (`val`, 26,970) | 80.93 | 91.26 | 71.80 | 98.38 | 83.79 | 520 | 428,449 (0.0023 ms) |
+| MOT17 (`half-val`, 2,659) | 61.45 | 58.70 | 64.98 | 61.97 | 71.87 | 210 | 311,624 (0.0032 ms) |
 
-The `tracky` preset defaults were tuned after diagnosing errors on these four validation splits, and the MOT20 and SportsMOT margins are small; confirmation on unseen test splits is still pending. See [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for per-package tables, MOT17 public-detection splits, camera motion, and real-model ReID (`osnet_x0_25.onnx`) results.
+The `tracky` preset defaults were tuned after diagnosing errors on these four validation splits; confirmation on unseen test splits is still pending. See [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for full tables, MOT17 public-detection splits, camera motion, and real-model ReID (`osnet_x0_25.onnx`) results.
 
 ### Synthetic scaling and camera motion
 
