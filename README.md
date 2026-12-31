@@ -1,10 +1,19 @@
-<p align="center">
-  <img src="docs/assets/logo.png" alt="tracky" width="96" height="96" />
-</p>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
+    <img src="docs/assets/banner-light.png" alt="tracky" width="320">
+  </picture>
 
-<h1 align="center">tracky</h1>
+  <p><strong>Multi-object tracking in Rust, for Python and Rust.<br />
+  Pass in boxes from any detector and get persistent track IDs back.</strong></p>
 
-Multi-object tracking in Rust, for Python and Rust. Pass in the boxes from any detector, and tracky gives each object an ID that stays with it from frame to frame.
+  <p>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+"></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-dea584?style=flat-square" alt="Rust 1.85+"></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0d9488?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
+  </p>
+</div>
 
 One update takes about 3 µs for 30 boxes and 56 µs for 500, on one Apple M5 core with the NumPy conversion included. The Python package depends only on NumPy.
 
