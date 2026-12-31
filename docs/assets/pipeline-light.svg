@@ -1,47 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 228" width="820" height="228" role="img" aria-label="tracky pipeline: detections and optional camera motion or ReID feed a zero-allocation Rust engine producing persistent tracks for Python and Rust">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 232" width="800" height="232" role="img" aria-label="tracky systems architecture diagram: detections and optional camera motion or ReID embeddings feed the zero-allocation Rust engine producing persistent tracks, StreamPool outputs, and evaluation metrics">
 <defs>
-  <marker id="arrow-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+  <marker id="arr-light" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+  </marker>
+  <marker id="arr-teal-light" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0d9488"/>
   </marker>
 </defs>
-<rect width="820" height="228" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
-<text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a">How tracky fits into a tracking pipeline</text>
-<text x="24" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Detector-agnostic inputs · zero-allocation Rust core · native Python wheels and Rust crates</text>
-<rect x="24" y="66" width="172" height="104" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-<rect x="36" y="78" width="18" height="18" rx="4" fill="#e2e8f0"/>
-<text x="45" y="91" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#334155">1</text>
-<text x="61" y="91" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a">Any detector</text>
-<text x="36" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">AABB [N, 6]</text>
-<text x="36" y="135" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">OBB [N, 7]</text>
-<text x="36" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">YOLO, RF-DETR, ONNX</text>
-<line x1="200" y1="118.0" x2="220" y2="118.0" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow-light)"/>
-<rect x="224" y="66" width="172" height="104" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-<rect x="236" y="78" width="18" height="18" rx="4" fill="#e2e8f0"/>
-<text x="245" y="91" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#334155">2</text>
-<text x="261" y="91" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a">Optional inputs</text>
-<text x="236" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">CameraMotion (Rust)</text>
-<text x="236" y="135" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">Selective ReID crops</text>
-<text x="236" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">Variable timestamps</text>
-<line x1="400" y1="118.0" x2="420" y2="118.0" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow-light)"/>
-<rect x="424" y="66" width="172" height="104" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.75"/>
-<rect x="436" y="78" width="18" height="18" rx="4" fill="#0d9488"/>
-<text x="445" y="91" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#ffffff">3</text>
-<text x="461" y="91" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0f766e">Rust core engine</text>
-<text x="436" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">Zero alloc per frame</text>
-<text x="436" y="135" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">11 built-in presets</text>
-<text x="436" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">Sparse assignment</text>
-<line x1="600" y1="118.0" x2="620" y2="118.0" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow-light)"/>
-<rect x="624" y="66" width="172" height="104" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-<rect x="636" y="78" width="18" height="18" rx="4" fill="#e2e8f0"/>
-<text x="645" y="91" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#334155">4</text>
-<text x="661" y="91" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0f172a">Outputs &amp; tools</text>
-<text x="636" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">Persistent track IDs</text>
-<text x="636" y="135" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">StreamPool (multi-cam)</text>
-<text x="636" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">eval, cache, tune, debug</text>
-<rect x="24" y="186" width="378" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
-<text x="36" y="202.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Python API</text>
-<text x="104" y="202.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#475569">PyO3 wheels · NumPy only · no Rust toolchain</text>
-<rect x="418" y="186" width="378" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
-<text x="430" y="202.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Rust crates</text>
-<text x="498" y="202.5" font-family="Menlo, Consolas, monospace" font-size="10.5" fill="#475569">core · engine · camera · reid · eval</text>
+<rect width="800" height="232" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="24" y="24" font-family="Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#475569">INPUTS</text>
+<text x="240" y="24" font-family="Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0f766e">RUST CORE ENGINE (tracky-engine)</text>
+<text x="598" y="24" font-family="Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#475569">OUTPUTS &amp; TOOLS</text>
+<rect x="24" y="34" width="178" height="44" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="34" y="52" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#0f172a">Detections</text>
+<text x="34" y="68" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">AABB [N,6] · OBB [N,7]</text>
+<rect x="24" y="88" width="178" height="44" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2.5"/>
+<text x="34" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#1e293b">CameraMotion</text>
+<text x="192" y="105" text-anchor="end" font-family="Menlo, Consolas, monospace" font-size="8.5" fill="#475569">optional</text>
+<text x="34" y="122" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">2x3 affine · no OpenCV</text>
+<rect x="24" y="142" width="178" height="44" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2.5"/>
+<text x="34" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#1e293b">Selective ReID</text>
+<text x="192" y="159" text-anchor="end" font-family="Menlo, Consolas, monospace" font-size="8.5" fill="#475569">optional</text>
+<text x="34" y="176" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">ONNX crops on demand</text>
+<line x1="202" y1="56" x2="237" y2="56" stroke="#475569" stroke-width="1.3" marker-end="url(#arr-light)"/>
+<line x1="202" y1="110" x2="237" y2="110" stroke="#475569" stroke-width="1.1" stroke-dasharray="3,2" marker-end="url(#arr-light)"/>
+<line x1="202" y1="164" x2="237" y2="164" stroke="#475569" stroke-width="1.1" stroke-dasharray="3,2" marker-end="url(#arr-light)"/>
+<rect x="240" y="34" width="320" height="152" rx="5" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.6"/>
+<rect x="252" y="50" width="90" height="72" rx="3.5" fill="#ffffff" stroke="#5eead4" stroke-width="1"/>
+<text x="297" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Predict</text>
+<text x="297" y="90" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">Kalman</text>
+<text x="297" y="104" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">dt in sec</text>
+<line x1="342" y1="86" x2="354" y2="86" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arr-teal-light)"/>
+<rect x="356" y="50" width="94" height="72" rx="3.5" fill="#ffffff" stroke="#5eead4" stroke-width="1"/>
+<text x="403" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Associate</text>
+<text x="403" y="90" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">multi-stage</text>
+<text x="403" y="104" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">sparse JV</text>
+<line x1="450" y1="86" x2="462" y2="86" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arr-teal-light)"/>
+<rect x="464" y="50" width="84" height="72" rx="3.5" fill="#ffffff" stroke="#5eead4" stroke-width="1"/>
+<text x="506" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Lifecycle</text>
+<text x="506" y="90" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">re-entry</text>
+<text x="506" y="104" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8.8" fill="#475569">SoA state</text>
+<line x1="252" y1="138" x2="548" y2="138" stroke="#5eead4" stroke-width="1" stroke-dasharray="2,2"/>
+<text x="400" y="156" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="9.5" font-weight="600" fill="#0f766e">11 presets · 0 heap allocs / frame after warm-up</text>
+<text x="400" y="172" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#475569">Deterministic · live reconfigure() · binary state snapshots</text>
+<line x1="560" y1="74" x2="595" y2="74" stroke="#475569" stroke-width="1.3" marker-end="url(#arr-light)"/>
+<line x1="560" y1="146" x2="595" y2="146" stroke="#475569" stroke-width="1.1" stroke-dasharray="3,2" marker-end="url(#arr-light)"/>
+<rect x="598" y="34" width="178" height="78" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="608" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#0f172a">Tracks</text>
+<text x="608" y="72" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">ids, boxes, scores</text>
+<text x="608" y="88" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">class_ids, states</text>
+<text x="608" y="103" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9" fill="#0f766e">StreamPool (multi-cam)</text>
+<rect x="598" y="122" width="178" height="64" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,2.5"/>
+<text x="608" y="141" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#1e293b">Built-in tooling</text>
+<text x="608" y="158" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">tracky.eval (HOTA/MOTA)</text>
+<text x="608" y="174" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#475569">cache · tune · debug</text>
+<rect x="24" y="198" width="752" height="22" rx="3.5" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="36" y="212.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#0f172a">Python:</text>
+<text x="80" y="212.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#475569">PyO3 wheels (NumPy only, no Rust toolchain)</text>
+<text x="372" y="212.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#cbd5e1">|</text>
+<text x="386" y="212.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#0f172a">Rust:</text>
+<text x="418" y="212.5" font-family="Menlo, Consolas, monospace" font-size="9.5" fill="#475569">tracky-core · tracky-engine · tracky-camera · tracky-eval</text>
 </svg>

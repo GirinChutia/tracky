@@ -1,30 +1,30 @@
 <div align="center">
-  <img src="docs/assets/logo.svg" alt="tracky logo" width="112" height="112" />
-  <h1>tracky</h1>
-  <p><strong>Fast, configurable 2D object tracking for Python and Rust, built on a single zero-allocation Rust engine.</strong></p>
+  <img src="docs/assets/logo.svg" alt="tracky logo" width="96" height="96" />
+  <h3>tracky</h3>
+  <p><strong>Zero-allocation 2D object tracking for Python and Rust.</strong><br />
+  Pass detections from any detector and get persistent track IDs back; Python wheels require only NumPy and no Rust toolchain.</p>
 
   <p>
-    <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+" /></a>
-    <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-orange.svg" alt="Rust 1.85+" /></a>
-    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg" alt="License: MIT OR Apache-2.0" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-dea584?style=flat-square" alt="Rust 1.85+" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0d9488?style=flat-square" alt="License: MIT OR Apache-2.0" /></a>
   </p>
 
   <p>
-    <a href="#quickstart">Quickstart</a> &middot;
-    <a href="#why-rust-and-using-tracky-from-rust">Why Rust</a> &middot;
-    <a href="#benchmarks-and-cross-package-evaluation">Benchmarks</a> &middot;
-    <a href="#whats-inside">What's inside</a> &middot;
-    <a href="#build-and-test">Build and test</a>
+    <sub>
+      <a href="#quickstart">Quickstart</a> &nbsp;&middot;&nbsp;
+      <a href="#why-rust-and-using-tracky-from-rust">Why Rust</a> &nbsp;&middot;&nbsp;
+      <a href="#benchmarks-and-cross-package-evaluation">Benchmarks</a> &nbsp;&middot;&nbsp;
+      <a href="#whats-inside">What's inside</a> &nbsp;&middot;&nbsp;
+      <a href="#build-and-test">Build and test</a>
+    </sub>
   </p>
 </div>
-
-Pass detections from any object detector (boxes, scores, class IDs) and `tracky` assigns persistent track IDs across frames. Prebuilt Python wheels require only NumPy and no Rust toolchain.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/pipeline-light.svg">
-  <img alt="tracky pipeline: detections and optional camera motion or ReID feed a zero-allocation Rust engine producing persistent tracks for Python and Rust" src="docs/assets/pipeline-light.svg">
+  <img alt="tracky systems architecture diagram: detections and optional camera motion or ReID embeddings feed the zero-allocation Rust engine producing persistent tracks, StreamPool outputs, and evaluation metrics" src="docs/assets/pipeline-light.svg">
 </picture>
 
 ## Quickstart
