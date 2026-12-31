@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/logo.svg" alt="tracky logo" width="112" height="112" />
+  <img src="docs/assets/logo.svg" alt="tracky logo" width="112" height="112" />
   <h1>tracky</h1>
   <p><strong>Fast, configurable 2D object tracking for Python and Rust, built on a single zero-allocation Rust engine.</strong></p>
 
@@ -69,9 +69,9 @@ Across the 25 benchmarked trackers on shared YOLOX-X detections (boxes only), th
 ### Accuracy across four standard datasets
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/accuracy-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/accuracy-light.svg">
-  <img alt="tracky HOTA across SportsMOT, MOT20, MOT17, and DanceTrack" src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/accuracy-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accuracy-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/accuracy-light.svg">
+  <img alt="tracky HOTA across SportsMOT, MOT20, MOT17, and DanceTrack" src="docs/assets/accuracy-light.svg">
 </picture>
 
 Single default `tracky` preset on shared Apache-2.0 YOLOX-X detections (boxes only, single thread, Apple M5 release build):
@@ -112,9 +112,9 @@ Caveats: `tracky` preset defaults were chosen after diagnosing errors on these f
 ### Speed and 1080p pipeline budget
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/speed-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/speed-light.svg">
-  <img alt="tracky per-frame latency scaling and 1080p pipeline budget" src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/speed-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/speed-light.svg">
+  <img alt="tracky per-frame latency scaling and 1080p pipeline budget" src="docs/assets/speed-light.svg">
 </picture>
 
 ### Reproduce on Linux, macOS, or Windows
