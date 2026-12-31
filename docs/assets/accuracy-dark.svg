@@ -1,61 +1,81 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 420" width="820" height="420" role="img" aria-label="tracky HOTA across four YOLOX-X benchmarks">
-<rect width="820" height="420" rx="10" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
-<text x="24" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#f0f6fc">Accuracy across four standard benchmarks (HOTA, boxes only)</text>
-<text x="24" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#8b949e">Shared YOLOX-X detections · default preset configs · single thread · higher is better</text>
-<rect x="24" y="69" width="11" height="11" rx="2.5" fill="#2dd4bf"/>
-<text x="40" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">tracky (flagship)</text>
-<rect x="173.6" y="69" width="11" height="11" rx="2.5" fill="#6e7681"/>
-<text x="189.6" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8b949e">tracktrack</text>
-<rect x="275.6" y="69" width="11" height="11" rx="2.5" fill="#484f58"/>
-<text x="291.6" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8b949e">botsort</text>
-<rect x="357.20000000000005" y="69" width="11" height="11" rx="2.5" fill="#30363d"/>
-<text x="373.20000000000005" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8b949e">bytetrack</text>
-<rect x="452.40000000000003" y="69" width="11" height="11" rx="2.5" fill="#30363d"/>
-<text x="468.40000000000003" y="78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8b949e">ocsort</text>
-<line x1="165.0" y1="98" x2="165.0" y2="382" stroke="#21262d" stroke-width="1"/>
-<text x="165.0" y="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">0</text>
-<line x1="296.3" y1="98" x2="296.3" y2="382" stroke="#21262d" stroke-width="1"/>
-<text x="296.3" y="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">20</text>
-<line x1="427.7" y1="98" x2="427.7" y2="382" stroke="#21262d" stroke-width="1"/>
-<text x="427.7" y="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">40</text>
-<line x1="559.0" y1="98" x2="559.0" y2="382" stroke="#21262d" stroke-width="1"/>
-<text x="559.0" y="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">60</text>
-<line x1="690.3" y1="98" x2="690.3" y2="382" stroke="#21262d" stroke-width="1"/>
-<text x="690.3" y="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#8b949e">80</text>
-<text x="151" y="133.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#f0f6fc">SportsMOT val</text>
-<text x="151" y="148.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#8b949e">fast camera pans</text>
-<rect x="165" y="108.0" width="531.4" height="9.5" rx="3" fill="#2dd4bf"/>
-<text x="703.4" y="116.3" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#5eead4">80.93</text>
-<rect x="165" y="120.0" width="496.8" height="9.5" rx="2" fill="#6e7681"/>
-<rect x="165" y="132.0" width="493.7" height="9.5" rx="2" fill="#484f58"/>
-<rect x="165" y="144.0" width="493.6" height="9.5" rx="2" fill="#30363d"/>
-<rect x="165" y="156.0" width="505.5" height="9.5" rx="2" fill="#30363d"/>
-<text x="677.5" y="143.0" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="10" fill="#8b949e">75.2–77.0</text>
-<text x="151" y="204.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#f0f6fc">MOT20 half-val</text>
-<text x="151" y="219.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#8b949e">dense crowds</text>
-<rect x="165" y="179.0" width="469.7" height="9.5" rx="3" fill="#2dd4bf"/>
-<text x="641.7" y="187.3" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#5eead4">71.53</text>
-<rect x="165" y="191.0" width="463.3" height="9.5" rx="2" fill="#6e7681"/>
-<rect x="165" y="203.0" width="466.2" height="9.5" rx="2" fill="#484f58"/>
-<rect x="165" y="215.0" width="465.3" height="9.5" rx="2" fill="#30363d"/>
-<rect x="165" y="227.0" width="455.8" height="9.5" rx="2" fill="#30363d"/>
-<text x="638.2" y="214.0" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="10" fill="#8b949e">69.4–71.0</text>
-<text x="151" y="275.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#f0f6fc">MOT17 half-val</text>
-<text x="151" y="290.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#8b949e">street pedestrians</text>
-<rect x="165" y="250.0" width="403.5" height="9.5" rx="3" fill="#2dd4bf"/>
-<text x="575.5" y="258.3" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#5eead4">61.45</text>
-<rect x="165" y="262.0" width="395.1" height="9.5" rx="2" fill="#6e7681"/>
-<rect x="165" y="274.0" width="389.7" height="9.5" rx="2" fill="#484f58"/>
-<rect x="165" y="286.0" width="388.9" height="9.5" rx="2" fill="#30363d"/>
-<rect x="165" y="298.0" width="387.4" height="9.5" rx="2" fill="#30363d"/>
-<text x="567.1" y="285.0" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="10" fill="#8b949e">59.0–60.2</text>
-<text x="151" y="346.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#f0f6fc">DanceTrack val</text>
-<text x="151" y="361.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#8b949e">non-linear motion</text>
-<rect x="165" y="321.0" width="370.7" height="9.5" rx="3" fill="#2dd4bf"/>
-<text x="542.7" y="329.3" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#5eead4">56.45</text>
-<rect x="165" y="333.0" width="359.0" height="9.5" rx="2" fill="#6e7681"/>
-<rect x="165" y="345.0" width="356.1" height="9.5" rx="2" fill="#484f58"/>
-<rect x="165" y="357.0" width="354.3" height="9.5" rx="2" fill="#30363d"/>
-<rect x="165" y="369.0" width="357.2" height="9.5" rx="2" fill="#30363d"/>
-<text x="531.0" y="356.0" font-family="ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace" font-size="10" fill="#8b949e">54.0–54.7</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420" role="img" aria-label="Scientific grouped bar chart comparing tracky presets by HOTA across four YOLOX-X benchmarks">
+<rect width="800" height="420" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+<text x="24" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#f0f6fc">HOTA comparison across tracky presets on four standard benchmarks</text>
+<text x="24" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">Shared Apache-2.0 YOLOX-X detections · boxes only · single thread · higher HOTA is better</text>
+<rect x="24" y="56" width="752" height="26" rx="4" fill="#161b22" stroke="#21262d" stroke-width="1"/>
+<rect x="36" y="64" width="11" height="10" rx="2" fill="#2dd4bf"/>
+<text x="52" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#f0f6fc">tracky (default)</text>
+<rect x="174.0" y="64" width="11" height="10" rx="2" fill="#8b949e"/>
+<text x="190.0" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#8b949e">tracktrack</text>
+<rect x="273.0" y="64" width="11" height="10" rx="2" fill="#6e7681"/>
+<text x="289.0" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#8b949e">botsort</text>
+<rect x="352.5" y="64" width="11" height="10" rx="2" fill="#484f58"/>
+<text x="368.5" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#8b949e">bytetrack</text>
+<rect x="445.0" y="64" width="11" height="10" rx="2" fill="#30363d"/>
+<text x="461.0" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#8b949e">ocsort</text>
+<line x1="152.0" y1="96" x2="152.0" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="152.0" y1="362" x2="152.0" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="152.0" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">0</text>
+<line x1="251.3" y1="96" x2="251.3" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="251.3" y1="362" x2="251.3" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="251.3" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">15</text>
+<line x1="350.7" y1="96" x2="350.7" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="350.7" y1="362" x2="350.7" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="350.7" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">30</text>
+<line x1="450.0" y1="96" x2="450.0" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="450.0" y1="362" x2="450.0" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="450.0" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">45</text>
+<line x1="549.3" y1="96" x2="549.3" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="549.3" y1="362" x2="549.3" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="549.3" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">60</text>
+<line x1="648.7" y1="96" x2="648.7" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="648.7" y1="362" x2="648.7" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="648.7" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">75</text>
+<line x1="748.0" y1="96" x2="748.0" y2="362" stroke="#21262d" stroke-width="0.9" stroke-dasharray="2,2"/>
+<line x1="748.0" y1="362" x2="748.0" y2="366.5" stroke="#8b949e" stroke-width="1.1"/>
+<text x="748.0" y="379" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="10" fill="#8b949e">90</text>
+<line x1="152" y1="96" x2="152" y2="362" stroke="#8b949e" stroke-width="1.2"/>
+<line x1="152" y1="362" x2="748" y2="362" stroke="#8b949e" stroke-width="1.2"/>
+<text x="450.0" y="400" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#c9d1d9">HOTA (%)</text>
+<text x="22" y="229.0" text-anchor="middle" transform="rotate(-90 22 229.0)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#c9d1d9">Benchmark dataset</text>
+<line x1="148" y1="129.2" x2="152" y2="129.2" stroke="#8b949e" stroke-width="1.1"/>
+<text x="143" y="127.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">SportsMOT val</text>
+<text x="143" y="141.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#8b949e">fast pans</text>
+<rect x="152" y="103.0" width="535.9" height="8.5" rx="1.5" fill="#2dd4bf"/>
+<text x="693.9" y="110.5" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#2dd4bf">80.93</text>
+<rect x="152" y="114.0" width="501.0" height="8.5" rx="1.5" fill="#8b949e"/>
+<rect x="152" y="125.0" width="497.9" height="8.5" rx="1.5" fill="#6e7681"/>
+<rect x="152" y="136.0" width="497.8" height="8.5" rx="1.5" fill="#484f58"/>
+<rect x="152" y="147.0" width="509.8" height="8.5" rx="1.5" fill="#30363d"/>
+<text x="667.8" y="138.2" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#8b949e">75.2–77.0</text>
+<line x1="148" y1="195.8" x2="152" y2="195.8" stroke="#8b949e" stroke-width="1.1"/>
+<text x="143" y="193.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">MOT20 half-val</text>
+<text x="143" y="207.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#8b949e">dense crowds</text>
+<rect x="152" y="169.5" width="473.7" height="8.5" rx="1.5" fill="#2dd4bf"/>
+<text x="631.7" y="177.0" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#2dd4bf">71.53</text>
+<rect x="152" y="180.5" width="467.3" height="8.5" rx="1.5" fill="#8b949e"/>
+<rect x="152" y="191.5" width="470.2" height="8.5" rx="1.5" fill="#6e7681"/>
+<rect x="152" y="202.5" width="469.3" height="8.5" rx="1.5" fill="#484f58"/>
+<rect x="152" y="213.5" width="459.7" height="8.5" rx="1.5" fill="#30363d"/>
+<text x="628.2" y="204.7" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#8b949e">69.4–71.0</text>
+<line x1="148" y1="262.2" x2="152" y2="262.2" stroke="#8b949e" stroke-width="1.1"/>
+<text x="143" y="260.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">MOT17 half-val</text>
+<text x="143" y="274.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#8b949e">street scenes</text>
+<rect x="152" y="236.0" width="406.9" height="8.5" rx="1.5" fill="#2dd4bf"/>
+<text x="564.9" y="243.5" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#2dd4bf">61.45</text>
+<rect x="152" y="247.0" width="398.4" height="8.5" rx="1.5" fill="#8b949e"/>
+<rect x="152" y="258.0" width="393.0" height="8.5" rx="1.5" fill="#6e7681"/>
+<rect x="152" y="269.0" width="391.4" height="8.5" rx="1.5" fill="#484f58"/>
+<rect x="152" y="280.0" width="388.4" height="8.5" rx="1.5" fill="#30363d"/>
+<text x="556.4" y="271.2" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#8b949e">58.6–60.2</text>
+<line x1="148" y1="328.8" x2="152" y2="328.8" stroke="#8b949e" stroke-width="1.1"/>
+<text x="143" y="326.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">DanceTrack val</text>
+<text x="143" y="340.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#8b949e">non-linear</text>
+<rect x="152" y="302.5" width="373.8" height="8.5" rx="1.5" fill="#2dd4bf"/>
+<text x="531.8" y="310.0" font-family="Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#2dd4bf">56.45</text>
+<rect x="152" y="313.5" width="362.0" height="8.5" rx="1.5" fill="#8b949e"/>
+<rect x="152" y="324.5" width="350.2" height="8.5" rx="1.5" fill="#6e7681"/>
+<rect x="152" y="335.5" width="339.8" height="8.5" rx="1.5" fill="#484f58"/>
+<rect x="152" y="346.5" width="353.6" height="8.5" rx="1.5" fill="#30363d"/>
+<text x="520.0" y="337.7" font-family="Menlo, Consolas, monospace" font-size="9.2" fill="#8b949e">51.3–54.7</text>
 </svg>
