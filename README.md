@@ -1,4 +1,4 @@
-<img align="right" src="docs/assets/logo.svg" alt="" width="88" height="88" />
+<img align="right" src="docs/assets/logo.png" alt="" width="88" height="88" />
 
 # tracky
 
