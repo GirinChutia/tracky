@@ -106,13 +106,16 @@ jobs:
       - run: mypy
 
   pytest:
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
         python: ["3.11", "3.14"]
         include:
-          # The one job that also runs the slow tests.
+          # The one job that also runs the slow tests and uploads coverage.
           - { os: ubuntu-24.04, python: "3.12", slow: true }
           - { os: ubuntu-24.04, python: "3.13" }
           - { os: ubuntu-24.04, python: "3.14t" }
@@ -131,4 +134,17 @@ jobs:
       - run: uv pip install --group dev .
         env:
           MATURIN_PEP517_ARGS: --features testing
-      - run: pytest -m "${{ matrix.slow && 'slow or not slow' || 'not slow' }}"
+      - name: Run tests
+        if: ${{ !matrix.slow }}
+        run: pytest -m "not slow"
+      - name: Run tests with coverage
+        if: ${{ matrix.slow }}
+        run: pytest -m "slow or not slow" --cov=tracky --cov-report=xml --cov-report=term-missing
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.slow }}
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          files: ./coverage.xml
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: false

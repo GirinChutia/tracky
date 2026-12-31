@@ -45,6 +45,7 @@ Issues = "https://github.com/GirinChutia/tracky/issues"
 dev = [
     "maturin>=1.17,<2",
     "pytest>=9",
+    "pytest-cov>=6",
     "hypothesis>=6",
     "numpy>=1.24",
     "scipy>=1.11",
