@@ -353,7 +353,8 @@ Full metrics for `tracky` (S2) across all four YOLOX-X splits:
 **Honest caveats:**
 - The S2 preset defaults were chosen after diagnosing errors on these four validation splits, and the MOT20 (`+0.18`) and SportsMOT (`+0.42`) margins over the per-dataset #1 competitor are thin; confirmation on unseen test splits is still needed before making public leaderboard claims.
 - On MOT17 `half-val`, ~`0.40` of `boxmot-occluboost`'s `0.56` margin comes from a pedestrian-only filter that suppresses boxes with `width/height > 1.6`, which we deliberately do not include in a general-purpose preset.
-- Real-model ReID (`osnet_x0_25.onnx`, MIT) was also verified on MOT17-SDP `half-val`: on `tracky-hybridsort`, full appearance raised HOTA from `56.20` (boxes) to `58.19` (`69.80` IDF1, `74.3 FPS` on M5 CPU), and Selective ReID matched `58.19` HOTA with `0.00` loss.
+- On MOT17 `half-val` with YOLOX-X detections and `CameraMotion` (`--mode camera`), `tracky` (S2) reaches **62.19 HOTA**, **66.44 AssA**, **73.86 IDF1**, and **159 IDSW** at **1,387 FPS** (`0.721 ms/frame` median).
+- Real-model ReID (`osnet_x0_25.onnx`, MIT) was also verified on MOT17-SDP `half-val`: on `tracky-hybridsort`, full appearance raised HOTA from `56.20` (boxes) to `58.19` (`69.80` IDF1, `74.3 FPS` on M5 CPU), and Selective ReID matched `58.19` HOTA with `0.00` loss. On MOT17 `half-val` YOLOX-X, `appearance=True` lifted `tracky-tracktrack` from `60.16` to `61.04` and `tracky-botsort` from `59.35` to `60.51`.
 
 ## The `tracky` preset
 
