@@ -1,5 +1,7 @@
 # Status
 
+<!-- BENCH-XREF: YOLOX-X and CameraMotion headline numbers synced with README.md and docs/accuracy.md -->
+
 As of 2026-12-30, work paused. What is done, what we learned, what is next. The full roadmap is in
 [`PLAN.md`](PLAN.md), the reasons for each design in [`decisions/`](decisions/).
 

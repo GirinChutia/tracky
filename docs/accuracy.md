@@ -1,5 +1,7 @@
 # Accuracy
 
+<!-- BENCH-XREF: YOLOX-X and CameraMotion headline numbers synced with README.md and docs/STATUS.md -->
+
 Results of tracky's presets at their default settings on MOT17, a public benchmark
 of pedestrian videos.
 
