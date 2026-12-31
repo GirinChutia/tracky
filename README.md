@@ -1,12 +1,17 @@
-# tracky
+<div align="center">
+  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/logo.svg" alt="tracky logo" width="112" height="112" />
+  <h1>tracky</h1>
+  <p><strong>Fast, configurable 2D object tracking for Python and Rust, built on a single zero-allocation Rust engine.</strong></p>
 
-Fast, configurable 2D object tracking for Python, built on a single Rust engine.
+  <p>
+    <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-orange.svg" alt="Rust 1.85+" /></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg" alt="License: MIT OR Apache-2.0" /></a>
+  </p>
+</div>
 
-[![CI](https://github.com/GirinChutia/tracky/actions/workflows/ci.yml/badge.svg)](https://github.com/GirinChutia/tracky/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://github.com/GirinChutia/tracky/blob/main/pyproject.toml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg)](https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT)
-
-Pass detections from any object detector (boxes, scores, class IDs) and `tracky` assigns persistent track IDs across frames. NumPy is the only required dependency.
+Pass detections from any object detector (boxes, scores, class IDs) and `tracky` assigns persistent track IDs across frames. NumPy is the only required Python dependency.
 
 ```sh
 pip install tracky   # not on PyPI yet; see Build and test below
@@ -33,14 +38,33 @@ for frame in range(3):
 
 `tracky` confirms new objects on their second match (`confirm_hits=2`), so the first frame returns an empty `Tracks` result.
 
+## Why Rust (and using tracky directly from Rust)
+
+Most multi-object trackers in Python allocate arrays every frame, rely on OpenCV or a C++ build step for camera motion, and stall behind the GIL when scaling to multiple camera streams. `tracky` is written from scratch in Rust as a Cargo workspace (`tracky-core`, `tracky-engine`, `tracky-camera`, `tracky-eval`), exposed to Python through PyO3 wheels and usable directly in native Rust binaries.
+
+- Zero heap allocation per frame after warm-up: struct-of-arrays (`f32`) track storage and preallocated scratch buffers keep p99 latency within 1.3x of the median (enforced by automated `no_allocation` tests).
+- No C++ toolchain or OpenCV runtime dependency: `CameraMotion` optical flow and robust affine fitting, sparse assignment, oriented-box IoU, and HOTA/CLEAR/IDF1 evaluation all run in native Rust.
+- Safe multi-camera parallelism: `StreamPool` schedules concurrent streams across worker threads with deterministic, per-stream FIFO output and zero GIL contention.
+- Native Rust embedding: depend on `crates/engine` (and `crates/camera`, `crates/eval`) directly for edge or server services without a Python runtime.
+
 ## Highlights
 
 - Eleven presets compiled into one Rust engine (`tracky`, `tracktrack`, `hybridsort`, `boosttrack`, `botsort`, `deepocsort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`, `sort`), so building blocks can be mixed without slowing the default path.
 - Axis-aligned boxes (`[N, 6]`) and rotated boxes (`[N, 7]` with `geometry="oriented"`) across all eleven presets, with time-in-seconds filtering for variable frame rates and dropped frames.
-- Built-in `CameraMotion` (no OpenCV dependency), optional appearance matching and looks-only re-identification (`tracky(reid=True)`), and Selective ReID so your embedder runs only on ambiguous or stale detections.
+- Built-in `CameraMotion`, optional appearance matching and looks-only re-identification (`tracky(reid=True)`), and Selective ReID so your embedder runs only on ambiguous or stale detections.
 - Included tooling for evaluation and debugging: pure-Rust `tracky.eval` (HOTA, CLEAR MOT, IDF1 matching TrackEval to `4.44e-16`), `tracky.cache`, `tracky.tune`, and `tracky.debug`.
 
-## Benchmarks
+## Benchmarks and cross-package evaluation
+
+### How we compared tracky against other tracking packages
+
+We benchmarked `tracky` head-to-head against five widely used Python and Rust tracking packages (25 trackers total) across four standard datasets (**MOT17**, **MOT20**, **DanceTrack**, and **SportsMOT**) using one shared, reproducible harness (`python -m benchmarks.compare`):
+
+- Identical inputs: shared Apache-2.0 YOLOX-X detections (`800x1440`, `score >= 0.01`, NMS `0.7`), strictly online with no future-frame peeking or offline interpolation.
+- Identical scoring: every tracker's MOT output is scored by the same `tracky.eval` implementation (verified against TrackEval to `4.44e-16`).
+- Fair timing: single-threaded (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `RAYON_NUM_THREADS=1` set before NumPy loads), 30 warm-up frames excluded from timing, Python/NumPy boundary conversion included, reporting both median and p99.
+
+Across the 25 benchmarked trackers on shared YOLOX-X detections (boxes only), the single default `tracky` preset ranked **#1 on MOT20 `half-val`**, **#1 on DanceTrack `val`**, and **#1 on SportsMOT `val`**, and **#2 on MOT17 `half-val`** (with the #1 lowest ID-switch count on MOT17, MOT20, and SportsMOT), while running **330x to 2,000x faster** than Python tracking packages. Full per-package tables and exact versions are in [docs/accuracy.md](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md).
 
 ### Accuracy across four standard datasets
 
@@ -81,7 +105,7 @@ Published paper baselines (motion-only, YOLOX detections, official `test` server
 | SportsMOT `test` | ByteTrack 64.1, OC-SORT 73.7 (SportsMOT, ICCV 2023) |
 | MOT17 `half-val` | ByteTrack 63.1, OC-SORT 63.2, BoT-SORT 63.0 to 64.6 (ECCV 2022 / CVPR 2023 / arXiv 2022) |
 
-Caveats: `tracky` preset defaults were chosen after diagnosing errors on these four validation splits; confirmation on unseen test splits is still pending. Speed numbers are from an Apple M5; Linux x86_64 measurements have not been recorded yet. See [docs/accuracy.md](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for all preset tables, MOT17 public-detection splits, and `osnet_x0_25.onnx` ReID results.
+Caveats: `tracky` preset defaults were chosen after diagnosing errors on these four validation splits; confirmation on unseen test splits is still pending. Speed numbers are from an Apple M5; Linux x86_64 measurements have not been recorded yet. See [docs/accuracy.md](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) for all per-package tables, MOT17 public-detection splits, and `osnet_x0_25.onnx` ReID results.
 
 </details>
 
@@ -93,21 +117,28 @@ Caveats: `tracky` preset defaults were chosen after diagnosing errors on these f
   <img alt="tracky per-frame latency scaling and 1080p pipeline budget" src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/speed-light.svg">
 </picture>
 
-### Reproduce on your own machine
+### Reproduce on Linux, macOS, or Windows
 
-Run the exact benchmark suite on your own hardware, datasets, or installed trackers:
+Every benchmark is platform-independent and sets single-thread limits automatically before NumPy loads.
+
+1. Measure pure tracker latency on your CPU (no dataset download required):
 
 ```sh
-python -m benchmarks.compare \
-  --dataset mot17 --root /path/to/MOT17/train --detector SDP --half-val \
-  --output-dir benchmarks/results/mot17
+python -m benchmarks run --adapter tracky-tracky --adapter tracky-bytetrack
+python -m benchmarks.camera_motion
 ```
 
-See [benchmarks/README.md](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) for MOT20, DanceTrack, SportsMOT, `SequenceCache`, and multi-environment (`--env`) commands.
+2. Run the full accuracy and speed comparison on any MOTChallenge dataset or `SequenceCache` file (auto-detects other installed tracking packages in your environment, or pass `--env pkg=<path-to-python>` for isolated virtual environments):
+
+```sh
+python -m benchmarks.compare --dataset mot17 --root MOT17/train --detector SDP --half-val --output-dir results/mot17
+```
+
+Each run writes a hardware- and version-tagged `report.md`, machine-readable `results.json`, and per-tracker MOT output files under `tracks/`. See [benchmarks/README.md](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) for MOT20, DanceTrack, SportsMOT, `--dets-dir`, `--mode camera|appearance|selective`, and `--env` examples.
 
 ## Common workflows
 
-Swap presets, add camera motion, or enable selective ReID without changing your loop:
+Swap presets, add camera motion, or enable oriented boxes without changing your loop:
 
 ```python
 # Moving camera compensation (no OpenCV required)
@@ -118,7 +149,7 @@ tracker = tracky.Tracker("tracky", fps=30, image_size=(1920, 1080))
 # Rotated / oriented boxes ([N, 7]: cx, cy, w, h, angle, score, class_id)
 obb_tracker = tracky.Tracker("tracky", fps=30, geometry="oriented")
 
-# Live reconfiguration, per-class overrides, state snapshots, and multi-stream pools
+# Live reconfiguration and bit-identical state snapshots
 tracker.reconfigure(max_unseen_s=2.0)
 state = tracker.to_state()
 restored = tracky.Tracker.from_state(state)
