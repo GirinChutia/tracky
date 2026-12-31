@@ -7,8 +7,12 @@ directly follows a Python block is the output that block must print.
 import contextlib
 import io
 import re
+import sys
+from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
+import numpy as np
 import pytest
 
 import tracky
@@ -34,11 +38,29 @@ def examples(text: str) -> list[tuple[int, str, str | None]]:
     return found
 
 
+class YOLO:
+    """Stands in for ``ultralytics.YOLO``, which the README uses: one box that moves right."""
+
+    def __init__(self, weights: str) -> None:
+        """Ignore ``weights``."""
+
+    def __call__(self, video: str, *, stream: bool, conf: float) -> Iterator[SimpleNamespace]:
+        """Three frames of results."""
+        assert stream
+        for x in (100, 105, 110):
+            rows = np.array([[x, 50, x + 40, 130, 0.9, 0]], dtype=np.float32)
+            tensor = SimpleNamespace(cpu=lambda rows=rows: SimpleNamespace(numpy=lambda: rows))
+            yield SimpleNamespace(boxes=SimpleNamespace(data=tensor))
+
+
 @pytest.mark.parametrize("name", FILES)
 def test_examples_run_and_print_what_is_shown(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)  # some examples save files
+    detector = ModuleType("ultralytics")
+    detector.YOLO = YOLO  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", detector)
     found = examples((ROOT / name).read_text(encoding="utf-8"))
     assert found, f"no Python blocks in {name}"
     namespace: dict[str, object] = {}
@@ -66,3 +88,15 @@ def test_links_point_to_files_that_exist() -> None:
 def test_changelog_describes_this_version() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"\n## {tracky.__version__}\n" in changelog
+
+
+def test_readme_example_tracks_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    detector = ModuleType("ultralytics")
+    detector.YOLO = YOLO  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", detector)
+    _, code, _ = examples((ROOT / "README.md").read_text(encoding="utf-8"))[0]
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        exec(code, {})
+    lines = output.getvalue().splitlines()
+    assert [line.split("]")[0] for line in lines] == ["[", "[1", "[1"]

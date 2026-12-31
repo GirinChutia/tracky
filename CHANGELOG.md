@@ -3,6 +3,16 @@
 Until 1.0, a new minor version (0.x) may change names, settings and defaults. Such
 changes are listed here.
 
+## Unreleased
+
+- `tracky-engine` has `presets::tracky()`, the `Spec` of the default `tracky` preset, for Rust users.
+- `benchmarks/reproduce.sh` repeats the README benchmark with one command: it downloads the videos,
+  finds the boxes, runs 25 trackers, scores them with TrackEval and compares the result with
+  `docs/benchmarks/results.json`.
+- Corrected the MOT17 results with YOLOX-X boxes, which were too low for every tracker. See
+  `docs/benchmark.md`.
+- MOT17 and MOT20 now use the same ablation split as BoxMOT.
+
 ## 0.5.0
 
 Tools.

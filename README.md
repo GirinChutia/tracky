@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/assets/banner.png" alt="tracky" width="320">
 
-  <p><strong>Ultra-fast, microsecond-latency 2D object tracking in Rust, for Python and Rust.<br />
-  ~3 µs/frame at 30 boxes (56 µs at 500) &middot; zero heap allocations &middot; NumPy only.</strong></p>
+  <p><strong>Object tracking for Python and Rust, in microseconds.</strong><br />
+  Give it the boxes from any detector. It gives every object an ID that stays the same from frame to frame.</p>
 
   <p>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/ci.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CI&labelColor=0f172a" alt="CI"></a>
@@ -14,14 +14,19 @@
   <p>
     <a href="https://github.com/GirinChutia/tracky/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-0d9488?style=flat-square&logo=python&logoColor=5eead4&labelColor=0f172a" alt="Python 3.11+"></a>
     <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-0d9488?style=flat-square&logo=rust&logoColor=5eead4&labelColor=0f172a" alt="Rust 1.85+"></a>
-    <a href="#benchmarks"><img src="https://img.shields.io/badge/latency-~3%20%C2%B5s%2Fframe-0d9488?style=flat-square&labelColor=0f172a" alt="Latency ~3 us/frame"></a>
     <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0d9488?style=flat-square&labelColor=0f172a" alt="License: MIT OR Apache-2.0"></a>
   </p>
 </div>
 
-Pass in detections from any object detector, and `tracky` returns persistent track IDs across frames on one Apple M5 core in microseconds (NumPy conversion included).
+<p align="center">
+  <img src="docs/assets/clips/street.webp" width="800" alt="People crossing a busy street in Toronto. Each person has a colored box, an ID number and a trail that shows where they walked.">
+</p>
 
-<!-- Demo clip goes here: 6 to 10 seconds of real footage with boxes, IDs and trails. -->
+- Tracks 30 objects in about 3 µs per frame on an Apple M5
+- Works with any detector, and with the same default settings on every video
+- Has one Python dependency, NumPy
+
+[Install](#install) · [Example](#track-objects-in-a-video) · [Results](#results) · [Reproduce the results](#reproduce-the-results) · [Features](#features)
 
 ## Install
 
@@ -31,106 +36,166 @@ tracky isn't on PyPI or crates.io yet. Building it needs Rust 1.85 or later and 
 pip install git+https://github.com/GirinChutia/tracky
 ```
 
-## Track from Python
+## Track objects in a video
+
+Run a detector on each frame, and give its boxes to tracky. These examples use a [YOLO](https://docs.ultralytics.com) model:
+
+<table>
+<tr><th width="50%">Python</th><th width="50%">Rust</th></tr>
+<tr><td valign="top">
 
 ```python
-import numpy as np
 import tracky
+from ultralytics import YOLO
 
-tracker = tracky.Tracker("tracky", fps=30, image_size=(1920, 1080))
+model = YOLO("yolo26n.pt")
+tracker = tracky.Tracker("tracky", fps=30)
 
-for frame in range(3):
-    x = 100 + 5 * frame  # stand-in for your detector
-    detections = np.array([[x, 50, x + 40, 130, 0.9, 0]], dtype=np.float32)
-    tracks = tracker.update(detections)
-    print(frame, tracks.ids, tracks.boxes.round())
+video = model(
+    "video.mp4", stream=True, conf=0.1
+)
+for result in video:
+    # x1, y1, x2, y2, score, class
+    boxes = result.boxes.data
+    boxes = boxes.cpu().numpy()
+
+    tracks = tracker.update(boxes)
+    print(tracks.ids, tracks.boxes)
 ```
 
-```text
-0 [] []
-1 [1] [[105.  50. 145. 130.]]
-2 [1] [[109.  50. 149. 130.]]
-```
-
-Each detection row is `x1, y1, x2, y2, score, class`. An object gets its ID on its second match, which keeps one-frame false detections out of the output. The [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) shows how to convert the output of common detectors.
-
-## Track from Rust
-
-The Python package runs on `tracky-engine`, a crate you can also use without Python:
-
-```toml
-[dependencies]
-tracky-engine = { git = "https://github.com/GirinChutia/tracky" }
-```
+</td><td valign="top">
 
 ```rust
-let mut engine = Engine::new(Plan::new(&spec)?, Options::default())?;
-for (time, detections) in frames {
-    let tracks = engine.update(detections, time, None, None)?;
-    println!("{:?} {:?}", tracks.ids, tracks.boxes);
+let config = InferenceConfig::new()
+    .with_confidence(0.1);
+let mut model =
+    YOLOModel::load_with_config(
+        "yolo26n.onnx", config)?;
+let mut tracker = Engine::new(
+    Plan::new(&presets::tracky())?,
+    Options::default())?;
+
+for (i, image) in (0..).zip(&images) {
+    let results = model.predict(image)?;
+    // x1, y1, x2, y2, score, class
+    let boxes: Vec<f32> = results[0].boxes
+        .iter().flat_map(|b| b.data.iter())
+        .copied().collect();
+
+    let time = f64::from(i) / 30.0;
+    let tracks = tracker.update(
+        &boxes, time, None, None)?;
+    println!("{:?}", tracks.ids);
 }
 ```
 
-`Spec` describes the motion model, the matching stages, and the track lifecycle. [`examples/track.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/track.rs) is a complete program. The named presets are Python-only for now.
+</td></tr>
+</table>
 
-## Why Rust
+`tracks.ids` has one ID for each box in `tracks.boxes`. An object gets its ID the second time tracky sees it, so a false detection in a single frame doesn't get one.
+
+**Another detector:** pass one row for each box, `x1, y1, x2, y2, score, class`. The [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) shows how to convert other formats. YOLO is only an example here, and Ultralytics has its own license (AGPL-3.0).
+
+**Python:** install the detector with `pip install ultralytics`.
+
+**Rust:** the code goes inside `main`, and `images` is a list of image files, one for each frame. Add both crates, and import the names from them:
+
+```sh
+cargo add ultralytics-inference
+cargo add tracky-engine --git https://github.com/GirinChutia/tracky
+```
+
+`presets::tracky()` has the same settings as `"tracky"` in Python. The other presets are only in the Python package for now. [`examples/custom.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/custom.rs) shows how to define your own tracker.
+
+## More examples
+
+tracky works with anything a detector can find, not only people:
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/assets/clips/dance.webp" width="380" alt="Six dancers in matching costumes on a stage, each with a box, an ID and a trail"><br>Dancers in matching costumes</td>
+<td width="50%" align="center"><img src="docs/assets/clips/boats.webp" width="380" alt="Boats around a wharf, filmed from a drone, each with a box, an ID and a trail"><br>Boats from a moving drone</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/assets/clips/sheep.webp" width="380" alt="A flock of grazing sheep, each with a box, an ID and a trail"><br>A flock of sheep</td>
+<td width="50%" align="center"><img src="docs/assets/clips/shop.webp" width="380" alt="Five people in a shop aisle, each with a box, an ID and a trail"><br>People in a shop aisle</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID and a trail"><br>Workers in a safety zone</td>
+<td width="50%" align="center"><img src="docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID and a trail"><br>Football, filmed from the stands</td>
+</tr>
+</table>
+
+All clips use tracky's default settings, and nobody corrected the boxes or IDs. They are examples and not part of the benchmark. [Video credits and licenses](https://github.com/GirinChutia/tracky/blob/main/docs/assets/clips/CREDITS.md).
+
+## Results
+
+These are tracky's results on four public datasets, with its default settings:
+
+| Dataset | Shows | HOTA ↑ | IDF1 ↑ | ID switches ↓ | Typical time ↓ | Slow frames ↓ |
+|---|---|---:|---:|---:|---:|---:|
+| MOT17 | People walking in streets | 66.16 | 78.01 | 220 | 3.8 µs | 8.9 µs |
+| SportsMOT | Basketball, volleyball and football players | 80.93 | 83.79 | 520 | 3.0 µs | 4.9 µs |
+| MOT20 | Dense crowds | 71.54 | 86.43 | 831 | 25.3 µs | 37.1 µs |
+| DanceTrack | Dancers in similar clothes | 56.45 | 56.71 | 1,785 | 2.2 µs | 4.6 µs |
+
+↑ higher is better, ↓ lower is better.
+
+| Column | Meaning |
+|---|---|
+| HOTA | The main accuracy score, 0 to 100. Finding objects and keeping their IDs count equally |
+| IDF1 | How consistently each object keeps the same ID, 0 to 100 |
+| ID switches | How often an object gets a new ID by mistake |
+| Typical time | The median time for one frame |
+| Slow frames | 99% of frames take less time than this |
+
+The boxes come from a YOLOX-X detector, and [TrackEval](https://github.com/JonathonLuiten/TrackEval) calculated the scores. The times are for tracky only, without the detector, on one thread of an Apple M5. We chose the default settings using these same datasets, so scores on other videos can be lower.
+
+**[Detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md)** has the method, its limits, and the results of trackers from other packages on the same boxes.
+
+## Reproduce the results
+
+You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), and macOS or Linux. Start with a copy of the repository:
+
+```sh
+git clone https://github.com/GirinChutia/tracky
+cd tracky
+benchmarks/setup_envs.sh
+```
+
+The setup script installs tracky, the other trackers and TrackEval at the exact versions we used. It puts them in `.bench-envs`, which takes about 2 GB, and doesn't change your other Python packages.
+
+Then choose how much to check:
+
+| Check | Command | Time |
+|---|---|---|
+| tracky's speed, without any videos | `.bench-envs/tracky/bin/python -m benchmarks run --adapter tracky-tracky` | Seconds |
+| All 25 trackers on MOT17 | `benchmarks/reproduce.sh DATA mot17` | About 20 minutes |
+| All 25 trackers on all four datasets | `benchmarks/reproduce.sh DATA` | About 5 hours |
+
+Replace `DATA` with a folder for the videos. The script downloads the videos and the detector, finds the boxes, runs every tracker, calculates the scores and compares them with ours. For each dataset it prints `matches` or `DIFFERS`. If you stop it, run the same command again: it keeps finished downloads and boxes.
+
+The times are from an Apple M5 with a fast connection. Your accuracy scores should be close to ours. Your speeds depend on your computer, so they will differ from ours. We have not tested the scripts on Linux or with an NVIDIA GPU yet.
+
+The datasets are for non-commercial use. The [benchmark guide](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) explains each step, the sources and the disk space you need.
+
+## Why it is fast
 
 A tracker does many small steps that depend on each other: predict, gate, match, update, retire. In NumPy, each step is a separate call that allocates its result. tracky runs the whole frame in one Rust call.
 
 - After warm-up, the engine doesn't allocate memory. A [test with a counting allocator](https://github.com/GirinChutia/tracky/blob/main/crates/engine/tests/no_allocation.rs) fails if a frame does.
-- Camera motion and HOTA scoring are written in Rust too, so tracky needs neither OpenCV nor SciPy.
+- Camera motion and accuracy scoring are written in Rust too, so tracky needs neither OpenCV nor SciPy.
 - The Rust `StreamPool` tracks many cameras on native threads, and its output is the same for any number of workers.
 
-## Benchmarks
+## Features
 
-<!-- BENCH-XREF: single-session YOLOX-X numbers synced with docs/accuracy.md and docs/STATUS.md -->
-
-<p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pareto-dark.svg">
-  <img alt="HOTA against frames per second for 25 trackers on MOT20, DanceTrack, SportsMOT and MOT17. The default tracky preset has the highest HOTA on the first three and the second highest on MOT17." src="docs/assets/pareto-light.svg">
-</picture>
-</p>
-
-These are 11 tracky presets and 14 trackers from three other packages, all at default settings on the same YOLOX-X boxes, timed in one session on an Apple M5. In the same session, `tracky` runs **43x to 67x faster** than the fastest other tracker (and **187x to 373x faster** than the highest-HOTA other tracker).
-
-| Dataset | tracky HOTA | Best other HOTA | tracky ID switches | Median | p99 |
-|---|---:|---:|---:|---:|---:|
-| MOT20 half-val | **71.53** | 71.35 | 838 | 19.4 µs | 28.9 µs |
-| DanceTrack val | **56.45** | 54.78 | 1,785 | 2.0 µs | 4.0 µs |
-| SportsMOT val | **80.93** | 80.51 | 520 | 2.7 µs | 4.5 µs |
-| MOT17 half-val | 61.45 | **62.01** | 210 | 3.0 µs | 7.1 µs |
-
-We chose the preset's settings on these same four splits, so expect smaller margins on unseen video. A paired bootstrap over sequences separates tracky from the best other tracker only on MOT20. All times are from an Apple M5; we haven't measured x86 yet.
-
-Every tracker gets identical boxes and runs online on one thread. Times include the NumPy conversion and leave out the first 30 frames of each video. One scorer, `tracky.eval`, rates all of them, and it agrees with TrackEval to 15 decimal places. [Accuracy](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md) names every package and version and has the full tables.
-
-### Run the benchmarks yourself
-
-The harness runs on Linux, macOS, and Windows. From a clone, time tracky on synthetic scenes, with no dataset to download:
-
-```sh
-python -m benchmarks run --adapter tracky-tracky
-```
-
-To compare against the other packages you have installed, point it at a dataset and a folder of detections:
-
-```sh
-python -m benchmarks.compare --dataset mot20 --root MOT20/train \
-    --dets-dir dets/mot20-yolox --half-val --output-dir results/mot20
-```
-
-Each run writes a report with the CPU, package versions, and command it used. The [benchmark guide](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) covers the other datasets.
-
-## What else it does
-
-| | |
+| Feature | What it does |
 |---|---|
 | [11 presets](https://github.com/GirinChutia/tracky/blob/main/docs/config.md) | SORT, ByteTrack, OC-SORT, BoT-SORT, and others as configs of one engine, so you can mix their parts |
 | [Moving cameras](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md#moving-cameras) | `CameraMotion` measures camera movement in about 0.7 ms per 1080p frame |
-| [Appearance](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md) | Bring an ONNX model; tracky can embed only the boxes that are ambiguous |
+| [Matching by appearance](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md) | Bring an ONNX model; tracky can embed only the boxes that are ambiguous |
 | [Rotated boxes](https://github.com/GirinChutia/tracky/blob/main/docs/config.md) | Every preset takes `cx, cy, w, h, angle` input |
-| [Tools](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md) | HOTA, MOTA, and IDF1 scoring, a config tuner, and a trace that explains each ID switch |
+| [Tools](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md) | Accuracy scoring, a settings tuner, and a trace that explains each ID switch |
 
 ## Contributing
 
