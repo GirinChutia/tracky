@@ -10,12 +10,10 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 **In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
 appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
 HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
-shared YOLOX-X detections without camera motion, the upgraded `tracky` preset has the highest HOTA
-among 25 benchmarked trackers (11 tracky presets and 14 trackers from three other packages) on
-MOT20 `half-val` (71.53 HOTA, 838 IDSW), DanceTrack `val` (56.45 HOTA), and SportsMOT `val`
-(80.93 HOTA, 520 IDSW), and ranks second on MOT17 `half-val` (61.45 HOTA, 210 IDSW), running 43 to
-67 times faster than the fastest other tracker (187 to 373 times faster than the highest-HOTA
-other tracker) in the same session. Nothing is published on PyPI yet.
+shared YOLOX-X detections without camera motion, the `tracky` preset has the highest HOTA among 25
+trackers (11 tracky presets and 14 from three other packages) on MOT17 (66.16), SportsMOT
+(80.93), MOT20 (71.54) and DanceTrack (56.45). The leads are small. The settings were
+chosen on the same datasets. Nothing is published on PyPI yet.
 
 ## Done
 
@@ -149,15 +147,9 @@ motion on and no appearance. These are the ten best of the 20 trackers we ran, b
 | BoxMOT ByteTrack | 54.8 | 633 | 47.5 | 440 |
 
 All four full MOT17 public-detection tables are in [`accuracy.md`](accuracy.md), along with the
-new **four-dataset YOLOX-X benchmark** (`MOT17 half-val`, `MOT20 half-val`, `DanceTrack val`,
-`SportsMOT val`) run with the reproducible [`benchmarks/compare.py`](../benchmarks/compare.py) CLI.
-
-With the upgraded five-stage `tracky` preset ([decision 0010](decisions/0010-tracky-preset-v2.md)),
-one single default config leads all 25 benchmarked trackers on **MOT20 `half-val`** (`71.53` HOTA,
-`838` IDSW, `47,619 FPS`), **DanceTrack `val`** (`56.45` HOTA, `90.14` MOTA, `489,956 FPS`), and
-**SportsMOT `val`** (`80.93` HOTA, `520` IDSW, `428,449 FPS`), and ranks #2 on **MOT17 `half-val`**
-(`61.45` HOTA, `210` IDSW #1, `311,624 FPS`). These settings were chosen on these validation splits,
-so confirmation on unseen test splits is still needed before public `#1` claims.
+[benchmark on four datasets](benchmark.md) that
+[`benchmarks/reproduce.sh`](../benchmarks/reproduce.sh) repeats. The settings were chosen on these
+datasets, so confirmation on unseen videos is still needed.
 
 ## Learned
 
@@ -196,15 +188,15 @@ so confirmation on unseen test splits is still needed before public `#1` claims.
 3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
 4. [x] Test appearance on MOT17 with a real model whose licence allows it (`osnet_x0_25.onnx`, MIT)
 5. [x] Presets `hybridsort`, `boosttrack`, `tracktrack`
-6. [ ] Repeat the speed comparison plugged in, and on Linux
+6. [ ] Repeat the speed comparison on Linux (done plugged in on the M5)
 7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
-8. [x] Benchmark and push to #1 on **MOT20 `half-val`** (`71.53`), **DanceTrack `val`** (`56.45`), and **SportsMOT `val`** (`80.93`) with YOLOX-X detections (confirm on unseen test splits before public `#1` claims)
+8. [x] Benchmark on MOT17, SportsMOT, MOT20 and DanceTrack with YOLOX-X detections (still to do: unseen videos, other kinds of objects)
 
 ### Benchmark & publication protocol (agreed)
 
 Follow the same evaluation protocol as peer-reviewed MOT papers (ByteTrack, OC-SORT, BoT-SORT, Hybrid-SORT, BoostTrack++, TrackTrack), BoxMOT, and Roboflow `trackers`:
 
-- **Datasets and splits:** MOT17 (`half-val`), MOT20 (`train` / `half-val`), DanceTrack (`val`, 25 sequences), SportsMOT (`val`, 45 sequences).
+- **Datasets and splits:** MOT17 (`ablation`), MOT20 (`ablation`), DanceTrack (`val`, 25 sequences), SportsMOT (`val`, 45 sequences).
 - **Columns:** `HOTA` (primary), `DetA`, `AssA`, `MOTA`, `IDF1`, `IDSW`, plus **both** paper-style `FPS` (Hz) and engineering-grade **median + p99 `ms/frame`** (stating hardware, thread count, and per-stage breakdown: detector / `CameraMotion` / ReID / tracker).
 - **Fairness & reproducibility:** Strictly online (any offline interpolation reported separately); bit-identical precomputed detections and embeddings shared across all packages via `tracky.cache`; separate **default** and **`tracky.tune`-tuned** tables; single CLI (`benchmarks/compare.py`) anyone can rerun.
 

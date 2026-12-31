@@ -101,10 +101,15 @@ mypy_path = ["python", "tests", "."]
 files = ["python/tracky", "tests/reference", "benchmarks", "tools"]
 explicit_package_bases = true
 
-# Only benchmarks/camera_accuracy.py reads images, so Pillow is not in the dev group.
+# Only benchmark scripts need these, so they are not in the dev group.
 [[tool.mypy.overrides]]
-module = "PIL.*"
+module = ["PIL.*", "torch.*", "cv2.*"]
 ignore_missing_imports = true
+
+# PyTorch is not in the dev group, so mypy sees its classes as untyped.
+[[tool.mypy.overrides]]
+module = "benchmarks.yolox"
+disallow_subclassing_any = false
 
 [tool.pytest]
 minversion = "9.0"

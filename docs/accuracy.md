@@ -1,9 +1,8 @@
 # Accuracy
 
-<!-- BENCH-XREF: YOLOX-X and CameraMotion headline numbers synced with README.md and docs/STATUS.md -->
-
-Results of tracky's presets at their default settings on MOT17, a public benchmark
-of pedestrian videos.
+Accuracy and speed of tracky's presets. For the benchmark in the
+README, see [Detailed benchmark results](benchmark.md). This page uses MOT17 with the boxes that
+come with the dataset, and records how the defaults were chosen.
 
 **Read this first.** These are the seven *training* videos of MOT17, scored on our
 machine, with the detections that come with the dataset. Most published MOT17
@@ -323,45 +322,6 @@ What the trace causes say:
 
 The scripts and raw results of this comparison are in `/tmp/tracky-bench-results/` on the machine
 that ran it, not in this repository yet.
-
-## Four-dataset YOLOX-X comparison (MOT17, MOT20, DanceTrack, SportsMOT)
-
-All four standard multi-object tracking benchmarks were evaluated in a single sequential session
-with `python -m benchmarks.compare` (`--mode boxes`, default settings, single thread on an Apple
-M5, `tracky` release build) using shared Apache-2.0 YOLOX-X detections (`Lekim89/yolox`:
-`yolox_x_MOT17_ablation.pt`, `yolox_x_MOT20_ablation.pt`, `yolox_x_dancetrack.pt`,
-`yolox_x_sportsmot.pt`; 800×1440, `score >= 0.01`, NMS 0.7) across 25 trackers (11 `tracky` 0.1.0
-presets and 14 trackers from three other packages: `boxmot` 26.0.0, Roboflow `trackers` 2.7.1,
-and `supervision` 0.30.0).
-
-One single default config — the upgraded five-stage `tracky` preset ([decision 0010](decisions/0010-tracky-preset-v2.md)) —
-has the highest HOTA on **MOT20 `half-val`**, **DanceTrack `val`**, and **SportsMOT `val`**, and
-ranks second on **MOT17 `half-val`**, running 43× to 67× faster than the fastest other tracker
-(187× to 373× faster than the highest-HOTA other tracker) in the same session:
-
-| Dataset (split, frames) | Best other tracker | `tracky` preset (S2) | Delta HOTA | `tracky` IDSW | `tracky` FPS (median / p99) |
-|---|---|---:|---:|---:|---:|
-| **MOT20** (`half-val`, 4,467) | `trackers-botsort` (`71.35`, 275 FPS) | **71.53** | +0.18 | **838** | 51,504 (19.4 / 28.9 µs) |
-| **DanceTrack** (`val`, 25,508) | `boxmot-hybridsort` (`54.78`, 1,370 FPS) | **56.45** | +1.67 | 1,785 | 510,725 (2.0 / 4.0 µs) |
-| **SportsMOT** (`val`, 26,970) | `boxmot-hybridsort` (`80.51`, 1,234 FPS) | **80.93** | +0.42 | **520** | 369,276 (2.7 / 4.5 µs) |
-| **MOT17** (`half-val`, 2,659) | `boxmot-occluboost` (**62.01**, 1,179 FPS) | 61.45 | −0.56 | **210** | 338,066 (3.0 / 7.1 µs) |
-
-Full metrics for `tracky` (S2) across all four YOLOX-X splits (same single session; Pareto SVGs
-in `docs/assets/pareto-{light,dark}.svg` are generated from these runs via
-`python -m benchmarks.render_pareto`):
-
-| Dataset | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | FPS | median ms | p99 ms |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **MOT17 `half-val`** | 61.45 | 58.70 | 64.98 | 61.97 | 71.87 | 210 | 338,066 | 0.0030 | 0.0071 |
-| **MOT20 `half-val`** | 71.53 | 73.18 | 70.13 | 88.36 | 86.43 | 838 | 51,504 | 0.0194 | 0.0289 |
-| **DanceTrack `val`** | 56.45 | 78.17 | 40.99 | 90.14 | 56.71 | 1,785 | 510,725 | 0.0020 | 0.0040 |
-| **SportsMOT `val`** | 80.93 | 91.26 | 71.80 | 98.38 | 83.79 | 520 | 369,276 | 0.0027 | 0.0045 |
-
-**Honest caveats:**
-- The S2 preset defaults were chosen after diagnosing errors on these four validation splits, and the MOT20 (`+0.18`) and SportsMOT (`+0.42`) margins over the per-dataset #1 competitor are thin; confirmation on unseen test splits is still needed before making public leaderboard claims.
-- On MOT17 `half-val`, ~`0.40` of `boxmot-occluboost`'s `0.56` margin comes from a pedestrian-only filter that suppresses boxes with `width/height > 1.6`, which we deliberately do not include in a general-purpose preset.
-- On MOT17 `half-val` with YOLOX-X detections and `CameraMotion` (`--mode camera`), `tracky` (S2) reaches **62.19 HOTA**, **66.44 AssA**, **73.86 IDF1**, and **159 IDSW** at **1,387 FPS** (`0.721 ms/frame` median).
-- Real-model ReID (`osnet_x0_25.onnx`, MIT) was also verified on MOT17-SDP `half-val`: on `tracky-hybridsort`, full appearance raised HOTA from `56.20` (boxes) to `58.19` (`69.80` IDF1, `74.3 FPS` on M5 CPU), and Selective ReID matched `58.19` HOTA with `0.00` loss. On MOT17 `half-val` YOLOX-X, `appearance=True` lifted `tracky-tracktrack` from `60.16` to `61.04` and `tracky-botsort` from `59.35` to `60.51`.
 
 ## The `tracky` preset
 

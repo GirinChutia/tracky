@@ -10,7 +10,8 @@ starts only after the one before passes its gate.
 - Record each algorithm in [`PROVENANCE.md`](PROVENANCE.md).
 - Coding agents follow the same rules. A code-similarity scan runs before each
   release. Anything it flags is rewritten.
-- Never commit or ship benchmark data. Check the terms of every dataset and any
+- Never commit or ship benchmark data: no videos, images, labels, boxes or tracks. Scores and
+  times, such as `docs/benchmarks/results.json`, are fine. Check the terms of every dataset and any
   model weights before use.
 - A new dependency needs a good reason and a compatible licence. Add it to
   `THIRD_PARTY_NOTICES.md` if it ends up in a wheel.

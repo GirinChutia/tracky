@@ -1,5 +1,70 @@
 # tracky benchmarks
 
+- [Reproduce the README results](#reproduce-the-readme-results): 25 trackers on four datasets
+- [Compare on your own data](#multi-package-accuracy--speed-benchmarks-benchmarkscompare)
+- [Time tracky on synthetic scenes](#run)
+
+## Reproduce the README results
+
+You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), and macOS or Linux. An NVIDIA
+GPU or an Apple silicon Mac makes finding the boxes much faster. We ran everything on an Apple M5
+and have not tested Linux or NVIDIA GPUs yet.
+
+From a copy of the repository:
+
+```sh
+benchmarks/setup_envs.sh               # once
+benchmarks/reproduce.sh DATA mot17     # one dataset, about 20 minutes on an Apple M5
+benchmarks/reproduce.sh DATA           # all four, about 5 hours
+```
+
+`DATA` is a folder for the videos. You can also name several datasets: `mot17`, `sportsmot`, `mot20`
+and `dancetrack`. To save time, `SESSIONS=1 benchmarks/reproduce.sh DATA mot17` times every tracker
+once instead of three times.
+
+### What the script does
+
+| Step | Script | Result |
+|---|---|---|
+| 1. Download | `benchmarks.download` | Videos, labels and detector in `DATA` |
+| 2. Detect | `benchmarks.detect` | Boxes in `DATA/<dataset>/detections`, the same for every tracker |
+| 3. Track | `benchmarks.compare` | Tracks and times in `benchmarks/results/rerun` |
+| 4. Score | `benchmarks.trackeval_scores` | TrackEval's scores |
+| 5. Compare | `benchmarks.check_results` | `matches` or `DIFFERS` for each dataset |
+
+Step 3 runs one tracker at a time, because parallel runs would disturb the times. Close other
+programs and connect the power first. If you stop the script, run it again: it keeps finished
+downloads and boxes, and repeats the tracking.
+
+### What it downloads
+
+| Dataset | Part | Source | Disk space |
+|---|---|---|---:|
+| MOT17 | Second half of 7 training videos | [MOTChallenge](https://motchallenge.net/data/MOT17/) | 0.5 GB |
+| SportsMOT | 45 validation videos | [Authors' upload](https://huggingface.co/datasets/MCG-NJU/SportsMOT) | 6 GB |
+| MOT20 | Second half of 4 training videos | [MOTChallenge](https://motchallenge.net/data/MOT20/) | 2 GB |
+| DanceTrack | 25 validation videos | [Authors' upload](https://huggingface.co/datasets/noahcao/dancetrack) | 4 GB |
+| Detectors | One YOLOX-X model for each dataset | [Lekim89/yolox](https://huggingface.co/Lekim89/yolox) | 0.8 GB each |
+
+SportsMOT and DanceTrack need twice their space while the script unpacks them. Everything comes
+from the sources in the table; this repository doesn't contain any of it. The datasets are for
+non-commercial use, so read their terms first.
+
+### If the result is DIFFERS
+
+A dataset matches if the HOTA of all 25 trackers is within 0.3 points of ours. Boxes vary slightly
+between GPUs, so a small difference in one tracker is normal. If a tracker is missing, look in
+`benchmarks/results/rerun/s1/<dataset>/report.md` for the reason. The script never fails on speed. It
+prints how many times faster tracky is than the fastest other tracker, for your computer and ours.
+
+### Draw the plot
+
+This needs no videos. It redraws the README plot from the published results:
+
+```sh
+.bench-envs/tracky/bin/python -m benchmarks.render_figures docs/benchmarks/results.json --out-dir docs/assets
+```
+
 Times one `update()` call per frame on synthetic scenes.
 
 To time the parts of one association step in the Rust core alone, run
@@ -96,19 +161,6 @@ python -m benchmarks.compare \
   --dets-dir /data/dets/sportsmot-yolox \
   --images-dir /data/SportsMOT/val \
   --output-dir benchmarks/results/sportsmot
-```
-
-### Regenerate the README Pareto SVGs
-
-Once you have `results.json` for all four datasets from one session:
-
-```sh
-python -m benchmarks.render_pareto \
-  --mot20 benchmarks/results/mot20-yolox/results.json \
-  --dancetrack benchmarks/results/dancetrack-yolox/results.json \
-  --sportsmot benchmarks/results/sportsmot/results.json \
-  --mot17 benchmarks/results/mot17-yolox/results.json \
-  --out-dir docs/assets
 ```
 
 ### SequenceCache files

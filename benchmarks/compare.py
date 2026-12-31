@@ -332,7 +332,7 @@ def _read_image(path: Path) -> NDArray[np.uint8]:
         with Image.open(path) as picture:
             return np.asarray(picture.convert("RGB"), dtype=np.uint8)
     try:
-        import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
+        import cv2  # noqa: PLC0415
     except ImportError as error:
         raise RuntimeError(
             "reading images needs Pillow or OpenCV; install one "

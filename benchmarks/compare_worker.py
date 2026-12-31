@@ -48,7 +48,7 @@ def _probe(package: str) -> int:
 def _decode_image(path: str) -> NDArray[np.uint8]:
     """Read an image as BGR ``[height, width, 3]`` uint8, using OpenCV or Pillow."""
     try:
-        import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
+        import cv2  # noqa: PLC0415
     except ImportError:
         cv2 = None
     if cv2 is not None:

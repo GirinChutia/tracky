@@ -1,0 +1,2368 @@
+{
+ "schema_version": 1,
+ "cpu": "Apple M5",
+ "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+ "power": "mains",
+ "python": "3.13.18",
+ "numpy": "2.5.5",
+ "tracky_git_commit": "c78cabca7ac653fd368b41267846fa13b8d8fd77",
+ "scorer": "TrackEval 12c8791",
+ "sessions": 3,
+ "bootstrap": {
+  "unit": "sequence",
+  "resamples": 10000,
+  "seed": 0
+ },
+ "datasets": {
+  "mot17": {
+   "name": "MOT17",
+   "split": "ablation",
+   "frames": 2652,
+   "timed_frames": 2442,
+   "sequences": [
+    "MOT17-02-FRCNN",
+    "MOT17-04-FRCNN",
+    "MOT17-05-FRCNN",
+    "MOT17-09-FRCNN",
+    "MOT17-10-FRCNN",
+    "MOT17-11-FRCNN",
+    "MOT17-13-FRCNN"
+   ],
+   "best_other": "boxmot-occluboost",
+   "fastest_other": "boxmot-sfsort",
+   "difference": {
+    "delta": 0.167,
+    "ci95": [
+     -0.744,
+     2.333
+    ],
+    "per_sequence": [
+     1.432,
+     -1.105,
+     3.799,
+     0.587,
+     0.19,
+     0.622,
+     3.86
+    ]
+   },
+   "max_scorer_gap": 0.005566895527920224,
+   "trackers": {
+    "tracky-tracky": {
+     "version": "0.1.0",
+     "HOTA": 66.1597,
+     "DetA": 65.0086,
+     "AssA": 67.7557,
+     "MOTA": 75.5149,
+     "IDF1": 78.0088,
+     "IDSW": 220,
+     "median_us": 3.75,
+     "median_us_sessions": [
+      3.042,
+      4.5,
+      3.75
+     ],
+     "p99_us": 8.858,
+     "p99_us_sessions": [
+      7.849,
+      10.375,
+      8.858
+     ]
+    },
+    "boxmot-occluboost": {
+     "version": "26.0.0",
+     "HOTA": 65.9925,
+     "DetA": 65.0267,
+     "AssA": 67.432,
+     "MOTA": 75.4945,
+     "IDF1": 77.6222,
+     "IDSW": 304,
+     "median_us": 941.041,
+     "median_us_sessions": [
+      857.291,
+      941.041,
+      1046.479
+     ],
+     "p99_us": 2410.738,
+     "p99_us_sessions": [
+      2177.408,
+      2410.738,
+      2558.733
+     ]
+    },
+    "tracky-hybridsort": {
+     "version": "0.1.0",
+     "HOTA": 65.5734,
+     "DetA": 65.0515,
+     "AssA": 66.5382,
+     "MOTA": 75.5353,
+     "IDF1": 77.4239,
+     "IDSW": 227,
+     "median_us": 4.041,
+     "median_us_sessions": [
+      3.292,
+      4.834,
+      4.041
+     ],
+     "p99_us": 10.167,
+     "p99_us_sessions": [
+      8.758,
+      12.049,
+      10.167
+     ]
+    },
+    "boxmot-boosttrack": {
+     "version": "26.0.0",
+     "HOTA": 64.8912,
+     "DetA": 63.6646,
+     "AssA": 66.5351,
+     "MOTA": 74.088,
+     "IDF1": 76.5707,
+     "IDSW": 243,
+     "median_us": 789.5,
+     "median_us_sessions": [
+      722.375,
+      789.5,
+      878.459
+     ],
+     "p99_us": 1971.87,
+     "p99_us_sessions": [
+      1772.976,
+      1971.87,
+      2091.307
+     ]
+    },
+    "tracky-tracktrack": {
+     "version": "0.1.0",
+     "HOTA": 64.7185,
+     "DetA": 64.8039,
+     "AssA": 65.1051,
+     "MOTA": 75.0343,
+     "IDF1": 76.0304,
+     "IDSW": 225,
+     "median_us": 3.292,
+     "median_us_sessions": [
+      2.666,
+      3.916,
+      3.292
+     ],
+     "p99_us": 7.834,
+     "p99_us_sessions": [
+      6.733,
+      9.149,
+      7.834
+     ]
+    },
+    "boxmot-botsort": {
+     "version": "26.0.0",
+     "HOTA": 64.7098,
+     "DetA": 64.5699,
+     "AssA": 65.2883,
+     "MOTA": 74.936,
+     "IDF1": 75.6913,
+     "IDSW": 261,
+     "median_us": 505.771,
+     "median_us_sessions": [
+      465.562,
+      505.771,
+      572.042
+     ],
+     "p99_us": 1091.428,
+     "p99_us_sessions": [
+      980.132,
+      1091.428,
+      1155.971
+     ]
+    },
+    "trackers-cbiou": {
+     "version": "2.7.1",
+     "HOTA": 64.5983,
+     "DetA": 64.758,
+     "AssA": 64.8912,
+     "MOTA": 74.8265,
+     "IDF1": 76.2401,
+     "IDSW": 269,
+     "median_us": 375.5,
+     "median_us_sessions": [
+      335.229,
+      388.209,
+      375.5
+     ],
+     "p99_us": 1358.914,
+     "p99_us_sessions": [
+      1228.186,
+      1996.615,
+      1358.914
+     ]
+    },
+    "boxmot-ocsort": {
+     "version": "26.0.0",
+     "HOTA": 64.5402,
+     "DetA": 63.3801,
+     "AssA": 66.0662,
+     "MOTA": 73.6463,
+     "IDF1": 75.863,
+     "IDSW": 254,
+     "median_us": 745.98,
+     "median_us_sessions": [
+      689.417,
+      745.98,
+      844.771
+     ],
+     "p99_us": 2506.971,
+     "p99_us_sessions": [
+      2287.407,
+      2506.971,
+      2746.97
+     ]
+    },
+    "tracky-sfsort": {
+     "version": "0.1.0",
+     "HOTA": 64.5394,
+     "DetA": 64.1747,
+     "AssA": 65.237,
+     "MOTA": 74.743,
+     "IDF1": 75.9123,
+     "IDSW": 297,
+     "median_us": 3.083,
+     "median_us_sessions": [
+      2.459,
+      3.667,
+      3.083
+     ],
+     "p99_us": 9.358,
+     "p99_us_sessions": [
+      7.817,
+      10.983,
+      9.358
+     ]
+    },
+    "trackers-botsort": {
+     "version": "2.7.1",
+     "HOTA": 64.4821,
+     "DetA": 64.8621,
+     "AssA": 64.5649,
+     "MOTA": 75.2069,
+     "IDF1": 75.774,
+     "IDSW": 297,
+     "median_us": 374.25,
+     "median_us_sessions": [
+      332.771,
+      387.667,
+      374.25
+     ],
+     "p99_us": 1363.327,
+     "p99_us_sessions": [
+      1241.761,
+      1991.535,
+      1363.327
+     ]
+    },
+    "trackers-ocsort": {
+     "version": "2.7.1",
+     "HOTA": 64.2826,
+     "DetA": 63.0559,
+     "AssA": 65.8801,
+     "MOTA": 73.3179,
+     "IDF1": 75.562,
+     "IDSW": 262,
+     "median_us": 334.583,
+     "median_us_sessions": [
+      298.791,
+      347.021,
+      334.583
+     ],
+     "p99_us": 1224.668,
+     "p99_us_sessions": [
+      1076.016,
+      1614.862,
+      1224.668
+     ]
+    },
+    "tracky-botsort": {
+     "version": "0.1.0",
+     "HOTA": 64.1677,
+     "DetA": 64.4256,
+     "AssA": 64.3818,
+     "MOTA": 75.0826,
+     "IDF1": 75.1913,
+     "IDSW": 266,
+     "median_us": 3.208,
+     "median_us_sessions": [
+      2.583,
+      3.833,
+      3.208
+     ],
+     "p99_us": 7.858,
+     "p99_us_sessions": [
+      6.716,
+      9.25,
+      7.858
+     ]
+    },
+    "boxmot-deepocsort": {
+     "version": "26.0.0",
+     "HOTA": 64.1165,
+     "DetA": 63.5134,
+     "AssA": 65.105,
+     "MOTA": 73.7187,
+     "IDF1": 74.8745,
+     "IDSW": 306,
+     "median_us": 835.25,
+     "median_us_sessions": [
+      775.188,
+      835.25,
+      941.5
+     ],
+     "p99_us": 2784.819,
+     "p99_us_sessions": [
+      2605.882,
+      2784.819,
+      3017.814
+     ]
+    },
+    "tracky-ocsort": {
+     "version": "0.1.0",
+     "HOTA": 63.9998,
+     "DetA": 64.2434,
+     "AssA": 64.1741,
+     "MOTA": 74.7022,
+     "IDF1": 74.917,
+     "IDSW": 345,
+     "median_us": 3.417,
+     "median_us_sessions": [
+      2.75,
+      4.042,
+      3.417
+     ],
+     "p99_us": 9.167,
+     "p99_us_sessions": [
+      7.541,
+      10.608,
+      9.167
+     ]
+    },
+    "tracky-bytetrack": {
+     "version": "0.1.0",
+     "HOTA": 63.9987,
+     "DetA": 64.4205,
+     "AssA": 64.0746,
+     "MOTA": 74.7616,
+     "IDF1": 74.8569,
+     "IDSW": 296,
+     "median_us": 3.125,
+     "median_us_sessions": [
+      2.542,
+      3.708,
+      3.125
+     ],
+     "p99_us": 7.292,
+     "p99_us_sessions": [
+      6.208,
+      8.459,
+      7.292
+     ]
+    },
+    "boxmot-bytetrack": {
+     "version": "26.0.0",
+     "HOTA": 63.8882,
+     "DetA": 64.4103,
+     "AssA": 63.896,
+     "MOTA": 75.0102,
+     "IDF1": 75.4909,
+     "IDSW": 285,
+     "median_us": 545.52,
+     "median_us_sessions": [
+      504.604,
+      545.52,
+      614.062
+     ],
+     "p99_us": 1198.73,
+     "p99_us_sessions": [
+      1105.896,
+      1198.73,
+      1282.813
+     ]
+    },
+    "tracky-cbiou": {
+     "version": "0.1.0",
+     "HOTA": 63.6869,
+     "DetA": 64.6183,
+     "AssA": 63.1955,
+     "MOTA": 74.743,
+     "IDF1": 73.9716,
+     "IDSW": 383,
+     "median_us": 3.125,
+     "median_us_sessions": [
+      2.5,
+      3.75,
+      3.125
+     ],
+     "p99_us": 8.524,
+     "p99_us_sessions": [
+      7.14,
+      10.233,
+      8.524
+     ]
+    },
+    "supervision-bytetrack": {
+     "version": "0.30.0",
+     "HOTA": 63.056,
+     "DetA": 62.9411,
+     "AssA": 63.726,
+     "MOTA": 70.6903,
+     "IDF1": 73.2159,
+     "IDSW": 499,
+     "median_us": 518.062,
+     "median_us_sessions": [
+      457.562,
+      518.062,
+      552.625
+     ],
+     "p99_us": 1557.748,
+     "p99_us_sessions": [
+      1395.549,
+      1557.748,
+      1664.883
+     ]
+    },
+    "tracky-deepocsort": {
+     "version": "0.1.0",
+     "HOTA": 62.4107,
+     "DetA": 63.9974,
+     "AssA": 61.2834,
+     "MOTA": 74.6539,
+     "IDF1": 73.2189,
+     "IDSW": 361,
+     "median_us": 9.521,
+     "median_us_sessions": [
+      7.708,
+      11.25,
+      9.521
+     ],
+     "p99_us": 47.358,
+     "p99_us_sessions": [
+      37.167,
+      54.273,
+      47.358
+     ]
+    },
+    "boxmot-sfsort": {
+     "version": "26.0.0",
+     "HOTA": 60.623,
+     "DetA": 65.3391,
+     "AssA": 56.7464,
+     "MOTA": 74.8469,
+     "IDF1": 66.7986,
+     "IDSW": 567,
+     "median_us": 186.25,
+     "median_us_sessions": [
+      170.083,
+      186.25,
+      208.167
+     ],
+     "p99_us": 359.341,
+     "p99_us_sessions": [
+      325.021,
+      359.341,
+      384.108
+     ]
+    },
+    "tracky-sort": {
+     "version": "0.1.0",
+     "HOTA": 59.953,
+     "DetA": 64.5603,
+     "AssA": 56.1816,
+     "MOTA": 73.4181,
+     "IDF1": 65.5472,
+     "IDSW": 779,
+     "median_us": 2.791,
+     "median_us_sessions": [
+      2.25,
+      3.292,
+      2.791
+     ],
+     "p99_us": 7.417,
+     "p99_us_sessions": [
+      6.042,
+      8.542,
+      7.417
+     ]
+    },
+    "tracky-boosttrack": {
+     "version": "0.1.0",
+     "HOTA": 59.2556,
+     "DetA": 61.1147,
+     "AssA": 58.0263,
+     "MOTA": 67.4077,
+     "IDF1": 68.5899,
+     "IDSW": 570,
+     "median_us": 4.0,
+     "median_us_sessions": [
+      3.209,
+      4.75,
+      4.0
+     ],
+     "p99_us": 14.334,
+     "p99_us_sessions": [
+      12.15,
+      16.591,
+      14.334
+     ]
+    },
+    "trackers-bytetrack": {
+     "version": "2.7.1",
+     "HOTA": 59.0118,
+     "DetA": 58.9599,
+     "AssA": 59.6462,
+     "MOTA": 62.262,
+     "IDF1": 68.5494,
+     "IDSW": 483,
+     "median_us": 245.437,
+     "median_us_sessions": [
+      222.708,
+      255.125,
+      245.437
+     ],
+     "p99_us": 562.272,
+     "p99_us_sessions": [
+      512.302,
+      852.142,
+      562.272
+     ]
+    },
+    "boxmot-hybridsort": {
+     "version": "26.0.0",
+     "HOTA": 58.6535,
+     "DetA": 63.5191,
+     "AssA": 54.6822,
+     "MOTA": 71.6738,
+     "IDF1": 65.4173,
+     "IDSW": 693,
+     "median_us": 1309.792,
+     "median_us_sessions": [
+      1226.771,
+      1309.792,
+      1480.917
+     ],
+     "p99_us": 6283.271,
+     "p99_us_sessions": [
+      5585.82,
+      6283.271,
+      7052.561
+     ]
+    },
+    "trackers-sort": {
+     "version": "2.7.1",
+     "HOTA": 52.0575,
+     "DetA": 48.3078,
+     "AssA": 56.7374,
+     "MOTA": 32.4587,
+     "IDF1": 56.9138,
+     "IDSW": 1046,
+     "median_us": 312.084,
+     "median_us_sessions": [
+      282.396,
+      332.709,
+      312.084
+     ],
+     "p99_us": 1128.251,
+     "p99_us_sessions": [
+      1031.302,
+      1135.407,
+      1128.251
+     ]
+    }
+   }
+  },
+  "sportsmot": {
+   "name": "SportsMOT",
+   "split": "val",
+   "frames": 26970,
+   "timed_frames": 25620,
+   "sequences": [
+    "v_00HRwkvvjtQ_c001",
+    "v_00HRwkvvjtQ_c003",
+    "v_00HRwkvvjtQ_c005",
+    "v_00HRwkvvjtQ_c007",
+    "v_00HRwkvvjtQ_c008",
+    "v_00HRwkvvjtQ_c011",
+    "v_0kUtTtmLaJA_c004",
+    "v_0kUtTtmLaJA_c005",
+    "v_0kUtTtmLaJA_c006",
+    "v_0kUtTtmLaJA_c007",
+    "v_0kUtTtmLaJA_c008",
+    "v_0kUtTtmLaJA_c010",
+    "v_2QhNRucNC7E_c017",
+    "v_4-EmEtrturE_c009",
+    "v_4r8QL_wglzQ_c001",
+    "v_5ekaksddqrc_c001",
+    "v_5ekaksddqrc_c002",
+    "v_5ekaksddqrc_c003",
+    "v_5ekaksddqrc_c004",
+    "v_5ekaksddqrc_c005",
+    "v_9MHDmAMxO5I_c002",
+    "v_9MHDmAMxO5I_c003",
+    "v_9MHDmAMxO5I_c004",
+    "v_9MHDmAMxO5I_c006",
+    "v_9MHDmAMxO5I_c009",
+    "v_BgwzTUxJaeU_c008",
+    "v_BgwzTUxJaeU_c012",
+    "v_BgwzTUxJaeU_c014",
+    "v_G-vNjfx1GGc_c004",
+    "v_G-vNjfx1GGc_c008",
+    "v_G-vNjfx1GGc_c600",
+    "v_G-vNjfx1GGc_c601",
+    "v_ITo3sCnpw_k_c007",
+    "v_ITo3sCnpw_k_c010",
+    "v_ITo3sCnpw_k_c011",
+    "v_ITo3sCnpw_k_c012",
+    "v_cC2mHWqMcjk_c007",
+    "v_cC2mHWqMcjk_c008",
+    "v_cC2mHWqMcjk_c009",
+    "v_dw7LOz17Omg_c053",
+    "v_dw7LOz17Omg_c067",
+    "v_i2_L4qquVg0_c006",
+    "v_i2_L4qquVg0_c007",
+    "v_i2_L4qquVg0_c009",
+    "v_i2_L4qquVg0_c010"
+   ],
+   "best_other": "boxmot-hybridsort",
+   "fastest_other": "trackers-sort",
+   "difference": {
+    "delta": 0.42,
+    "ci95": [
+     -1.86,
+     2.658
+    ],
+    "per_sequence": [
+     2.535,
+     4.45,
+     2.691,
+     0.224,
+     19.026,
+     7.536,
+     1.088,
+     2.668,
+     -8.194,
+     -8.601,
+     1.244,
+     -4.663,
+     -2.119,
+     -0.553,
+     -3.617,
+     4.699,
+     -15.225,
+     -11.048,
+     -3.296,
+     -0.383,
+     5.304,
+     4.392,
+     5.319,
+     -2.323,
+     5.664,
+     2.141,
+     3.479,
+     -18.076,
+     1.263,
+     2.443,
+     -0.116,
+     3.016,
+     11.634,
+     -3.812,
+     3.965,
+     1.226,
+     8.05,
+     -3.321,
+     0.343,
+     -5.327,
+     -2.977,
+     -0.784,
+     -0.678,
+     1.631,
+     0.162
+    ]
+   },
+   "max_scorer_gap": 0.001388940919824222,
+   "trackers": {
+    "tracky-tracky": {
+     "version": "0.1.0",
+     "HOTA": 80.9268,
+     "DetA": 91.2605,
+     "AssA": 71.7969,
+     "MOTA": 98.3821,
+     "IDF1": 83.79,
+     "IDSW": 520,
+     "median_us": 2.958,
+     "median_us_sessions": [
+      2.333,
+      2.958,
+      3.375
+     ],
+     "p99_us": 4.875,
+     "p99_us_sessions": [
+      3.875,
+      4.875,
+      5.625
+     ]
+    },
+    "boxmot-hybridsort": {
+     "version": "26.0.0",
+     "HOTA": 80.5071,
+     "DetA": 91.5575,
+     "AssA": 70.8208,
+     "MOTA": 98.2133,
+     "IDF1": 83.8309,
+     "IDSW": 709,
+     "median_us": 866.833,
+     "median_us_sessions": [
+      809.5,
+      866.833,
+      890.917
+     ],
+     "p99_us": 4404.527,
+     "p99_us_sessions": [
+      4275.618,
+      4404.527,
+      4637.1
+     ]
+    },
+    "trackers-cbiou": {
+     "version": "2.7.1",
+     "HOTA": 77.9908,
+     "DetA": 91.9624,
+     "AssA": 66.1754,
+     "MOTA": 98.3764,
+     "IDF1": 77.9207,
+     "IDSW": 772,
+     "median_us": 289.292,
+     "median_us_sessions": [
+      298.458,
+      258.541,
+      289.292
+     ],
+     "p99_us": 518.885,
+     "p99_us_sessions": [
+      518.885,
+      457.917,
+      557.017
+     ]
+    },
+    "tracky-cbiou": {
+     "version": "0.1.0",
+     "HOTA": 77.6337,
+     "DetA": 91.9414,
+     "AssA": 65.5865,
+     "MOTA": 98.44,
+     "IDF1": 76.9584,
+     "IDSW": 760,
+     "median_us": 2.541,
+     "median_us_sessions": [
+      2.0,
+      2.541,
+      2.875
+     ],
+     "p99_us": 4.208,
+     "p99_us_sessions": [
+      3.375,
+      4.208,
+      4.75
+     ]
+    },
+    "tracky-hybridsort": {
+     "version": "0.1.0",
+     "HOTA": 77.5553,
+     "DetA": 89.5348,
+     "AssA": 67.2181,
+     "MOTA": 98.1818,
+     "IDF1": 79.7024,
+     "IDSW": 775,
+     "median_us": 3.167,
+     "median_us_sessions": [
+      2.5,
+      3.167,
+      3.583
+     ],
+     "p99_us": 5.125,
+     "p99_us_sessions": [
+      4.125,
+      5.125,
+      5.916
+     ]
+    },
+    "tracky-ocsort": {
+     "version": "0.1.0",
+     "HOTA": 76.9801,
+     "DetA": 89.5391,
+     "AssA": 66.222,
+     "MOTA": 98.192,
+     "IDF1": 78.954,
+     "IDSW": 931,
+     "median_us": 2.958,
+     "median_us_sessions": [
+      2.333,
+      2.958,
+      3.334
+     ],
+     "p99_us": 4.666,
+     "p99_us_sessions": [
+      3.708,
+      4.666,
+      5.333
+     ]
+    },
+    "tracky-deepocsort": {
+     "version": "0.1.0",
+     "HOTA": 76.9297,
+     "DetA": 89.5072,
+     "AssA": 66.159,
+     "MOTA": 98.1835,
+     "IDF1": 78.8994,
+     "IDSW": 936,
+     "median_us": 7.417,
+     "median_us_sessions": [
+      5.792,
+      7.417,
+      8.375
+     ],
+     "p99_us": 12.375,
+     "p99_us_sessions": [
+      9.992,
+      12.375,
+      15.208
+     ]
+    },
+    "trackers-bytetrack": {
+     "version": "2.7.1",
+     "HOTA": 76.9251,
+     "DetA": 91.0258,
+     "AssA": 65.0417,
+     "MOTA": 97.5356,
+     "IDF1": 77.0901,
+     "IDSW": 827,
+     "median_us": 150.834,
+     "median_us_sessions": [
+      153.834,
+      139.708,
+      150.834
+     ],
+     "p99_us": 245.742,
+     "p99_us_sessions": [
+      245.742,
+      218.5,
+      255.473
+     ]
+    },
+    "trackers-botsort": {
+     "version": "2.7.1",
+     "HOTA": 76.5292,
+     "DetA": 91.3997,
+     "AssA": 64.1158,
+     "MOTA": 97.6618,
+     "IDF1": 76.1784,
+     "IDSW": 1131,
+     "median_us": 291.292,
+     "median_us_sessions": [
+      300.5,
+      260.584,
+      291.292
+     ],
+     "p99_us": 545.101,
+     "p99_us_sessions": [
+      545.101,
+      492.784,
+      574.95
+     ]
+    },
+    "supervision-bytetrack": {
+     "version": "0.30.0",
+     "HOTA": 76.2708,
+     "DetA": 90.8377,
+     "AssA": 64.0768,
+     "MOTA": 96.9659,
+     "IDF1": 75.8128,
+     "IDSW": 1383,
+     "median_us": 388.0,
+     "median_us_sessions": [
+      423.771,
+      380.229,
+      388.0
+     ],
+     "p99_us": 617.028,
+     "p99_us_sessions": [
+      678.101,
+      612.867,
+      617.028
+     ]
+    },
+    "tracky-tracktrack": {
+     "version": "0.1.0",
+     "HOTA": 75.6552,
+     "DetA": 89.4513,
+     "AssA": 64.0306,
+     "MOTA": 97.5136,
+     "IDF1": 76.7248,
+     "IDSW": 1352,
+     "median_us": 2.584,
+     "median_us_sessions": [
+      2.042,
+      2.584,
+      2.959
+     ],
+     "p99_us": 4.575,
+     "p99_us_sessions": [
+      3.667,
+      4.575,
+      5.375
+     ]
+    },
+    "trackers-ocsort": {
+     "version": "2.7.1",
+     "HOTA": 75.4467,
+     "DetA": 90.4156,
+     "AssA": 62.9942,
+     "MOTA": 96.4601,
+     "IDF1": 74.9945,
+     "IDSW": 1139,
+     "median_us": 240.875,
+     "median_us_sessions": [
+      248.208,
+      231.125,
+      240.875
+     ],
+     "p99_us": 721.946,
+     "p99_us_sessions": [
+      721.946,
+      663.534,
+      743.267
+     ]
+    },
+    "boxmot-deepocsort": {
+     "version": "26.0.0",
+     "HOTA": 75.3402,
+     "DetA": 90.595,
+     "AssA": 62.693,
+     "MOTA": 96.5995,
+     "IDF1": 74.7886,
+     "IDSW": 1197,
+     "median_us": 547.875,
+     "median_us_sessions": [
+      511.667,
+      547.875,
+      558.375
+     ],
+     "p99_us": 1587.859,
+     "p99_us_sessions": [
+      1587.859,
+      1561.229,
+      1699.72
+     ]
+    },
+    "tracky-botsort": {
+     "version": "0.1.0",
+     "HOTA": 75.1926,
+     "DetA": 89.4503,
+     "AssA": 63.2535,
+     "MOTA": 97.515,
+     "IDF1": 76.4978,
+     "IDSW": 1560,
+     "median_us": 2.542,
+     "median_us_sessions": [
+      2.0,
+      2.542,
+      2.875
+     ],
+     "p99_us": 4.75,
+     "p99_us_sessions": [
+      3.792,
+      4.75,
+      5.5
+     ]
+    },
+    "tracky-bytetrack": {
+     "version": "0.1.0",
+     "HOTA": 75.1598,
+     "DetA": 89.4291,
+     "AssA": 63.2134,
+     "MOTA": 97.4893,
+     "IDF1": 76.442,
+     "IDSW": 1568,
+     "median_us": 2.459,
+     "median_us_sessions": [
+      1.958,
+      2.459,
+      2.792
+     ],
+     "p99_us": 4.208,
+     "p99_us_sessions": [
+      3.375,
+      4.208,
+      4.875
+     ]
+    },
+    "boxmot-ocsort": {
+     "version": "26.0.0",
+     "HOTA": 75.1557,
+     "DetA": 90.5828,
+     "AssA": 62.3951,
+     "MOTA": 96.5592,
+     "IDF1": 74.5958,
+     "IDSW": 1172,
+     "median_us": 509.917,
+     "median_us_sessions": [
+      475.792,
+      509.917,
+      519.208
+     ],
+     "p99_us": 1534.573,
+     "p99_us_sessions": [
+      1534.573,
+      1483.484,
+      1608.456
+     ]
+    },
+    "tracky-sfsort": {
+     "version": "0.1.0",
+     "HOTA": 74.9619,
+     "DetA": 92.1228,
+     "AssA": 61.0449,
+     "MOTA": 97.9298,
+     "IDF1": 73.6409,
+     "IDSW": 2430,
+     "median_us": 2.625,
+     "median_us_sessions": [
+      2.083,
+      2.625,
+      2.959
+     ],
+     "p99_us": 5.541,
+     "p99_us_sessions": [
+      4.584,
+      5.541,
+      6.417
+     ]
+    },
+    "boxmot-sfsort": {
+     "version": "26.0.0",
+     "HOTA": 74.4501,
+     "DetA": 92.3276,
+     "AssA": 60.0783,
+     "MOTA": 98.1764,
+     "IDF1": 71.5133,
+     "IDSW": 1546,
+     "median_us": 151.666,
+     "median_us_sessions": [
+      142.208,
+      151.666,
+      154.875
+     ],
+     "p99_us": 216.861,
+     "p99_us_sessions": [
+      216.861,
+      210.917,
+      246.362
+     ]
+    },
+    "tracky-boosttrack": {
+     "version": "0.1.0",
+     "HOTA": 74.4214,
+     "DetA": 89.0852,
+     "AssA": 62.2149,
+     "MOTA": 97.2876,
+     "IDF1": 75.4896,
+     "IDSW": 1236,
+     "median_us": 2.917,
+     "median_us_sessions": [
+      2.292,
+      2.917,
+      3.333
+     ],
+     "p99_us": 4.75,
+     "p99_us_sessions": [
+      3.833,
+      4.75,
+      5.417
+     ]
+    },
+    "trackers-sort": {
+     "version": "2.7.1",
+     "HOTA": 73.4577,
+     "DetA": 89.5836,
+     "AssA": 60.271,
+     "MOTA": 95.6332,
+     "IDF1": 71.7679,
+     "IDSW": 1236,
+     "median_us": 147.833,
+     "median_us_sessions": [
+      150.875,
+      137.292,
+      147.833
+     ],
+     "p99_us": 256.268,
+     "p99_us_sessions": [
+      256.268,
+      229.609,
+      266.112
+     ]
+    },
+    "boxmot-botsort": {
+     "version": "26.0.0",
+     "HOTA": 72.3597,
+     "DetA": 86.8558,
+     "AssA": 60.3218,
+     "MOTA": 95.8085,
+     "IDF1": 74.6356,
+     "IDSW": 960,
+     "median_us": 366.292,
+     "median_us_sessions": [
+      340.667,
+      366.292,
+      373.771
+     ],
+     "p99_us": 642.46,
+     "p99_us_sessions": [
+      642.46,
+      625.691,
+      710.945
+     ]
+    },
+    "boxmot-boosttrack": {
+     "version": "26.0.0",
+     "HOTA": 71.2968,
+     "DetA": 86.8406,
+     "AssA": 58.5828,
+     "MOTA": 96.4019,
+     "IDF1": 72.6458,
+     "IDSW": 1172,
+     "median_us": 592.125,
+     "median_us_sessions": [
+      555.0,
+      592.125,
+      607.333
+     ],
+     "p99_us": 1383.377,
+     "p99_us_sessions": [
+      1383.377,
+      1383.074,
+      1555.825
+     ]
+    },
+    "tracky-sort": {
+     "version": "0.1.0",
+     "HOTA": 70.1121,
+     "DetA": 89.4489,
+     "AssA": 55.0141,
+     "MOTA": 96.6418,
+     "IDF1": 68.0787,
+     "IDSW": 2231,
+     "median_us": 2.5,
+     "median_us_sessions": [
+      1.959,
+      2.5,
+      2.833
+     ],
+     "p99_us": 4.117,
+     "p99_us_sessions": [
+      3.292,
+      4.117,
+      4.75
+     ]
+    },
+    "boxmot-occluboost": {
+     "version": "26.0.0",
+     "HOTA": 69.2897,
+     "DetA": 86.9149,
+     "AssA": 55.2917,
+     "MOTA": 97.0992,
+     "IDF1": 70.2665,
+     "IDSW": 1727,
+     "median_us": 682.583,
+     "median_us_sessions": [
+      639.25,
+      682.583,
+      695.208
+     ],
+     "p99_us": 1930.389,
+     "p99_us_sessions": [
+      1930.389,
+      1782.047,
+      1966.752
+     ]
+    },
+    "boxmot-bytetrack": {
+     "version": "26.0.0",
+     "HOTA": 67.8272,
+     "DetA": 79.9285,
+     "AssA": 57.5931,
+     "MOTA": 97.017,
+     "IDF1": 76.8103,
+     "IDSW": 964,
+     "median_us": 358.458,
+     "median_us_sessions": [
+      337.708,
+      358.458,
+      367.0
+     ],
+     "p99_us": 629.167,
+     "p99_us_sessions": [
+      629.167,
+      614.304,
+      680.667
+     ]
+    }
+   }
+  },
+  "mot20": {
+   "name": "MOT20",
+   "split": "ablation",
+   "frames": 4464,
+   "timed_frames": 4344,
+   "sequences": [
+    "MOT20-01",
+    "MOT20-02",
+    "MOT20-03",
+    "MOT20-05"
+   ],
+   "best_other": "trackers-botsort",
+   "fastest_other": "boxmot-sfsort",
+   "difference": {
+    "delta": 0.184,
+    "ci95": [
+     0.069,
+     0.425
+    ],
+    "per_sequence": [
+     0.061,
+     0.473,
+     0.069,
+     0.175
+    ]
+   },
+   "max_scorer_gap": 0.0009753052705576692,
+   "trackers": {
+    "tracky-tracky": {
+     "version": "0.1.0",
+     "HOTA": 71.5369,
+     "DetA": 73.184,
+     "AssA": 70.136,
+     "MOTA": 88.3711,
+     "IDF1": 86.4321,
+     "IDSW": 831,
+     "median_us": 25.333,
+     "median_us_sessions": [
+      25.333,
+      23.02,
+      25.833
+     ],
+     "p99_us": 37.084,
+     "p99_us_sessions": [
+      38.72,
+      36.0,
+      37.084
+     ]
+    },
+    "trackers-botsort": {
+     "version": "2.7.1",
+     "HOTA": 71.3527,
+     "DetA": 73.3782,
+     "AssA": 69.5946,
+     "MOTA": 88.4643,
+     "IDF1": 85.8351,
+     "IDSW": 954,
+     "median_us": 3765.083,
+     "median_us_sessions": [
+      3765.083,
+      3692.75,
+      3787.041
+     ],
+     "p99_us": 5479.236,
+     "p99_us_sessions": [
+      5241.746,
+      5479.236,
+      5621.082
+     ]
+    },
+    "tracky-hybridsort": {
+     "version": "0.1.0",
+     "HOTA": 71.3223,
+     "DetA": 73.2212,
+     "AssA": 69.6783,
+     "MOTA": 88.2815,
+     "IDF1": 86.1069,
+     "IDSW": 854,
+     "median_us": 29.459,
+     "median_us_sessions": [
+      29.5,
+      26.25,
+      29.459
+     ],
+     "p99_us": 42.363,
+     "p99_us_sessions": [
+      44.005,
+      41.839,
+      42.363
+     ]
+    },
+    "boxmot-botsort": {
+     "version": "26.0.0",
+     "HOTA": 71.216,
+     "DetA": 73.3536,
+     "AssA": 69.3495,
+     "MOTA": 88.5169,
+     "IDF1": 85.6977,
+     "IDSW": 972,
+     "median_us": 3042.625,
+     "median_us_sessions": [
+      3040.396,
+      3042.625,
+      3166.542
+     ],
+     "p99_us": 4300.111,
+     "p99_us_sessions": [
+      4300.111,
+      4187.915,
+      5671.555
+     ]
+    },
+    "boxmot-occluboost": {
+     "version": "26.0.0",
+     "HOTA": 71.187,
+     "DetA": 73.0397,
+     "AssA": 69.6006,
+     "MOTA": 88.2294,
+     "IDF1": 85.6664,
+     "IDSW": 975,
+     "median_us": 8115.521,
+     "median_us_sessions": [
+      8112.208,
+      8115.521,
+      8454.917
+     ],
+     "p99_us": 11465.404,
+     "p99_us_sessions": [
+      11465.404,
+      11160.17,
+      15075.475
+     ]
+    },
+    "boxmot-boosttrack": {
+     "version": "26.0.0",
+     "HOTA": 71.0165,
+     "DetA": 72.65,
+     "AssA": 69.614,
+     "MOTA": 87.362,
+     "IDF1": 86.1934,
+     "IDSW": 926,
+     "median_us": 6639.291,
+     "median_us_sessions": [
+      6481.562,
+      6639.291,
+      7013.708
+     ],
+     "p99_us": 9562.217,
+     "p99_us_sessions": [
+      9562.217,
+      9308.004,
+      12255.104
+     ]
+    },
+    "tracky-botsort": {
+     "version": "0.1.0",
+     "HOTA": 70.999,
+     "DetA": 73.1466,
+     "AssA": 69.1252,
+     "MOTA": 88.255,
+     "IDF1": 85.5687,
+     "IDSW": 888,
+     "median_us": 22.958,
+     "median_us_sessions": [
+      22.958,
+      20.583,
+      22.959
+     ],
+     "p99_us": 35.166,
+     "p99_us_sessions": [
+      36.071,
+      34.47,
+      35.166
+     ]
+    },
+    "tracky-bytetrack": {
+     "version": "0.1.0",
+     "HOTA": 70.8697,
+     "DetA": 73.0072,
+     "AssA": 69.0117,
+     "MOTA": 87.9888,
+     "IDF1": 85.3131,
+     "IDSW": 976,
+     "median_us": 21.688,
+     "median_us_sessions": [
+      21.688,
+      19.688,
+      22.166
+     ],
+     "p99_us": 32.315,
+     "p99_us_sessions": [
+      33.565,
+      30.792,
+      32.315
+     ]
+    },
+    "tracky-tracktrack": {
+     "version": "0.1.0",
+     "HOTA": 70.5655,
+     "DetA": 73.0542,
+     "AssA": 68.3747,
+     "MOTA": 88.1351,
+     "IDF1": 84.7573,
+     "IDSW": 904,
+     "median_us": 23.125,
+     "median_us_sessions": [
+      23.125,
+      20.834,
+      23.834
+     ],
+     "p99_us": 34.94,
+     "p99_us_sessions": [
+      36.398,
+      33.583,
+      34.94
+     ]
+    },
+    "supervision-bytetrack": {
+     "version": "0.30.0",
+     "HOTA": 70.0551,
+     "DetA": 71.9077,
+     "AssA": 68.4814,
+     "MOTA": 86.25,
+     "IDF1": 83.4518,
+     "IDSW": 1589,
+     "median_us": 4997.458,
+     "median_us_sessions": [
+      4673.209,
+      5032.687,
+      4997.458
+     ],
+     "p99_us": 6671.338,
+     "p99_us_sessions": [
+      7906.453,
+      6671.338,
+      6594.825
+     ]
+    },
+    "trackers-cbiou": {
+     "version": "2.7.1",
+     "HOTA": 69.9858,
+     "DetA": 73.0545,
+     "AssA": 67.2587,
+     "MOTA": 88.2133,
+     "IDF1": 84.0616,
+     "IDSW": 1122,
+     "median_us": 3745.396,
+     "median_us_sessions": [
+      3745.396,
+      3701.146,
+      3810.292
+     ],
+     "p99_us": 5495.256,
+     "p99_us_sessions": [
+      5285.798,
+      5495.256,
+      5624.327
+     ]
+    },
+    "boxmot-ocsort": {
+     "version": "26.0.0",
+     "HOTA": 69.8631,
+     "DetA": 71.9311,
+     "AssA": 68.0438,
+     "MOTA": 86.4272,
+     "IDF1": 84.5897,
+     "IDSW": 1019,
+     "median_us": 6052.917,
+     "median_us_sessions": [
+      6039.5,
+      6052.917,
+      6308.792
+     ],
+     "p99_us": 9225.142,
+     "p99_us_sessions": [
+      9225.142,
+      9138.124,
+      11487.325
+     ]
+    },
+    "boxmot-bytetrack": {
+     "version": "26.0.0",
+     "HOTA": 69.8627,
+     "DetA": 72.4451,
+     "AssA": 67.5866,
+     "MOTA": 88.0462,
+     "IDF1": 84.7584,
+     "IDSW": 1048,
+     "median_us": 3401.125,
+     "median_us_sessions": [
+      3384.833,
+      3401.125,
+      3557.062
+     ],
+     "p99_us": 4851.6,
+     "p99_us_sessions": [
+      4851.6,
+      4755.397,
+      6395.062
+     ]
+    },
+    "boxmot-deepocsort": {
+     "version": "26.0.0",
+     "HOTA": 69.6416,
+     "DetA": 72.396,
+     "AssA": 67.1877,
+     "MOTA": 87.1653,
+     "IDF1": 83.6457,
+     "IDSW": 1195,
+     "median_us": 6851.792,
+     "median_us_sessions": [
+      6781.938,
+      6851.792,
+      7226.208
+     ],
+     "p99_us": 10332.51,
+     "p99_us_sessions": [
+      10332.51,
+      10147.173,
+      13765.462
+     ]
+    },
+    "trackers-ocsort": {
+     "version": "2.7.1",
+     "HOTA": 69.6241,
+     "DetA": 71.8404,
+     "AssA": 67.6674,
+     "MOTA": 86.3452,
+     "IDF1": 84.15,
+     "IDSW": 1064,
+     "median_us": 3157.75,
+     "median_us_sessions": [
+      2983.438,
+      3157.75,
+      3214.625
+     ],
+     "p99_us": 4659.534,
+     "p99_us_sessions": [
+      4425.919,
+      4659.534,
+      4826.875
+     ]
+    },
+    "tracky-ocsort": {
+     "version": "0.1.0",
+     "HOTA": 69.4137,
+     "DetA": 72.3757,
+     "AssA": 66.7738,
+     "MOTA": 87.15,
+     "IDF1": 83.5729,
+     "IDSW": 1189,
+     "median_us": 24.75,
+     "median_us_sessions": [
+      24.75,
+      22.208,
+      25.125
+     ],
+     "p99_us": 36.607,
+     "p99_us_sessions": [
+      38.959,
+      35.732,
+      36.607
+     ]
+    },
+    "tracky-cbiou": {
+     "version": "0.1.0",
+     "HOTA": 68.4449,
+     "DetA": 72.364,
+     "AssA": 64.9479,
+     "MOTA": 87.1239,
+     "IDF1": 81.8986,
+     "IDSW": 1624,
+     "median_us": 25.75,
+     "median_us_sessions": [
+      25.75,
+      23.291,
+      26.25
+     ],
+     "p99_us": 41.232,
+     "p99_us_sessions": [
+      42.917,
+      40.083,
+      41.232
+     ]
+    },
+    "tracky-deepocsort": {
+     "version": "0.1.0",
+     "HOTA": 68.1794,
+     "DetA": 71.9692,
+     "AssA": 64.7912,
+     "MOTA": 87.0744,
+     "IDF1": 81.812,
+     "IDSW": 1387,
+     "median_us": 296.334,
+     "median_us_sessions": [
+      296.334,
+      261.729,
+      298.333
+     ],
+     "p99_us": 516.845,
+     "p99_us_sessions": [
+      516.845,
+      484.142,
+      518.029
+     ]
+    },
+    "boxmot-sfsort": {
+     "version": "26.0.0",
+     "HOTA": 66.9146,
+     "DetA": 73.2927,
+     "AssA": 61.3397,
+     "MOTA": 87.9972,
+     "IDF1": 77.5165,
+     "IDSW": 2123,
+     "median_us": 945.52,
+     "median_us_sessions": [
+      945.52,
+      928.021,
+      960.896
+     ],
+     "p99_us": 1315.22,
+     "p99_us_sessions": [
+      1315.22,
+      1287.504,
+      1695.254
+     ]
+    },
+    "tracky-boosttrack": {
+     "version": "0.1.0",
+     "HOTA": 65.4929,
+     "DetA": 70.6515,
+     "AssA": 60.9551,
+     "MOTA": 84.7649,
+     "IDF1": 77.625,
+     "IDSW": 2485,
+     "median_us": 34.5,
+     "median_us_sessions": [
+      34.5,
+      30.959,
+      34.834
+     ],
+     "p99_us": 51.994,
+     "p99_us_sessions": [
+      53.762,
+      50.69,
+      51.994
+     ]
+    },
+    "tracky-sort": {
+     "version": "0.1.0",
+     "HOTA": 65.1142,
+     "DetA": 72.9977,
+     "AssA": 58.3581,
+     "MOTA": 87.0244,
+     "IDF1": 74.0559,
+     "IDSW": 3590,
+     "median_us": 19.125,
+     "median_us_sessions": [
+      19.208,
+      17.084,
+      19.125
+     ],
+     "p99_us": 28.732,
+     "p99_us_sessions": [
+      29.714,
+      27.607,
+      28.732
+     ]
+    },
+    "trackers-bytetrack": {
+     "version": "2.7.1",
+     "HOTA": 63.4433,
+     "DetA": 66.7793,
+     "AssA": 60.5041,
+     "MOTA": 77.752,
+     "IDF1": 76.6117,
+     "IDSW": 2161,
+     "median_us": 1769.354,
+     "median_us_sessions": [
+      1674.5,
+      1769.354,
+      1780.375
+     ],
+     "p99_us": 2517.062,
+     "p99_us_sessions": [
+      2256.107,
+      2622.779,
+      2517.062
+     ]
+    },
+    "trackers-sort": {
+     "version": "2.7.1",
+     "HOTA": 62.1609,
+     "DetA": 62.1826,
+     "AssA": 62.383,
+     "MOTA": 68.6698,
+     "IDF1": 72.6461,
+     "IDSW": 3200,
+     "median_us": 2099.542,
+     "median_us_sessions": [
+      1993.27,
+      2099.542,
+      2133.438
+     ],
+     "p99_us": 3169.812,
+     "p99_us_sessions": [
+      2841.928,
+      3326.122,
+      3169.812
+     ]
+    },
+    "boxmot-hybridsort": {
+     "version": "26.0.0",
+     "HOTA": 61.9734,
+     "DetA": 72.3669,
+     "AssA": 53.2862,
+     "MOTA": 86.9891,
+     "IDF1": 71.7953,
+     "IDSW": 2209,
+     "median_us": 13425.354,
+     "median_us_sessions": [
+      13319.083,
+      13425.354,
+      14198.729
+     ],
+     "p99_us": 24586.409,
+     "p99_us_sessions": [
+      23411.864,
+      24586.409,
+      29323.293
+     ]
+    },
+    "tracky-sfsort": {
+     "version": "0.1.0",
+     "HOTA": 59.2166,
+     "DetA": 58.2465,
+     "AssA": 60.3309,
+     "MOTA": 70.2594,
+     "IDF1": 71.2215,
+     "IDSW": 986,
+     "median_us": 22.834,
+     "median_us_sessions": [
+      22.834,
+      20.459,
+      23.125
+     ],
+     "p99_us": 36.5,
+     "p99_us_sessions": [
+      38.047,
+      36.5,
+      36.38
+     ]
+    }
+   }
+  },
+  "dancetrack": {
+   "name": "DanceTrack",
+   "split": "val",
+   "frames": 25508,
+   "timed_frames": 24758,
+   "sequences": [
+    "dancetrack0004",
+    "dancetrack0005",
+    "dancetrack0007",
+    "dancetrack0010",
+    "dancetrack0014",
+    "dancetrack0018",
+    "dancetrack0019",
+    "dancetrack0025",
+    "dancetrack0026",
+    "dancetrack0030",
+    "dancetrack0034",
+    "dancetrack0035",
+    "dancetrack0041",
+    "dancetrack0043",
+    "dancetrack0047",
+    "dancetrack0058",
+    "dancetrack0063",
+    "dancetrack0065",
+    "dancetrack0073",
+    "dancetrack0077",
+    "dancetrack0079",
+    "dancetrack0081",
+    "dancetrack0090",
+    "dancetrack0094",
+    "dancetrack0097"
+   ],
+   "best_other": "boxmot-hybridsort",
+   "fastest_other": "boxmot-sfsort",
+   "difference": {
+    "delta": 1.674,
+    "ci95": [
+     -1.21,
+     4.39
+    ],
+    "per_sequence": [
+     -24.182,
+     -5.713,
+     17.285,
+     3.455,
+     -2.598,
+     2.214,
+     -0.251,
+     4.393,
+     6.607,
+     9.049,
+     4.123,
+     4.996,
+     5.131,
+     0.837,
+     7.272,
+     -8.67,
+     3.919,
+     2.491,
+     -1.611,
+     5.43,
+     5.502,
+     -0.129,
+     -11.799,
+     -0.164,
+     8.835
+    ]
+   },
+   "max_scorer_gap": 0.0008883045818777191,
+   "trackers": {
+    "tracky-tracky": {
+     "version": "0.1.0",
+     "HOTA": 56.4534,
+     "DetA": 78.1668,
+     "AssA": 40.9947,
+     "MOTA": 90.1443,
+     "IDF1": 56.7116,
+     "IDSW": 1785,
+     "median_us": 2.209,
+     "median_us_sessions": [
+      2.208,
+      2.375,
+      2.209
+     ],
+     "p99_us": 4.583,
+     "p99_us_sessions": [
+      4.542,
+      4.917,
+      4.583
+     ]
+    },
+    "boxmot-hybridsort": {
+     "version": "26.0.0",
+     "HOTA": 54.7799,
+     "DetA": 75.7062,
+     "AssA": 39.8789,
+     "MOTA": 86.7198,
+     "IDF1": 57.1442,
+     "IDSW": 3459,
+     "median_us": 783.584,
+     "median_us_sessions": [
+      783.584,
+      821.958,
+      778.645
+     ],
+     "p99_us": 3661.218,
+     "p99_us_sessions": [
+      3661.218,
+      3947.034,
+      3627.312
+     ]
+    },
+    "tracky-tracktrack": {
+     "version": "0.1.0",
+     "HOTA": 54.6673,
+     "DetA": 78.3184,
+     "AssA": 38.3947,
+     "MOTA": 90.107,
+     "IDF1": 54.3396,
+     "IDSW": 1673,
+     "median_us": 2.042,
+     "median_us_sessions": [
+      2.0,
+      2.208,
+      2.042
+     ],
+     "p99_us": 4.042,
+     "p99_us_sessions": [
+      4.042,
+      4.375,
+      4.042
+     ]
+    },
+    "trackers-botsort": {
+     "version": "2.7.1",
+     "HOTA": 54.6583,
+     "DetA": 78.1228,
+     "AssA": 38.4521,
+     "MOTA": 89.7272,
+     "IDF1": 54.1735,
+     "IDSW": 2126,
+     "median_us": 226.417,
+     "median_us_sessions": [
+      225.02,
+      243.75,
+      226.417
+     ],
+     "p99_us": 618.143,
+     "p99_us_sessions": [
+      531.208,
+      618.143,
+      630.518
+     ]
+    },
+    "tracky-ocsort": {
+     "version": "0.1.0",
+     "HOTA": 54.3897,
+     "DetA": 77.8069,
+     "AssA": 38.2197,
+     "MOTA": 89.7632,
+     "IDF1": 54.5464,
+     "IDSW": 2229,
+     "median_us": 2.209,
+     "median_us_sessions": [
+      2.208,
+      2.417,
+      2.209
+     ],
+     "p99_us": 4.541,
+     "p99_us_sessions": [
+      4.541,
+      4.958,
+      4.5
+     ]
+    },
+    "tracky-hybridsort": {
+     "version": "0.1.0",
+     "HOTA": 54.3177,
+     "DetA": 78.2629,
+     "AssA": 37.9292,
+     "MOTA": 89.9675,
+     "IDF1": 53.1618,
+     "IDSW": 1860,
+     "median_us": 2.417,
+     "median_us_sessions": [
+      2.416,
+      2.625,
+      2.417
+     ],
+     "p99_us": 5.167,
+     "p99_us_sessions": [
+      5.167,
+      5.667,
+      5.125
+     ]
+    },
+    "tracky-botsort": {
+     "version": "0.1.0",
+     "HOTA": 54.233,
+     "DetA": 77.6198,
+     "AssA": 38.1031,
+     "MOTA": 89.7028,
+     "IDF1": 54.3558,
+     "IDSW": 2074,
+     "median_us": 2.0,
+     "median_us_sessions": [
+      2.0,
+      2.167,
+      2.0
+     ],
+     "p99_us": 4.167,
+     "p99_us_sessions": [
+      4.125,
+      4.5,
+      4.167
+     ]
+    },
+    "boxmot-botsort": {
+     "version": "26.0.0",
+     "HOTA": 54.2284,
+     "DetA": 77.2715,
+     "AssA": 38.2577,
+     "MOTA": 90.095,
+     "IDF1": 54.7988,
+     "IDSW": 2104,
+     "median_us": 345.459,
+     "median_us_sessions": [
+      345.459,
+      361.979,
+      339.312
+     ],
+     "p99_us": 625.995,
+     "p99_us_sessions": [
+      625.995,
+      658.863,
+      605.143
+     ]
+    },
+    "tracky-bytetrack": {
+     "version": "0.1.0",
+     "HOTA": 53.96,
+     "DetA": 77.1353,
+     "AssA": 37.9629,
+     "MOTA": 89.2235,
+     "IDF1": 53.8018,
+     "IDSW": 2149,
+     "median_us": 1.958,
+     "median_us_sessions": [
+      1.917,
+      2.125,
+      1.958
+     ],
+     "p99_us": 3.875,
+     "p99_us_sessions": [
+      3.875,
+      4.167,
+      3.852
+     ]
+    },
+    "trackers-cbiou": {
+     "version": "2.7.1",
+     "HOTA": 53.7746,
+     "DetA": 77.1109,
+     "AssA": 37.7179,
+     "MOTA": 89.379,
+     "IDF1": 54.2231,
+     "IDSW": 2383,
+     "median_us": 225.75,
+     "median_us_sessions": [
+      224.167,
+      242.834,
+      225.75
+     ],
+     "p99_us": 620.602,
+     "p99_us_sessions": [
+      533.726,
+      620.602,
+      634.203
+     ]
+    },
+    "tracky-deepocsort": {
+     "version": "0.1.0",
+     "HOTA": 53.0397,
+     "DetA": 77.5183,
+     "AssA": 36.4893,
+     "MOTA": 89.6601,
+     "IDF1": 52.9435,
+     "IDSW": 2373,
+     "median_us": 5.25,
+     "median_us_sessions": [
+      5.25,
+      5.667,
+      5.25
+     ],
+     "p99_us": 12.666,
+     "p99_us_sessions": [
+      12.666,
+      13.875,
+      12.625
+     ]
+    },
+    "boxmot-occluboost": {
+     "version": "26.0.0",
+     "HOTA": 51.8931,
+     "DetA": 73.5369,
+     "AssA": 36.8492,
+     "MOTA": 86.2601,
+     "IDF1": 52.548,
+     "IDSW": 2317,
+     "median_us": 592.541,
+     "median_us_sessions": [
+      592.541,
+      618.938,
+      585.833
+     ],
+     "p99_us": 1156.685,
+     "p99_us_sessions": [
+      1156.685,
+      1221.197,
+      1124.679
+     ]
+    },
+    "boxmot-ocsort": {
+     "version": "26.0.0",
+     "HOTA": 51.3274,
+     "DetA": 77.4127,
+     "AssA": 34.2048,
+     "MOTA": 87.9679,
+     "IDF1": 50.1605,
+     "IDSW": 2463,
+     "median_us": 460.812,
+     "median_us_sessions": [
+      460.812,
+      482.812,
+      456.292
+     ],
+     "p99_us": 1532.054,
+     "p99_us_sessions": [
+      1532.054,
+      1601.52,
+      1489.536
+     ]
+    },
+    "trackers-ocsort": {
+     "version": "2.7.1",
+     "HOTA": 51.2515,
+     "DetA": 77.5064,
+     "AssA": 34.0941,
+     "MOTA": 87.892,
+     "IDF1": 49.4412,
+     "IDSW": 2433,
+     "median_us": 206.167,
+     "median_us_sessions": [
+      206.167,
+      216.0,
+      199.667
+     ],
+     "p99_us": 582.781,
+     "p99_us_sessions": [
+      574.244,
+      628.733,
+      582.781
+     ]
+    },
+    "boxmot-boosttrack": {
+     "version": "26.0.0",
+     "HOTA": 50.5902,
+     "DetA": 73.759,
+     "AssA": 34.9022,
+     "MOTA": 85.8102,
+     "IDF1": 49.7509,
+     "IDSW": 2100,
+     "median_us": 541.041,
+     "median_us_sessions": [
+      541.041,
+      563.291,
+      532.167
+     ],
+     "p99_us": 987.613,
+     "p99_us_sessions": [
+      987.613,
+      1036.381,
+      958.167
+     ]
+    },
+    "tracky-sfsort": {
+     "version": "0.1.0",
+     "HOTA": 50.1456,
+     "DetA": 78.0947,
+     "AssA": 32.4006,
+     "MOTA": 88.8336,
+     "IDF1": 47.5033,
+     "IDSW": 3126,
+     "median_us": 2.125,
+     "median_us_sessions": [
+      2.083,
+      2.25,
+      2.125
+     ],
+     "p99_us": 4.333,
+     "p99_us_sessions": [
+      4.333,
+      4.708,
+      4.292
+     ]
+    },
+    "boxmot-deepocsort": {
+     "version": "26.0.0",
+     "HOTA": 49.5166,
+     "DetA": 77.4527,
+     "AssA": 31.8482,
+     "MOTA": 87.8333,
+     "IDF1": 47.3666,
+     "IDSW": 2832,
+     "median_us": 503.042,
+     "median_us_sessions": [
+      503.042,
+      527.042,
+      497.625
+     ],
+     "p99_us": 1648.731,
+     "p99_us_sessions": [
+      1648.731,
+      1724.758,
+      1608.369
+     ]
+    },
+    "supervision-bytetrack": {
+     "version": "0.30.0",
+     "HOTA": 49.0068,
+     "DetA": 75.9209,
+     "AssA": 31.8272,
+     "MOTA": 86.3188,
+     "IDF1": 46.9666,
+     "IDSW": 3175,
+     "median_us": 353.979,
+     "median_us_sessions": [
+      354.667,
+      353.979,
+      324.667
+     ],
+     "p99_us": 731.459,
+     "p99_us_sessions": [
+      731.459,
+      776.84,
+      702.435
+     ]
+    },
+    "tracky-cbiou": {
+     "version": "0.1.0",
+     "HOTA": 48.3759,
+     "DetA": 78.1491,
+     "AssA": 30.1625,
+     "MOTA": 88.3987,
+     "IDF1": 44.3846,
+     "IDSW": 3392,
+     "median_us": 2.042,
+     "median_us_sessions": [
+      2.042,
+      2.209,
+      2.042
+     ],
+     "p99_us": 4.352,
+     "p99_us_sessions": [
+      4.352,
+      4.708,
+      4.333
+     ]
+    },
+    "trackers-bytetrack": {
+     "version": "2.7.1",
+     "HOTA": 48.3193,
+     "DetA": 70.4856,
+     "AssA": 33.3234,
+     "MOTA": 78.1344,
+     "IDF1": 46.2684,
+     "IDSW": 3026,
+     "median_us": 156.562,
+     "median_us_sessions": [
+      155.792,
+      167.98,
+      156.562
+     ],
+     "p99_us": 327.429,
+     "p99_us_sessions": [
+      287.161,
+      327.429,
+      329.679
+     ]
+    },
+    "boxmot-bytetrack": {
+     "version": "26.0.0",
+     "HOTA": 46.3824,
+     "DetA": 69.638,
+     "AssA": 31.0573,
+     "MOTA": 87.0885,
+     "IDF1": 51.2445,
+     "IDSW": 2368,
+     "median_us": 353.25,
+     "median_us_sessions": [
+      353.25,
+      369.062,
+      346.834
+     ],
+     "p99_us": 672.827,
+     "p99_us_sessions": [
+      672.827,
+      707.714,
+      650.143
+     ]
+    },
+    "boxmot-sfsort": {
+     "version": "26.0.0",
+     "HOTA": 45.444,
+     "DetA": 79.2871,
+     "AssA": 26.2902,
+     "MOTA": 88.5151,
+     "IDF1": 38.3725,
+     "IDSW": 3625,
+     "median_us": 143.375,
+     "median_us_sessions": [
+      143.375,
+      150.0,
+      141.208
+     ],
+     "p99_us": 226.102,
+     "p99_us_sessions": [
+      226.102,
+      241.268,
+      220.536
+     ]
+    },
+    "tracky-boosttrack": {
+     "version": "0.1.0",
+     "HOTA": 45.4335,
+     "DetA": 74.2144,
+     "AssA": 28.0372,
+     "MOTA": 84.6825,
+     "IDF1": 41.8133,
+     "IDSW": 4249,
+     "median_us": 2.5,
+     "median_us_sessions": [
+      2.459,
+      2.667,
+      2.5
+     ],
+     "p99_us": 5.875,
+     "p99_us_sessions": [
+      5.875,
+      6.125,
+      5.583
+     ]
+    },
+    "tracky-sort": {
+     "version": "0.1.0",
+     "HOTA": 44.0288,
+     "DetA": 79.549,
+     "AssA": 24.5995,
+     "MOTA": 88.6373,
+     "IDF1": 36.3489,
+     "IDSW": 4050,
+     "median_us": 1.917,
+     "median_us_sessions": [
+      1.917,
+      2.125,
+      1.917
+     ],
+     "p99_us": 3.625,
+     "p99_us_sessions": [
+      3.625,
+      4.0,
+      3.583
+     ]
+    },
+    "trackers-sort": {
+     "version": "2.7.1",
+     "HOTA": 41.8235,
+     "DetA": 65.2525,
+     "AssA": 27.0246,
+     "MOTA": 66.3715,
+     "IDF1": 35.5592,
+     "IDSW": 4703,
+     "median_us": 144.416,
+     "median_us_sessions": [
+      144.416,
+      158.292,
+      144.167
+     ],
+     "p99_us": 378.0,
+     "p99_us_sessions": [
+      339.155,
+      395.692,
+      378.0
+     ]
+    }
+   }
+  }
+ }
+}

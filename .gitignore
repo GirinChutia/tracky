@@ -19,9 +19,12 @@ __pycache__/
 .ruff_cache/
 .hypothesis/
 
-# Benchmark data and results are never committed (see CONTRIBUTING.md).
+# Benchmark data and raw results are never committed (see CONTRIBUTING.md).
 /data/
 /datasets/
 /benchmarks/results/
 
 .DS_Store
+
+# Pinned benchmark environments (benchmarks/setup_envs.sh)
+/.bench-envs/

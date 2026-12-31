@@ -4,7 +4,7 @@ This guide is for you if you have detections from an object detector and want
 each object to keep the same id across video frames. You need Python and NumPy.
 Install tracky with `pip install tracky` once it is on PyPI. It is not published
 yet, so until the first release, build it from a copy of the repository; see
-[Build and test](../README.md#build-and-test).
+[Install](../README.md#install).
 
 The Python examples run in order, as one program.
 

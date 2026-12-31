@@ -91,6 +91,12 @@ class is ours too. The values above were checked against the text of the papers.
 The papers and books for the core algorithms are cited from general knowledge of the
 methods. No source code of other trackers or solvers was consulted.
 
+## Benchmark detector
+
+`benchmarks/yolox.py` is only for the benchmark and is not in any package. It follows the YOLOX
+architecture (Ge et al., "YOLOX: Exceeding YOLO Series in 2021", arXiv 2107.08430; code Apache-2.0).
+Its attribute names match the official checkpoints, so that their weights load.
+
 ## Similarity scans
 
 `tools/similarity.py` compares our code with that of other projects, without anyone

@@ -3,6 +3,10 @@
 Status: accepted 2026-12-31. Supersedes [0006](0006-tracky-preset.md) for the `tracky`
 preset; the fading rule from 0006 remains available as an option.
 
+**Correction, 2026-12-31:** the MOT17 scores in this record are too low for every tracker, because the
+detections were cut off at the image edge. They are kept because the decision was made with them. See
+[Detailed benchmark results](../benchmark.md#correction-to-earlier-mot17-results).
+
 ## Background
 
 Decision 0006 made `tracky` equal to `botsort` plus fading trust in lost tracks, chosen

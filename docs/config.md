@@ -262,7 +262,9 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
   on MOT17 (#2), 71.53 on MOT20 (#1), 56.45 on DanceTrack (#1) and 80.93 on SportsMOT
   (#1) with the same settings on every dataset. Only the MOT20 lead cleared zero in the
   paired bootstrap over sequences.
-- On MOT17 it is second, not first. On public detections it scored 54.61 on SDP and 48.62
+- The MOT17 score is too low, because boxes were cut off at the image edge. With that corrected
+  every tracker scores higher and S2 is first; see [Detailed benchmark results](benchmark.md#correction-to-earlier-mot17-results).
+  On public detections it scored 54.61 on SDP and 48.62
   on FRCNN, close to `tracktrack`, though those videos overlap the MOT17 half-val split.
 - `confirm_hits=2` reports a new object one frame later than the old 1, and `fade_s=0`
   means lost tracks are no longer faded by default. Fading remains available as an option.
