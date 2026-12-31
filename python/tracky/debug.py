@@ -22,7 +22,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from tracky.cache import SequenceCache
+from tracky.cache import CachedFrame, SequenceCache
 from tracky.config import ClassOverride, Config, Geometry
 from tracky.eval import _normalize_frames, _threshold
 from tracky.tracker import Invalid, OnBadTime, Tracker
@@ -839,6 +839,7 @@ def trace(  # noqa: PLR0912, PLR0915
     effective_fps = None if tracker_fps is None else float(tracker_fps)
 
     raw_sequence: object = sequence
+    items: list[CachedFrame | npt.ArrayLike]
     if cache is not None:
         items = list(cache)
     else:
@@ -879,7 +880,7 @@ def trace(  # noqa: PLR0912, PLR0915
         camera: npt.ArrayLike | None = None
         embeddings: npt.ArrayLike | None = None
         cached_timestamp: float | None = None
-        if cache is not None:
+        if isinstance(item, CachedFrame):
             detections = item.detections
             camera = item.camera
             embeddings = item.embeddings

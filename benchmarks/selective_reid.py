@@ -116,7 +116,7 @@ class CaseResult(NamedTuple):
 def unit_rows(rng: np.random.Generator, count: int, dim: int) -> NDArray[np.float64]:
     """Random unit vectors, one per row."""
     rows = rng.normal(size=(count, dim))
-    return rows / np.linalg.norm(rows, axis=1, keepdims=True)
+    return np.asarray(rows / np.linalg.norm(rows, axis=1, keepdims=True), dtype=np.float64)
 
 
 def prepare(scene: Scene) -> list[LookedFrame]:

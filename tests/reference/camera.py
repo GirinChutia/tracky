@@ -18,7 +18,7 @@ def shrink(image: NDArray[np.uint8], factor: int) -> FloatArray:
         grey = (grey[..., 0] + 2 * grey[..., 1] + grey[..., 2]) / 4
     height, width = grey.shape[0] // factor, grey.shape[1] // factor
     blocks = grey[: height * factor, : width * factor].reshape(height, factor, width, factor)
-    return blocks.mean(axis=(1, 3))
+    return np.asarray(blocks.mean(axis=(1, 3)), dtype=np.float64)
 
 
 def pyramid_level(plane: FloatArray) -> FloatArray:
@@ -80,4 +80,4 @@ def least_squares(pairs: FloatArray) -> FloatArray:
     target[0::2] = x_end
     target[1::2] = y_end
     solution, *_ = np.linalg.lstsq(design, target, rcond=None)
-    return solution
+    return np.asarray(solution, dtype=np.float64)

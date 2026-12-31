@@ -69,15 +69,13 @@ def make_cache(path: Path, *, with_embeddings: bool = False) -> Path:
     writer = CacheWriter(fps=10.0, image_size=(100.0, 80.0))
     for frame in range(1, 7):
         x = 10.0 + frame
-        kwargs: dict[str, object] = {}
-        if with_embeddings:
-            kwargs["embeddings"] = np.eye(16, dtype=np.float32)[frame][None, :]
+        embeddings = np.eye(16, dtype=np.float32)[frame][None, :] if with_embeddings else None
         writer.append(
             np.array([[x, 20.0, x + 20.0, 60.0, 0.9, 0.0]], dtype=np.float32),
             timestamp=(frame - 1) / 10.0,
+            embeddings=embeddings,
             gt_ids=[1],
             gt_boxes=[[x, 20.0, x + 20.0, 60.0]],
-            **kwargs,
         )
     writer.save(path)
     return path

@@ -160,7 +160,7 @@ def _frame_detections(
     return checked
 
 
-def _frame_camera(value: npt.ArrayLike, frame: int) -> npt.NDArray[np.float64] | None:
+def _frame_camera(value: npt.ArrayLike | None, frame: int) -> npt.NDArray[np.float64] | None:
     if value is None:
         return None
     try:

@@ -7,10 +7,12 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 
 **In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
 appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
-HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. Without
-camera motion and appearance it is at least 37 times faster than the other packages we could time.
-Its accuracy is close to the best of them but not ahead, and it switches ids more often than the
-best one. Nothing is published yet.
+HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
+shared YOLOX-X detections without camera motion, the upgraded `tracky` preset leads all 25
+benchmarked trackers on MOT20 `half-val` (71.53 HOTA, 838 IDSW), DanceTrack `val` (56.45 HOTA),
+and SportsMOT `val` (80.93 HOTA, 520 IDSW), and ranks second on MOT17 `half-val` (61.45 HOTA,
+210 IDSW), while running 330 to 2,000 times faster than Python competitors. Nothing is published
+on PyPI yet.
 
 ## Done
 
@@ -27,7 +29,7 @@ All are configs of the same engine, so their parts can be mixed.
 | `sfsort` | SFSORT, 2024 | needs `image_size` |
 | `botsort` | BoT-SORT, 2022 | appearance is optional |
 | `deepocsort` | Deep OC-SORT, 2023 | needs embeddings |
-| `tracky` | our own | `botsort` with fading trust in lost tracks; `reid=True` finds lost people by looks alone |
+| `tracky` | our own | 5-stage HMIoU + rescue + camera-gated re-entry + NSA noise ([decision 0010](decisions/0010-tracky-preset-v2.md)); optional appearance and `reid=True` |
 | `hybridsort` | Hybrid-SORT, 2024 | weak detections and height overlap; appearance is optional |
 | `boosttrack` | BoostTrack++, 2024 | shape and Kalman motion cues; appearance is optional |
 | `tracktrack` | TrackTrack, 2025 | confirmed-first stages; suppresses new tracks overlapping live ones |
@@ -177,12 +179,12 @@ so confirmation on unseen test splits is still needed before public `#1` claims.
 
 ## Known limits
 
-- More id switches than the best package.
+- The S2 `tracky` preset defaults were chosen after diagnosing errors on MOT17, MOT20, DanceTrack,
+  and SportsMOT validation splits; unseen test-split confirmation is still pending.
 - `CameraMotion` can mistake a moving object for the camera if the background is completely blank.
-- Appearance and re-identification have not been tested with a real model on real video.
-- Re-identification is still bounded by `max_unseen_s` / `edge_unseen_s` and usable prediction
-  bounds; its 0.75 minimum is BoT-SORT's cosine distance, not tuned on real video.
-- Speed has only been measured on an Apple M5.
+- Re-identification (`reid=True`) is bounded by `max_unseen_s` / `edge_unseen_s` and usable
+  prediction bounds; its 0.75 cosine threshold has not been tuned across diverse ReID models.
+- Speed has only been measured on an Apple M5 (Linux `x86_64` and GPU pipeline numbers pending).
 
 ## To do next
 
