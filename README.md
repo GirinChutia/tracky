@@ -157,6 +157,12 @@ We benchmarked `tracky` head-to-head against five widely used Python and Rust tr
 
 Across all 25 trackers on shared YOLOX-X detections (boxes only), the single default `tracky` preset ranked **#1 on MOT20 `half-val`**, **#1 on DanceTrack `val`**, and **#1 on SportsMOT `val`**, and **#2 on MOT17 `half-val`** (with the lowest ID-switch count on MOT17, MOT20, and SportsMOT), while running **330x to 2,000x faster** than Python tracking packages. Full per-package tables and exact versions are in [docs/accuracy.md](https://github.com/GirinChutia/tracky/blob/main/docs/accuracy.md).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pareto-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pareto-light.svg">
+  <img alt="Accuracy vs. speed Pareto chart comparing tracky against 24 other trackers across MOT20, DanceTrack, SportsMOT, and MOT17" src="docs/assets/pareto-light.svg">
+</picture>
+
 ### Accuracy across four standard datasets
 
 <picture>
