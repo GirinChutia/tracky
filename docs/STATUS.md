@@ -10,11 +10,12 @@ As of 2026-12-30, work paused. What is done, what we learned, what is next. The 
 **In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
 appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
 HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
-shared YOLOX-X detections without camera motion, the upgraded `tracky` preset leads all 25
-benchmarked trackers on MOT20 `half-val` (71.53 HOTA, 838 IDSW), DanceTrack `val` (56.45 HOTA),
-and SportsMOT `val` (80.93 HOTA, 520 IDSW), and ranks second on MOT17 `half-val` (61.45 HOTA,
-210 IDSW), while running 330 to 2,000 times faster than Python competitors. Nothing is published
-on PyPI yet.
+shared YOLOX-X detections without camera motion, the upgraded `tracky` preset has the highest HOTA
+among 25 benchmarked trackers (11 tracky presets and 14 trackers from three other packages) on
+MOT20 `half-val` (71.53 HOTA, 838 IDSW), DanceTrack `val` (56.45 HOTA), and SportsMOT `val`
+(80.93 HOTA, 520 IDSW), and ranks second on MOT17 `half-val` (61.45 HOTA, 210 IDSW), running 43 to
+67 times faster than the fastest other tracker (187 to 373 times faster than the highest-HOTA
+other tracker) in the same session. Nothing is published on PyPI yet.
 
 ## Done
 

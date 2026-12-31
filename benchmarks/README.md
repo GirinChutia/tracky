@@ -68,19 +68,19 @@ python -m benchmarks.compare \
 
 ### DanceTrack
 
-Use the `val` split because it has ground truth. If `det/det.txt` is present it is used;
+Use the full `val` split because it has ground truth. If `det/det.txt` is present it is used;
 otherwise pass external detections with `--dets-dir`.
 
 ```sh
 python -m benchmarks.compare \
   --dataset dancetrack --root /data/DanceTrack/val \
-  --half-val --output-dir benchmarks/results/dancetrack
+  --output-dir benchmarks/results/dancetrack
 
 # With YOLOX-style detections: /data/dets/dancetrack/dancetrack0001.txt, ...
 python -m benchmarks.compare \
   --dataset dancetrack --root /data/DanceTrack/val \
   --dets-dir /data/dets/dancetrack \
-  --half-val --output-dir benchmarks/results/dancetrack-yolox
+  --output-dir benchmarks/results/dancetrack-yolox
 ```
 
 ### SportsMOT
@@ -95,7 +95,20 @@ python -m benchmarks.compare \
   --dataset sportsmot --root /data/SportsMOT/val \
   --dets-dir /data/dets/sportsmot-yolox \
   --images-dir /data/SportsMOT/val \
-  --half-val --output-dir benchmarks/results/sportsmot
+  --output-dir benchmarks/results/sportsmot
+```
+
+### Regenerate the README Pareto SVGs
+
+Once you have `results.json` for all four datasets from one session:
+
+```sh
+python -m benchmarks.render_pareto \
+  --mot20 benchmarks/results/mot20-yolox/results.json \
+  --dancetrack benchmarks/results/dancetrack-yolox/results.json \
+  --sportsmot benchmarks/results/sportsmot/results.json \
+  --mot17 benchmarks/results/mot17-yolox/results.json \
+  --out-dir docs/assets
 ```
 
 ### SequenceCache files
