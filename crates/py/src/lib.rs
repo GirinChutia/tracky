@@ -39,7 +39,7 @@ mod _core {
     #[pymodule_export]
     use crate::testing::{
         _testing_assign, _testing_corner_scores, _testing_downsample, _testing_filter,
-        _testing_least_squares, _testing_overlap, _testing_shrink,
+        _testing_least_squares, _testing_overlap, _testing_shrink, _testing_tracky,
     };
 
     #[pymodule_export]

@@ -17,6 +17,9 @@ use tracky_core::candidates::Candidates;
 use tracky_core::filter::Noise;
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::tracks::Tracks;
+use tracky_engine::{Spec, presets};
+
+use crate::engine::PyEngine;
 
 fn require(ok: bool, message: &str) -> PyResult<()> {
     if ok {
@@ -38,6 +41,16 @@ fn boxes(array: &PyReadonlyArray2<'_, f32>) -> PyResult<Boxes> {
         out.push(b);
     }
     Ok(out)
+}
+
+/// An engine on the Rust `presets::tracky()`, with `image_size` set on it.
+#[pyfunction]
+#[pyo3(signature = (image_size=None))]
+pub fn _testing_tracky(image_size: Option<(f64, f64)>) -> PyResult<PyEngine> {
+    PyEngine::from_spec(&Spec {
+        image_size,
+        ..presets::tracky()
+    })
 }
 
 type CandidateArrays<'py> = (

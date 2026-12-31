@@ -1,5 +1,7 @@
 //! The tracking engine of tracky.
 //!
+//! [`presets::tracky`] is the ready-made [`Spec`] of the default tracker.
+//!
 //! A [`Plan`] is built once from a [`Spec`]: it checks every value and resolves
 //! what can be resolved before the first frame. An [`Engine`] owns a plan, the
 //! tracks and all buffers, and runs one frame at a time:
@@ -25,6 +27,7 @@ mod error;
 mod input;
 mod plan;
 mod pool;
+pub mod presets;
 mod stage;
 
 pub use camera::CameraInput;

@@ -734,6 +734,9 @@ struct Stream {
     has_custom: bool,
     /// Python callables for the plan's custom similarity factors.
     custom: Vec<Py<PyAny>>,
+    /// The `Debug` form of the plan's `Spec`, for the Python tests.
+    #[cfg(feature = "testing")]
+    spec: String,
 }
 
 impl PyEngine {
@@ -748,6 +751,28 @@ impl PyEngine {
                     "this tracker is unusable after an internal error. Create a new one"
                 }
             })
+        })
+    }
+}
+
+#[cfg(feature = "testing")]
+impl PyEngine {
+    /// An engine for `spec` with default options and no `fps`, without a
+    /// conversion from Python values.
+    pub(crate) fn from_spec(spec: &Spec) -> PyResult<Self> {
+        let plan = Plan::new(spec).map_err(value_error)?;
+        let engine = Engine::new(plan, Options::default()).map_err(value_error)?;
+        Ok(Self {
+            stream: Mutex::new(Stream {
+                engine,
+                frame: 0,
+                meta: Vec::new(),
+                all_pairs: false,
+                has_custom: false,
+                custom: Vec::new(),
+                spec: format!("{spec:?}"),
+            }),
+            fps: None,
         })
     }
 }
@@ -844,6 +869,8 @@ impl PyEngine {
                 all_pairs,
                 has_custom,
                 custom,
+                #[cfg(feature = "testing")]
+                spec: format!("{spec:?}"),
             }),
             fps,
         })
@@ -938,6 +965,10 @@ impl PyEngine {
         stream.all_pairs = all_pairs;
         stream.has_custom = has_custom;
         stream.custom = custom;
+        #[cfg(feature = "testing")]
+        {
+            stream.spec = format!("{spec:?}");
+        }
         Ok(())
     }
 
@@ -979,6 +1010,7 @@ impl PyEngine {
             all_pairs,
             has_custom,
             custom,
+            ..
         } = &mut *stream;
         let oriented = engine.geometry() == Geometry::Oriented;
         let expected = if oriented { 7 } else { 6 };
@@ -1131,10 +1163,7 @@ impl PyEngine {
         let Stream {
             engine,
             frame: count,
-            meta: _,
-            all_pairs: _,
-            has_custom: _,
-            custom: _,
+            ..
         } = &mut *stream;
         let oriented = engine.geometry() == Geometry::Oriented;
         let expected = if oriented { 7 } else { 6 };
@@ -1191,6 +1220,12 @@ impl PyEngine {
         drop(dets);
         *count += 1;
         arrays(py, out, oriented)
+    }
+
+    /// The `Spec` the engine was built from, for the Python tests only.
+    #[cfg(feature = "testing")]
+    fn _testing_spec(&self) -> PyResult<String> {
+        Ok(self.lock()?.spec.clone())
     }
 
     /// Remove all tracks and forget the time. Ids and stats continue.
