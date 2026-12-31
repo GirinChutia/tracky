@@ -251,7 +251,11 @@ fn classes_are_tracked_independently() {
     s.stages[1].similarity.push(Term::Score);
     for seed in 0..5 {
         let mut all = verbose(&s);
-        let mut each = [verbose(&s), verbose(&s), verbose(&s)];
+        let mut each = [
+            Box::new(verbose(&s)),
+            Box::new(verbose(&s)),
+            Box::new(verbose(&s)),
+        ];
         for (f, rows) in scene(seed, 100, 60, 3).iter().enumerate() {
             let time = f as f64 / 30.0;
             let out = all.update(rows, time, None, None).unwrap();
@@ -633,7 +637,7 @@ fn input_must_be_rows_of_six() {
 #[test]
 #[allow(clippy::type_complexity)]
 fn a_plan_refuses_values_that_would_break_the_engine() {
-    let cases: [(fn(&mut Spec), &str); 22] = [
+    let cases: [(fn(&mut Spec), &str); 28] = [
         (
             |s| s.scores.strong = 1.5,
             "ScoreLevels.strong must be between 0 and 1, got 1.5",
@@ -662,7 +666,16 @@ fn a_plan_refuses_values_that_would_break_the_engine() {
         (|s| s.stages[1].dets = 0, "stages[1].dets"),
         (|s| s.stages[1].dets = 4, "stages[1].dets"),
         (|s| s.stages[0].tracks = 0, "stages[0].tracks"),
-        (|s| s.stages[0].tracks = 8, "stages[0].tracks"),
+        (|s| s.stages[0].tracks = 16, "stages[0].tracks"),
+        (|s| kalman(s).noise_score_scale = 0.0, "noise_score_scale"),
+        (
+            |s| kalman(s).noise_score_floor = f32::INFINITY,
+            "noise_score_floor",
+        ),
+        (|s| s.lifecycle.reentry_unseen_s = -1.0, "reentry_unseen_s"),
+        (|s| s.lifecycle.reentry_margin = 0.5, "reentry_margin"),
+        (|s| s.lifecycle.reentry_min_pan = -1.0, "reentry_min_pan"),
+        (|s| s.lifecycle.reentry_pan_tau_s = 0.0, "reentry_pan_tau_s"),
         (
             |s| s.stages[0].similarity = vec![Term::Score],
             "exactly one IoU, BBSI or Appearance, got 0",

@@ -319,6 +319,10 @@ fn constant_velocity_noise_changes_live() {
         start_position_noise: 0.3,
         start_velocity_noise: 0.4,
         replay_gaps: false,
+        noise_by_score: false,
+        noise_score_scale: 2.5,
+        noise_score_floor: 0.25,
+        freeze_lost_size: false,
     });
     engine.reconfigure(&after, opts).unwrap();
     assert_eq!(snapshot(&engine), before_snapshot);

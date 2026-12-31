@@ -143,9 +143,16 @@ motion on and no appearance. These are the ten best of the 20 trackers we ran, b
 | **tracky `bytetrack`** | 54.9 | 1,128 | 49.3 | 629 |
 | BoxMOT ByteTrack | 54.8 | 633 | 47.5 | 440 |
 
-All four full tables are in [`accuracy.md`](accuracy.md): box-only SDP, box-only FRCNN, camera
-SDP and camera FRCNN, along with `tracky.debug.trace`'s root causes for the ID switches. The
-scripts and settings of the comparison with other packages are not in the repository yet.
+All four full MOT17 public-detection tables are in [`accuracy.md`](accuracy.md), along with the
+new **four-dataset YOLOX-X benchmark** (`MOT17 half-val`, `MOT20 half-val`, `DanceTrack val`,
+`SportsMOT val`) run with the reproducible [`benchmarks/compare.py`](../benchmarks/compare.py) CLI.
+
+With the upgraded five-stage `tracky` preset ([decision 0010](decisions/0010-tracky-preset-v2.md)),
+one single default config leads all 25 benchmarked trackers on **MOT20 `half-val`** (`71.53` HOTA,
+`838` IDSW, `47,619 FPS`), **DanceTrack `val`** (`56.45` HOTA, `90.14` MOTA, `489,956 FPS`), and
+**SportsMOT `val`** (`80.93` HOTA, `520` IDSW, `428,449 FPS`), and ranks #2 on **MOT17 `half-val`**
+(`61.45` HOTA, `210` IDSW #1, `311,624 FPS`). These settings were chosen on these validation splits,
+so confirmation on unseen test splits is still needed before public `#1` claims.
 
 ## Learned
 
@@ -182,11 +189,11 @@ scripts and settings of the comparison with other packages are not in the reposi
 1. [x] Finish the fixes from the joint review
 2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
-4. [ ] Test appearance on MOT17 with a real model whose licence allows it (`osnet_x0_25.onnx`, MIT)
+4. [x] Test appearance on MOT17 with a real model whose licence allows it (`osnet_x0_25.onnx`, MIT)
 5. [x] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison plugged in, and on Linux
 7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
-8. [ ] Benchmark and push to #1 on **MOT20**, **DanceTrack `val`**, and **SportsMOT `val`** (motion-only, `CameraMotion`, and `osnet_x0_25` ReID)
+8. [x] Benchmark and push to #1 on **MOT20 `half-val`** (`71.53`), **DanceTrack `val`** (`56.45`), and **SportsMOT `val`** (`80.93`) with YOLOX-X detections (confirm on unseen test splits before public `#1` claims)
 
 ### Benchmark & publication protocol (agreed)
 

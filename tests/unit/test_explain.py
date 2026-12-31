@@ -26,10 +26,18 @@ def test_every_value_is_shown() -> None:
         "strong_per_tenfold",
         "new_track_per_tenfold",
         "replay_gaps",
+        "noise_by_score",
+        "noise_score_scale",
+        "noise_score_floor",
+        "freeze_lost_size",
         "edge_margin",
         "edge_unseen_s",
         "fade_s",
         "fade_to",
+        "reentry_unseen_s",
+        "reentry_margin",
+        "reentry_min_pan",
+        "reentry_pan_tau_s",
         "min_similarity_per_tenfold",
         "prefer",
     }
@@ -42,7 +50,7 @@ def test_every_value_is_shown() -> None:
         "same_class            True",
         "stages[0]",
         "stages[1]",
-        "tracks                tentative, confirmed, lost",
+        "tracks                tentative, confirmed, lost, reentry",
         "similarity            IoU(buffer=0.0)",
         "time                  timestamp on every call",
         "invalid               raise",
@@ -183,9 +191,9 @@ def test_reid_shows_the_appearance_section_and_its_stage() -> None:
     assert "by_score" in text
     assert "keep                  0.9" in text
     assert "(you; tracky has no appearance)" in text
-    assert "stages[4]" in text
+    assert "stages[5]" in text
     assert "Appearance()" in text
-    assert "(you; tracky has no stages[4])" in text
+    assert "(you; tracky has no stages[5])" in text
 
 
 def test_long_values_keep_a_space_before_the_mark() -> None:

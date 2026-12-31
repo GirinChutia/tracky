@@ -56,7 +56,7 @@ FloatArray = NDArray[np.float64]
 # Detection bits.
 STRONG, WEAK = 1, 2
 # Track state bits. The position of a bit is the state's number in the output.
-TENTATIVE, CONFIRMED, LOST = 1, 2, 4
+TENTATIVE, CONFIRMED, LOST, REENTRY = 1, 2, 4, 8
 STATE_NUMBER = {TENTATIVE: 0, CONFIRMED: 1, LOST: 2}
 # Similarity terms.
 IOU, SCORE, IOU_LAST_SEEN, BBSI, APPEARANCE, HEIGHT_OVERLAP = 0, 1, 2, 3, 4, 5
@@ -151,6 +151,7 @@ class Track:
     vector: FloatArray | None = None  # the appearance memory e: unit length, or None
     last_embedded: float = 0.0  # time its memory was last set or mixed
     oriented: bool = False
+    away: bool = False  # carried out of view by a panning camera, kept for re-entry
 
     def box(self) -> FloatArray:
         """``[x1, y1, x2, y2]``."""
@@ -489,6 +490,14 @@ class ReferenceEngine:
         class_groups: Sequence[Sequence[int]] = (),
         geometry: str = "axis_aligned",
         refresh_s: float = 1.0,
+        noise_by_score: bool = False,
+        noise_score_scale: float = 2.5,
+        noise_score_floor: float = 0.25,
+        freeze_lost_size: bool = False,
+        reentry_unseen_s: float = 0.0,
+        reentry_margin: float = 0.0,
+        reentry_min_pan: float = 0.35,
+        reentry_pan_tau_s: float = 3.0,
     ) -> None:
         """Start with no tracks and no time.
 
@@ -502,13 +511,37 @@ class ReferenceEngine:
         self.strong_per_tenfold = strong_per_tenfold
         self.new_track_per_tenfold = new_track_per_tenfold
         self.motion, parameters = motion
+        self.noise_by_score = bool(noise_by_score)
+        self.noise_score_scale = float(np.float32(noise_score_scale))
+        self.noise_score_floor = float(np.float32(noise_score_floor))
+        self.freeze_lost_size = bool(freeze_lost_size)
         if self.motion == CONSTANT_VELOCITY:
+            if len(parameters) == 9:
+                # Extended native tuple: five noise values, then the score-noise
+                # settings and the lost-size freeze.
+                (
+                    by_score,
+                    score_scale,
+                    score_floor,
+                    freeze,
+                ) = parameters[5:9]
+                self.noise_by_score = bool(by_score)
+                self.noise_score_scale = float(np.float32(score_scale))
+                self.noise_score_floor = float(np.float32(score_floor))
+                self.freeze_lost_size = bool(freeze)
+                parameters = parameters[:5]
             # Standard deviations in box sizes, used as variances.
             q_pos, q_vel, r, var_pos, var_vel = (value**2 for value in parameters)
             self.q_pos, self.q_vel, self.r = q_pos, q_vel, r
             self.var_pos, self.var_vel = var_pos, var_vel
         elif self.motion == AVERAGE_VELOCITY:
             self.velocity_steps = int(parameters[0])
+        self.reentry_unseen_s = float(reentry_unseen_s)
+        self.reentry_margin = float(reentry_margin)
+        self.reentry_min_pan = float(np.float32(reentry_min_pan))
+        self.reentry_pan_tau_s = float(np.float32(reentry_pan_tau_s))
+        self.pan = 0.0
+        self.last_dt = 0.0
         self.replay_gaps = replay_gaps
         self.geometry = geometry
         self.oriented = geometry == "oriented"
@@ -753,10 +786,12 @@ class ReferenceEngine:
         # Tracks have no time before the first frame, so they have nothing to move then.
         if motion is not None:
             self.move_camera(motion)
+        dt = 0.0
         if self.time is not None:
             with np.errstate(over="ignore"):  # a huge gap is infinite in float32
                 dt = float(np.float32(time - self.time))
             self.move(dt)
+        self.last_dt = dt
         self.time = time
 
         above_weak = self.above_weak(rows, valid)
@@ -782,7 +817,7 @@ class ReferenceEngine:
                 self.remember(self.tracks[t], vector, self.score_of(rows[i]), time)
             else:
                 self.fired["weak match, memory kept"] += 1
-        self.drop_unmatched(set(matches), time)
+        self.drop_unmatched(set(matches), time, motion)
         used = set(matches.values())
         candidates = [
             i
@@ -1133,6 +1168,12 @@ class ReferenceEngine:
 
     def move(self, dt: float) -> None:
         """Predict every track and remove those that stopped being usable."""
+        if self.motion == CONSTANT_VELOCITY and self.freeze_lost_size and self.time is not None:
+            width_velocity, height_velocity = (7, 8) if self.oriented else (6, 7)
+            for track in self.tracks:
+                if track.last_seen < self.time:
+                    track.x[width_velocity] = 0.0
+                    track.x[height_velocity] = 0.0
         usable = []
         for track in self.tracks:
             with np.errstate(all="ignore"):
@@ -1178,6 +1219,19 @@ class ReferenceEngine:
             track.x[:5] += track.x[5:] * dt
         clamp_sizes_oriented(track.x)
 
+    def track_bits(self, track: Track) -> int:
+        """The state bits a track has this frame: its state, plus reentry for away lost ones."""
+        if track.state == TENTATIVE:
+            return TENTATIVE
+        if track.state == CONFIRMED:
+            return CONFIRMED
+        if track.away:
+            assert self.time is not None
+            max_unseen = self.max_unseen_for(track.class_id)
+            within = self.time - track.last_seen <= max_unseen + TIME_MARGIN
+            return REENTRY | (LOST if within else 0)
+        return LOST
+
     def match(self, rows: FloatArray, level: dict[int, int]) -> dict[int, int]:
         """Run the stages. Returns ``{track position: detection row}``.
 
@@ -1188,7 +1242,7 @@ class ReferenceEngine:
             tracks = [
                 t
                 for t, track in enumerate(self.tracks)
-                if t not in matches and track.state & state_bits
+                if t not in matches and self.track_bits(track) & state_bits
             ]
             used = set(matches.values())
             dets = [i for i in sorted(level) if i not in used and level[i] & dets_bits]
@@ -1577,6 +1631,15 @@ class ReferenceEngine:
             out[ta, db] = values[ta, db] + share
         return out
 
+    def r_scale_for_score(self, score: float) -> float:
+        """The measurement variance multiplier of a detection, from its score."""
+        if not self.noise_by_score:
+            return 1.0
+        scale = np.float32(self.noise_score_scale)
+        floor = np.float32(self.noise_score_floor)
+        value = np.float32(scale * np.float32(np.float32(1.0) - np.float32(score)))
+        return float(value if value > floor else floor)
+
     def correct(  # noqa: PLR0912
         self, track: Track, row: FloatArray, index: int, time: float
     ) -> None:
@@ -1587,15 +1650,18 @@ class ReferenceEngine:
             box = np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], dtype=np.float64)
             track.observations.insert(0, Observation(box, time, normalize_angle(angle)))
             det = row[:5]
+            r_scale = self.r_scale_for_score(float(row[5]))
             if self.motion == STATIONARY:
                 self.follow_oriented(track, 0)
             elif self.motion == AVERAGE_VELOCITY:
                 self.follow_oriented(track, self.velocity_steps)
             elif self.replay_gaps and track.misses > 0:
-                if not self.replay_gap_oriented(track, previous, track.observations[0]):
-                    self.kalman_correct_oriented(track, det)
+                if not self.replay_gap_oriented(
+                    track, previous, track.observations[0], r_scale=r_scale
+                ):
+                    self.kalman_correct_oriented(track, det, r_scale=r_scale)
             else:
-                self.kalman_correct_oriented(track, det)
+                self.kalman_correct_oriented(track, det, r_scale=r_scale)
             track.filter_at_last = (track.x.copy(), track.p.copy())
             track.misses = 0
             track.score = float(row[5])
@@ -1603,10 +1669,12 @@ class ReferenceEngine:
             track.det_index = index
             track.hits += 1
             track.last_seen = time
+            track.away = False
             if track.state == LOST or track.hits >= self.confirm_hits_for(int(row[6])):
                 track.state = CONFIRMED
             return
         track.observations.insert(0, Observation(row[:4].copy(), time))
+        r_scale = self.r_scale_for_score(float(row[4]))
         if self.motion == STATIONARY:
             track.x[:4] = centre_size(row[:4])
         elif self.motion == AVERAGE_VELOCITY:
@@ -1614,10 +1682,10 @@ class ReferenceEngine:
             track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
             track.x[4:] = average_velocity(track.observations, self.velocity_steps)
         elif self.replay_gaps and track.misses > 0:
-            if not self.replay_gap(track, previous, track.observations[0]):
-                self.kalman_correct(track, centre_size(row[:4]))
+            if not self.replay_gap(track, previous, track.observations[0], r_scale=r_scale):
+                self.kalman_correct(track, centre_size(row[:4]), r_scale=r_scale)
         else:
-            self.kalman_correct(track, centre_size(row[:4]))
+            self.kalman_correct(track, centre_size(row[:4]), r_scale=r_scale)
         track.filter_at_last = (track.x.copy(), track.p.copy())
         track.misses = 0
         track.score = float(row[4])
@@ -1625,15 +1693,18 @@ class ReferenceEngine:
         track.det_index = index
         track.hits += 1
         track.last_seen = time
+        track.away = False
         if track.state == LOST or track.hits >= self.confirm_hits_for(int(row[5])):
             track.state = CONFIRMED
 
-    def kalman_correct(self, track: Track, z: FloatArray) -> None:
+    def kalman_correct(self, track: Track, z: FloatArray, r_scale: float = 1.0) -> None:
         """Correct the filter with a measured ``[cx, cy, w, h]``."""
-        track.x, track.p = update(track.x, track.p, z, self.r * size_squared(track.x))
+        track.x, track.p = update(track.x, track.p, z, self.r * r_scale * size_squared(track.x))
         track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
 
-    def replay_gap(self, track: Track, previous: Observation, new: Observation) -> bool:
+    def replay_gap(
+        self, track: Track, previous: Observation, new: Observation, r_scale: float = 1.0
+    ) -> bool:
         """Run the filter again over a gap, along the straight line between its two ends.
 
         Returns False, with the track left as it was, if the replayed state is not finite
@@ -1656,7 +1727,7 @@ class ReferenceEngine:
         if not finite:
             track.x, track.p = before
             return False
-        self.kalman_correct(track, last)
+        self.kalman_correct(track, last, r_scale=r_scale)
         return True
 
     def follow_oriented(self, track: Track, steps: int) -> None:
@@ -1680,23 +1751,25 @@ class ReferenceEngine:
         clamp_sizes_oriented(track.x)
 
     def update_oriented_state(
-        self, track: Track, z: FloatArray, align_to: float | None = None
+        self, track: Track, z: FloatArray, align_to: float | None = None, r_scale: float = 1.0
     ) -> None:
         """Correct a five-coordinate filter with measurement ``z``."""
         if align_to is not None:
             w, h, aligned = align_oriented(align_to, z[2], z[3], z[4])
             z = np.array([z[0], z[1], w, h, aligned], dtype=np.float64)
         sw, sh = track.x[2], track.x[3]
-        r = self.r
+        r = self.r * r_scale
         variance = np.array([r * sw * sw, r * sh * sh, r * sw * sw, r * sh * sh, r])
         track.x, track.p = update_5(track.x, track.p, z, variance)
         track.x[2:4] = np.maximum(track.x[2:4], MIN_SIZE)
 
-    def kalman_correct_oriented(self, track: Track, z: FloatArray) -> None:
+    def kalman_correct_oriented(self, track: Track, z: FloatArray, r_scale: float = 1.0) -> None:
         """Correct an oriented filter with detection ``[cx, cy, w, h, angle]``."""
-        self.update_oriented_state(track, z, align_to=float(track.x[4]))
+        self.update_oriented_state(track, z, align_to=float(track.x[4]), r_scale=r_scale)
 
-    def replay_gap_oriented(self, track: Track, previous: Observation, new: Observation) -> bool:
+    def replay_gap_oriented(
+        self, track: Track, previous: Observation, new: Observation, r_scale: float = 1.0
+    ) -> bool:
         """Oriented replay over a gap, along the straight line between its two ends."""
         before = (track.x.copy(), track.p.copy())
         target = float(track.x[4])
@@ -1724,20 +1797,89 @@ class ReferenceEngine:
             track.x, track.p = before
             return False
         self.kalman_correct_oriented(
-            track, np.array([last[0], last[1], last[2], last[3], new.angle])
+            track,
+            np.array([last[0], last[1], last[2], last[3], new.angle]),
+            r_scale=r_scale,
         )
         return True
 
-    def drop_unmatched(self, matched: set[int], time: float) -> None:
+    def estimate_pan(self, camera: FloatArray | None, matched: set[int]) -> float:
+        """Update and return the smoothed camera pan speed, in box heights per second."""
+        dt = np.float32(self.last_dt)
+        if camera is not None:
+            heights = [
+                np.float32(track.x[3])
+                for t, track in enumerate(self.tracks)
+                if t in matched and track.x[3] > 0.0
+            ]
+            if dt > np.float32(0.0) and heights:
+                heights.sort()
+                median = heights[len(heights) // 2]
+                tx = np.float32(camera[0, 2])
+                ty = np.float32(camera[1, 2])
+                speed = np.float32(np.float32(np.hypot(tx, ty)) / np.float32(median * dt))
+            else:
+                speed = np.float32(0.0)
+        else:
+            vx_index, vy_index = (5, 6) if self.oriented else (4, 5)
+            vx = [
+                np.float32(np.float32(track.x[vx_index]) / np.float32(track.x[3]))
+                for t, track in enumerate(self.tracks)
+                if t in matched and track.hits > 1
+            ]
+            vy = [
+                np.float32(np.float32(track.x[vy_index]) / np.float32(track.x[3]))
+                for t, track in enumerate(self.tracks)
+                if t in matched and track.hits > 1
+            ]
+            if len(vx) < 3:
+                speed = np.float32(0.0)
+            else:
+                vx.sort()
+                vy.sort()
+                speed = np.float32(np.hypot(vx[len(vx) // 2], vy[len(vy) // 2]))
+        clamped = np.float32(min(dt, np.float32(1.0)))
+        f = np.float32(np.exp(np.float32(-clamped) / np.float32(self.reentry_pan_tau_s)))
+        self.pan = float(
+            np.float32(f * np.float32(self.pan) + np.float32(np.float32(1.0) - f) * speed)
+        )
+        return self.pan
+
+    def outside_border(self, track: Track) -> bool:
+        """Whether the track's box crosses the re-entry border."""
+        assert self.image_size is not None
+        width, height = self.image_size
+        if self.oriented:
+            x1, y1, x2, y2 = (float(v) for v in oriented_aabb(track.box5()))
+        else:
+            x1, y1, x2, y2 = (float(v) for v in track.box())
+        side, top = self.reentry_margin * width, self.reentry_margin * height
+        return bool(x1 < side or x2 > width - side or y1 < top or y2 > height - top)
+
+    def drop_unmatched(
+        self, matched: set[int], time: float, camera: FloatArray | None = None
+    ) -> None:
         """Remove or mark as lost the tracks at positions not in ``matched``."""
+        reentry_active = self.reentry_unseen_s > 0.0 and self.image_size is not None
+        if reentry_active:
+            self.estimate_pan(camera, matched)
         kept = []
         for t, track in enumerate(self.tracks):
-            if t not in matched:
+            if t in matched:
+                track.away = False
+            else:
                 if track.state == TENTATIVE:
                     continue
                 track.state = LOST
                 track.det_index = -1
                 track.misses += 1
+                if (
+                    reentry_active
+                    and not track.away
+                    and self.pan >= self.reentry_min_pan
+                    and self.outside_border(track)
+                ):
+                    track.away = True
                 limit = self.unseen_limit(track)
                 if limit == 0:
                     continue
@@ -1748,6 +1890,8 @@ class ReferenceEngine:
 
     def unseen_limit(self, track: Track) -> float:
         """How long this lost track may stay unseen, in seconds."""
+        if track.away:
+            return self.reentry_unseen_s
         if self.edge_margin > 0 and self.near_edge(track):
             return self.edge_unseen_for(track.class_id)
         return self.max_unseen_for(track.class_id)
@@ -1886,6 +2030,8 @@ class ReferenceEngine:
         self.time = None
         self.kept = None
         self.dim = None
+        self.pan = 0.0
+        self.last_dt = 0.0
 
     def stats(self) -> tuple[int, int, int, int, int, int, int, int, int]:
         """Frames, skipped, invalid, ignored, started, evicted, refused, embedder calls.

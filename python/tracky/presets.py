@@ -477,6 +477,10 @@ def tracky(
     new_track_max_iou: float = 0.5,
     fade_s: float = 0.0,
     fade_to: float = 0.5,
+    reentry_unseen_s: float = 8.0,
+    reentry_margin: float = 0.0,
+    reentry_min_pan: float = 0.35,
+    reentry_pan_tau_s: float = 3.0,
     same_class: bool = True,
     appearance: bool = False,
     appearance_distance: float = 0.25,
@@ -489,18 +493,21 @@ def tracky(
 ) -> Config:
     """tracky: our own preset, chosen by our benchmarks. Not a published method.
 
-    Four matching stages on ``IoU() * HeightOverlap()``, with constant-velocity motion:
-    confirmed and lost tracks first on strong detections, then confirmed tracks on weak
-    ones, then tentative tracks on strong ones, and finally a rescue stage on enlarged
-    boxes for tentative and confirmed tracks. New tracks are suppressed on top of live
-    tracks, and lost tracks are kept 1.5 seconds. The stage layout and these values are
-    ours. Optional fading of lost tracks and appearance-only re-identification remain
-    available.
+    S2: four matching stages on ``IoU() * HeightOverlap()`` with constant-velocity
+    motion, then a border re-entry stage when ``reentry_unseen_s`` is above 0. Confirmed
+    and lost tracks match strong detections first, then confirmed tracks match weak
+    ones, then tentative tracks match strong ones, and a rescue stage matches tentative
+    and confirmed tracks on enlarged boxes. Lost tracks that leave at an image border
+    while the camera pans are kept for ``reentry_unseen_s`` seconds and matched on their
+    last-seen box. New tracks are suppressed on top of live tracks, and lost tracks are
+    kept 1.5 seconds otherwise. Measurement variance scales with the detection's score,
+    and lost boxes stop resizing. The stage layout and these values are ours. Optional
+    fading of lost tracks and appearance-only re-identification remain available.
 
     The design and evidence are in ``docs/decisions/0010-tracky-preset-v2.md``, which
     replaces decision 0006. Sources: BYTE's weak stage, Hybrid-SORT's height overlap,
-    TrackTrack's start suppression and tentative-last staging, and C-BIoU's enlarged
-    rescue boxes.
+    TrackTrack's start suppression and tentative-last staging, C-BIoU's enlarged rescue
+    boxes, and NSA Kalman (GIAOTracker) for score-scaled measurement noise.
 
     Args:
         strong_score: a detection above this score is strong, 0 to 1. From BoT-SORT.
@@ -526,6 +533,15 @@ def tracky(
             from decision 0006.
         fade_to: the lowest factor of fading, 0 to 1. Only with ``fade_s`` above 0;
             otherwise it must be left at its default.
+        reentry_unseen_s: seconds a lost track carried out of view by a panning camera
+            is kept for border re-entry, finite and at least 0. 0 removes the re-entry
+            stage. Needs ``image_size`` in `Tracker` to act. Ours.
+        reentry_margin: border width for border re-entry, a fraction of the image, at
+            least 0 and below 0.5. Ours.
+        reentry_min_pan: camera pan speed above which a border loss is kept for
+            re-entry, in box heights per second, finite and at least 0. Ours.
+        reentry_pan_tau_s: time constant of the pan speed smoothing, in seconds, finite
+            and above 0. Ours.
         same_class: only match detections of the track's class. Ours.
         appearance: prefer pairs with similar embeddings in the first and tentative
             stages, and take ``embeddings`` in ``update``. As in ``botsort``.
@@ -560,6 +576,10 @@ def tracky(
     fade = _number("fade_s", fade_s, 0.0)
     fade_floor = _number("fade_to", fade_to, 0.0, 1.0)
     _check_fading_options(tracky, fade, fade_floor)
+    reentry = _number("reentry_unseen_s", reentry_unseen_s, 0.0)
+    reentry_edge = _number("reentry_margin", reentry_margin, 0.0, 0.5, below_high=True)
+    reentry_pan = _number("reentry_min_pan", reentry_min_pan, 0.0)
+    reentry_tau = _number("reentry_pan_tau_s", reentry_pan_tau_s, 0.0, above_low=True)
     _instance("appearance", appearance, bool)
     _instance("reid", reid, bool)
     reid_minimum = _number("reid_min_similarity", reid_min_similarity, 0.0, 1.0, below_high=True)
@@ -617,6 +637,15 @@ def tracky(
                 min_similarity=min_iou,
             )
         )
+    if reentry > 0:
+        stages.append(
+            Match(
+                dets="strong",
+                tracks=("reentry",),
+                similarity=IoU(buffer=0.3, track_box="last_seen") * HeightOverlap(),
+                min_similarity=0.05,
+            )
+        )
     if reid:
         stages.append(
             Match(
@@ -629,13 +658,23 @@ def tracky(
     return Config(
         scores=ScoreLevels(strong=strong, weak=weak, new_track=new_track),
         stages=stages,
-        motion=ConstantVelocity(),
+        motion=ConstantVelocity(
+            position_noise=0.25,
+            noise_by_score=True,
+            noise_score_scale=2.5,
+            noise_score_floor=0.25,
+            freeze_lost_size=True,
+        ),
         lifecycle=Lifecycle(
             confirm_hits=confirm_hits,
             max_unseen_s=max_unseen_s,
             new_track_max_iou=max_iou,
             fade_s=fade,
             fade_to=fade_floor,
+            reentry_unseen_s=reentry,
+            reentry_margin=reentry_edge,
+            reentry_min_pan=reentry_pan,
+            reentry_pan_tau_s=reentry_tau,
         ),
         same_class=same_class,
         appearance=(

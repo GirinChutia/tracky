@@ -22,6 +22,8 @@ pub mod states {
     pub const CONFIRMED: u8 = 2;
     /// Confirmed and unmatched in the previous frame.
     pub const LOST: u8 = 4;
+    /// Lost at an image border while the camera was panning, kept for re-entry.
+    pub const REENTRY: u8 = 8;
 }
 
 /// Largest motion noise and `IoU` buffer. Far beyond any use, and small enough
@@ -205,6 +207,14 @@ pub struct ConstantVelocity {
     /// A track matched after missed frames first runs its filter again through
     /// them, on a straight path to the new detection.
     pub replay_gaps: bool,
+    /// Scale the measurement variance of each match by its detection's score.
+    pub noise_by_score: bool,
+    /// Multiplier of `1 - score` in the measurement variance, above 0 and finite.
+    pub noise_score_scale: f32,
+    /// Lowest factor of the measurement variance, above 0 and finite.
+    pub noise_score_floor: f32,
+    /// Stop the width and height velocities of tracks missed on the previous frame.
+    pub freeze_lost_size: bool,
 }
 
 /// One match stage.
@@ -331,6 +341,17 @@ pub struct Lifecycle {
     pub fade_s: f64,
     /// The lowest factor of fading, 0 to 1.
     pub fade_to: f32,
+    /// Seconds a lost track carried out of view by the camera stays unseen.
+    /// Finite and 0 or more; 0 turns border re-entry off.
+    pub reentry_unseen_s: f64,
+    /// Fraction of the image width and height that counts as the border,
+    /// in `[0, 0.5)`.
+    pub reentry_margin: f64,
+    /// Camera pan speed above which a border loss becomes a re-entry, in box
+    /// heights per second. Finite and 0 or more.
+    pub reentry_min_pan: f32,
+    /// Time constant of the pan speed EMA, in seconds. Above 0 and finite.
+    pub reentry_pan_tau_s: f32,
 }
 
 /// A checked [`Spec`] with everything resolved that does not depend on a frame.
@@ -366,6 +387,16 @@ pub struct Plan {
     pub(crate) track_aware: bool,
     /// Whether any stage has a custom similarity factor.
     pub(crate) custom: bool,
+    /// Whether matched detections scale their measurement variance by score.
+    pub(crate) noise_by_score: bool,
+    /// Multiplier of `1 - score` when `noise_by_score`.
+    pub(crate) noise_score_scale: f32,
+    /// Lowest factor of the measurement variance when `noise_by_score`.
+    pub(crate) noise_score_floor: f32,
+    /// Whether width and height velocities freeze while a track is lost.
+    pub(crate) freeze_lost_size: bool,
+    /// Border re-entry, if enabled with a known image size.
+    pub(crate) reentry: Option<Reentry>,
 }
 
 /// The checked overrides of each class, sorted by class ID.
@@ -484,6 +515,30 @@ pub(crate) enum CompiledMotion {
     Stationary,
 }
 
+/// Border re-entry, resolved for an image of a known size.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reentry {
+    width: f64,
+    height: f64,
+    margin: f64,
+    /// Seconds a track flagged away stays unseen.
+    pub(crate) unseen_s: f64,
+    /// Lowest pan speed, in box heights per second, that marks a border loss.
+    pub(crate) min_pan: f32,
+    /// Time constant of the pan speed EMA, in seconds.
+    pub(crate) tau_s: f32,
+}
+
+impl Reentry {
+    /// Whether the box `[x1, y1, x2, y2]` crosses the outer border of the image.
+    pub(crate) fn outside(&self, bbox: [f32; 4]) -> bool {
+        let [x1, y1, x2, y2] = bbox.map(f64::from);
+        let side = self.margin * self.width;
+        let top = self.margin * self.height;
+        x1 < side || x2 > self.width - side || y1 < top || y2 > self.height - top
+    }
+}
+
 /// The part of the image where lost tracks have their own time limit.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Edge {
@@ -593,6 +648,28 @@ impl Plan {
             return Err(Error::NewTrackOrder { new_track, strong });
         }
 
+        let (noise_by_score, noise_score_scale, noise_score_floor, freeze_lost_size) =
+            match spec.motion {
+                Motion::ConstantVelocity(m) => {
+                    if !(m.noise_score_scale.is_finite() && m.noise_score_scale > 0.0) {
+                        return Err(Error::NoiseScoreScale {
+                            value: m.noise_score_scale,
+                        });
+                    }
+                    if !(m.noise_score_floor.is_finite() && m.noise_score_floor > 0.0) {
+                        return Err(Error::NoiseScoreFloor {
+                            value: m.noise_score_floor,
+                        });
+                    }
+                    (
+                        m.noise_by_score,
+                        m.noise_score_scale,
+                        m.noise_score_floor,
+                        m.freeze_lost_size,
+                    )
+                }
+                Motion::AverageVelocity { .. } | Motion::Stationary => (false, 2.5, 0.25, false),
+            };
         let (motion, noise, replay) = compile_motion(spec.motion)?;
 
         if spec.stages.is_empty() {
@@ -632,6 +709,27 @@ impl Plan {
             });
         }
         let edge = compile_edge(life, spec.image_size)?;
+        if !(life.reentry_unseen_s.is_finite() && life.reentry_unseen_s >= 0.0) {
+            return Err(Error::ReentryUnseen {
+                value: life.reentry_unseen_s,
+            });
+        }
+        if !(life.reentry_margin.is_finite() && (0.0..0.5).contains(&life.reentry_margin)) {
+            return Err(Error::ReentryMargin {
+                value: life.reentry_margin,
+            });
+        }
+        if !(life.reentry_min_pan.is_finite() && life.reentry_min_pan >= 0.0) {
+            return Err(Error::ReentryMinPan {
+                value: life.reentry_min_pan,
+            });
+        }
+        if !(life.reentry_pan_tau_s.is_finite() && life.reentry_pan_tau_s > 0.0) {
+            return Err(Error::ReentryPanTau {
+                value: life.reentry_pan_tau_s,
+            });
+        }
+        let reentry = compile_reentry(life, spec.image_size);
         let global_fade = compile_fade(life)?;
         let (per_class, fade) = compile_overrides(spec, global_fade, scores_scaled)?;
         let class_groups = compile_class_groups(spec)?;
@@ -706,6 +804,11 @@ impl Plan {
             class_groups,
             track_aware,
             custom,
+            noise_by_score,
+            noise_score_scale,
+            noise_score_floor,
+            freeze_lost_size,
+            reentry,
         })
     }
 
@@ -1002,6 +1105,22 @@ fn compile_edge(life: Lifecycle, image_size: Option<(f64, f64)>) -> Result<Optio
     }))
 }
 
+/// Border re-entry, or none when it is off or the image size is unknown.
+fn compile_reentry(life: Lifecycle, image_size: Option<(f64, f64)>) -> Option<Reentry> {
+    if life.reentry_unseen_s <= 0.0 {
+        return None;
+    }
+    let (width, height) = image_size?;
+    Some(Reentry {
+        width,
+        height,
+        margin: life.reentry_margin,
+        unseen_s: life.reentry_unseen_s,
+        min_pan: life.reentry_min_pan,
+        tau_s: life.reentry_pan_tau_s,
+    })
+}
+
 /// The fading of lost tracks, checked, or none when `fade_s` is 0.
 fn compile_fade(life: Lifecycle) -> Result<Option<Fade>, Error> {
     if !(life.fade_s.is_finite() && life.fade_s >= 0.0) {
@@ -1071,7 +1190,7 @@ fn compile(stage: usize, s: &Stage) -> Result<CompiledStage, Error> {
             bits: s.dets,
         });
     }
-    let all_states = states::TENTATIVE | states::CONFIRMED | states::LOST;
+    let all_states = states::TENTATIVE | states::CONFIRMED | states::LOST | states::REENTRY;
     if s.tracks == 0 || s.tracks & !all_states != 0 {
         return Err(Error::StageTracks {
             stage,

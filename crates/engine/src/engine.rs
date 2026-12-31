@@ -136,6 +136,14 @@ pub struct Engine {
     /// It is kept for the next tracked frame, which starts from where these ended.
     kept: Option<Affine>,
     stats: Stats,
+    /// Smoothed camera pan speed, in box heights per second.
+    pan: f32,
+    /// Time since the previous tracked frame, in seconds.
+    last_dt: f32,
+    /// Scratch buffers of the pan speed estimate, reused every frame.
+    pan_vx: Vec<f32>,
+    pan_vy: Vec<f32>,
+    pan_h: Vec<f32>,
     dets: Detections,
     matcher: Matcher,
     /// Predicted box of each track.
@@ -347,6 +355,11 @@ impl Engine {
             time: None,
             kept: None,
             stats: Stats::default(),
+            pan: 0.0,
+            last_dt: 0.0,
+            pan_vx: Vec::new(),
+            pan_vy: Vec::new(),
+            pan_h: Vec::new(),
             dets: Detections::default(),
             matcher: Matcher::default(),
             boxes: Boxes::default(),
@@ -410,11 +423,17 @@ impl Engine {
         }
         let old_depth = self.plan.history;
         let new_depth = plan.history;
+        // A last-seen stage can turn on while tracking: existing tracks seed their
+        // history from their current state. Other history grows still need the old
+        // observations to be stored.
+        let can_seed = old_depth == 0 && plan.last_seen;
         if new_depth > old_depth
             && !self.tracks.is_empty()
-            && (old_depth == 0
-                || (0..self.tracks.len())
-                    .any(|row| self.tracks.observations(row) as usize > old_depth))
+            && (if old_depth == 0 {
+                !can_seed
+            } else {
+                (0..self.tracks.len()).any(|row| self.tracks.observations(row) as usize > old_depth)
+            })
         {
             return Err(Error::NeedsNewTracker {
                 field: "Plan.history",
@@ -424,6 +443,10 @@ impl Engine {
 
         self.tracks
             .reconfigure(plan.lifecycle.max_tracks, plan.history, plan.replay);
+        if plan.reentry.is_none() {
+            self.tracks.clear_away();
+            self.pan = 0.0;
+        }
         self.plan = plan;
         self.options = options;
         self.clear_scratch();
@@ -448,12 +471,20 @@ impl Engine {
         self.stats
     }
 
+    /// Smoothed camera pan speed, in box heights per second.
+    #[must_use]
+    pub fn pan(&self) -> f32 {
+        self.pan
+    }
+
     /// Remove all tracks and forget the time and the camera, for a new video. Ids and
     /// stats continue.
     pub fn reset(&mut self) {
         self.tracks.clear();
         self.time = None;
         self.kept = None;
+        self.pan = 0.0;
+        self.last_dt = 0.0;
     }
 
     /// Append the live engine and tracks to `writer`. Scratch buffers are not saved.
@@ -487,6 +518,7 @@ impl Engine {
             writer.u64(value);
         }
         self.tracks.encode_state(writer);
+        writer.f32(self.pan);
     }
 
     /// Replace the live engine and tracks with those read from `reader`, checking them
@@ -541,11 +573,19 @@ impl Engine {
             self.plan.memory.is_some(),
             self.plan.geometry == Geometry::Oriented,
         )?;
+        let pan = reader.finite_f32()?;
+        if pan < 0.0 {
+            return Err(StateError::new(
+                "invalid state: pan speed must be 0 or more",
+            ));
+        }
 
         self.time = time;
         self.kept = kept;
         self.stats = stats;
         self.tracks = tracks;
+        self.pan = pan;
+        self.last_dt = 0.0;
         self.clear_scratch();
         Ok(())
     }
@@ -841,9 +881,14 @@ impl Engine {
         self.split_detections();
     }
 
-    fn finish(&mut self, time: f64, custom: Option<&mut dyn CustomFactor>) -> Result<(), Error> {
+    fn finish(
+        &mut self,
+        time: f64,
+        camera: Option<Affine>,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<(), Error> {
         self.match_stages(time, custom)?;
-        self.apply_matches(time);
+        self.apply_matches(time, camera);
         self.remove_unseen(time);
         self.start_tracks(time);
         self.write_output(time);
@@ -857,7 +902,7 @@ impl Engine {
         custom: Option<&mut dyn CustomFactor>,
     ) -> Result<(), Error> {
         self.begin(time, camera);
-        self.finish(time, custom)
+        self.finish(time, camera, custom)
     }
 
     fn step_with_embedder(
@@ -868,7 +913,7 @@ impl Engine {
     ) -> Result<(), Error> {
         self.begin(time, camera);
         self.embed_selected(time, embedder)?;
-        self.finish(time, None)
+        self.finish(time, camera, None)
     }
 
     /// Select the detections that need an embedding and call `embedder` for them once,
@@ -1064,6 +1109,10 @@ impl Engine {
         if let Some(previous) = self.time {
             // An enormous gap must not become infinite.
             let dt = ((time - previous) as f32).min(f32::MAX);
+            self.last_dt = dt;
+            if self.plan.freeze_lost_size && matches!(self.plan.motion, CompiledMotion::Kalman) {
+                self.tracks.freeze_unseen_sizes(previous);
+            }
             match self.plan.motion {
                 CompiledMotion::Kalman => self.tracks.predict(dt, self.plan.noise),
                 CompiledMotion::Average { .. } => self.tracks.advance(dt),
@@ -1242,6 +1291,21 @@ impl Engine {
         self.track_bits.clear();
         self.track_bits
             .extend(self.tracks.state().iter().map(|&s| 1 << s as u8));
+        if self.tracks.away().iter().any(|&away| away != 0) {
+            let per_class = self.plan.per_class.is_some();
+            for row in 0..self.tracks.len() {
+                if self.tracks.away()[row] == 0 || self.tracks.state()[row] != TrackState::Lost {
+                    continue;
+                }
+                let max_unseen = if per_class {
+                    self.plan.max_unseen_for(self.tracks.class_id()[row])
+                } else {
+                    self.plan.lifecycle.max_unseen_s
+                };
+                let within = time - self.tracks.last_seen()[row] <= max_unseen + TIME_MARGIN;
+                self.track_bits[row] = states::REENTRY | if within { states::LOST } else { 0 };
+            }
+        }
         self.rows.clear();
         self.cols.clear();
 
@@ -1311,7 +1375,10 @@ impl Engine {
     }
 
     /// Correct the matched tracks and move every track to its new state.
-    fn apply_matches(&mut self, time: f64) {
+    fn apply_matches(&mut self, time: f64, camera: Option<Affine>) {
+        if matches!(self.plan.motion, CompiledMotion::Kalman) {
+            self.fill_r_scale();
+        }
         match self.plan.geometry {
             Geometry::AxisAligned => {
                 let dets = self.dets.boxes.as_ref();
@@ -1322,7 +1389,6 @@ impl Engine {
                         .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
                 }
                 if matches!(self.plan.motion, CompiledMotion::Kalman) {
-                    self.r_scale.resize(self.rows.len(), 1.0);
                     self.tracks.correct(
                         &self.rows,
                         dets,
@@ -1340,7 +1406,6 @@ impl Engine {
                         .rewind(&self.rows, dets, &self.cols, time, self.plan.noise);
                 }
                 if matches!(self.plan.motion, CompiledMotion::Kalman) {
-                    self.r_scale.resize(self.rows.len(), 1.0);
                     self.tracks.correct_oriented(
                         &self.rows,
                         dets,
@@ -1391,6 +1456,104 @@ impl Engine {
             self.tracks.state_mut()[row] = state;
         }
         self.tracks.remember();
+        self.update_reentry(time, camera);
+    }
+
+    /// Fill `r_scale` for this frame's matches: 1.0, or scaled by each detection's
+    /// score when the plan asks for it.
+    fn fill_r_scale(&mut self) {
+        if !self.plan.noise_by_score {
+            self.r_scale.resize(self.rows.len(), 1.0);
+            return;
+        }
+        let scale = self.plan.noise_score_scale;
+        let floor = self.plan.noise_score_floor;
+        self.r_scale.clear();
+        for &col in &self.cols {
+            let score = self.dets.score[col as usize];
+            self.r_scale.push((scale * (1.0 - score)).max(floor));
+        }
+    }
+
+    /// Update the camera pan speed and flag lost border tracks as away.
+    #[allow(clippy::too_many_lines)] // The camera and box-only paths are read side by side.
+    fn update_reentry(&mut self, _time: f64, camera: Option<Affine>) {
+        let Some(reentry) = self.plan.reentry else {
+            return;
+        };
+        let dt = self.last_dt;
+        let speed = if let Some(camera) = camera {
+            self.pan_h.clear();
+            for row in 0..self.tracks.len() {
+                if self.tracks.det_index()[row] >= 0 {
+                    let height = self.tracks.h().pos[row];
+                    if height > 0.0 {
+                        self.pan_h.push(height);
+                    }
+                }
+            }
+            if dt > 0.0 && !self.pan_h.is_empty() {
+                let median = upper_median(&mut self.pan_h);
+                let tx = camera.tx as f32;
+                let ty = camera.ty as f32;
+                tx.hypot(ty) / (median * dt)
+            } else {
+                0.0
+            }
+        } else {
+            self.pan_vx.clear();
+            self.pan_vy.clear();
+            for row in 0..self.tracks.len() {
+                if self.tracks.det_index()[row] >= 0 && self.tracks.hits()[row] > 1 {
+                    let height = self.tracks.h().pos[row];
+                    self.pan_vx.push(self.tracks.cx().vel[row] / height);
+                    self.pan_vy.push(self.tracks.cy().vel[row] / height);
+                }
+            }
+            if self.pan_vx.len() < 3 {
+                0.0
+            } else {
+                let vx = upper_median(&mut self.pan_vx);
+                let vy = upper_median(&mut self.pan_vy);
+                vx.hypot(vy)
+            }
+        };
+        let dt = dt.min(1.0);
+        let f = (-dt / reentry.tau_s).exp();
+        self.pan = f * self.pan + (1.0 - f) * speed;
+        let pan = self.pan;
+        let oriented = self.plan.geometry == Geometry::Oriented;
+        for row in 0..self.tracks.len() {
+            if self.tracks.det_index()[row] >= 0 {
+                self.tracks.away_mut()[row] = 0;
+                continue;
+            }
+            if self.tracks.state()[row] != TrackState::Lost
+                || self.tracks.away()[row] != 0
+                || pan < reentry.min_pan
+            {
+                continue;
+            }
+            let cx = self.tracks.cx().pos[row];
+            let cy = self.tracks.cy().pos[row];
+            let w = self.tracks.w().pos[row];
+            let h = self.tracks.h().pos[row];
+            let bbox = if oriented {
+                let angle = normalize_angle(
+                    self.tracks
+                        .angle()
+                        .expect("oriented tracks have an angle")
+                        .pos[row],
+                );
+                let [hx, hy] = aabb_half_extents(w, h, angle);
+                [cx - hx, cy - hy, cx + hx, cy + hy]
+            } else {
+                [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h]
+            };
+            if reentry.outside(bbox) {
+                self.tracks.away_mut()[row] = 1;
+            }
+        }
     }
 
     /// Mix the embeddings of this frame's strong matches into the memories of their
@@ -1428,15 +1591,22 @@ impl Engine {
 
     /// Remove unmatched tentative tracks and tracks unseen for too long.
     fn remove_unseen(&mut self, time: f64) {
+        let reentry_unseen = self.plan.reentry.map_or(0.0, |reentry| reentry.unseen_s);
         if self.plan.per_class.is_none() {
             let max_unseen = self.plan.lifecycle.max_unseen_s;
             let edge = self.plan.edge;
             self.tracks.retain(|t, row| {
                 t.det_index()[row] >= 0
                     || (t.state()[row] == TrackState::Lost && {
-                        let max = match edge {
-                            Some(edge) if edge.near(t.observation(row, 0).bbox) => edge.unseen_s,
-                            _ => max_unseen,
+                        let max = if t.away()[row] != 0 {
+                            reentry_unseen
+                        } else {
+                            match edge {
+                                Some(edge) if edge.near(t.observation(row, 0).bbox) => {
+                                    edge.unseen_s
+                                }
+                                _ => max_unseen,
+                            }
                         };
                         max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
                     })
@@ -1448,11 +1618,15 @@ impl Engine {
             t.det_index()[row] >= 0
                 || (t.state()[row] == TrackState::Lost && {
                     let class = t.class_id()[row];
-                    let max = match plan.edge {
-                        Some(edge) if edge.near(t.observation(row, 0).bbox) => {
-                            plan.edge_unseen_for(class)
+                    let max = if t.away()[row] != 0 {
+                        reentry_unseen
+                    } else {
+                        match plan.edge {
+                            Some(edge) if edge.near(t.observation(row, 0).bbox) => {
+                                plan.edge_unseen_for(class)
+                            }
+                            _ => plan.max_unseen_for(class),
                         }
-                        _ => plan.max_unseen_for(class),
                     };
                     max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
                 })
@@ -1693,6 +1867,12 @@ impl Engine {
         out.unseen_s
             .extend(shown.map(|i| (time - t.last_seen()[i]) as f32));
     }
+}
+
+/// The upper middle value of `values`, which is reordered.
+fn upper_median(values: &mut [f32]) -> f32 {
+    let middle = values.len() / 2;
+    *values.select_nth_unstable_by(middle, f32::total_cmp).1
 }
 
 /// Intersection over union of two boxes, 0 when they do not overlap.

@@ -39,7 +39,7 @@ Include = Sequence[Literal["tentative", "lost"]]
 
 _FLOAT32 = np.dtype(np.float32)
 _DETECTION_BITS = {"strong": 1, "weak": 2, "any": 3}
-_STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4}
+_STATE_BITS = {"tentative": 1, "confirmed": 2, "lost": 4, "reentry": 8}
 _TERM_KINDS = {"IoU": 0, "Score": 1, "BBSI": 3, "Appearance": 4, "HeightOverlap": 5}
 _LAST_SEEN_IOU = 2
 _CUSTOM_TERM = 6
@@ -64,7 +64,9 @@ class Tracker:
             that frame.
         include: states returned besides confirmed: ``"tentative"``, ``"lost"``.
         image_size: ``(width, height)`` of the frames in pixels, both above 0. Needed
-            if the config's ``edge_margin`` is above 0, as in ``"sfsort"``.
+            if the config's ``edge_margin`` is above 0, as in ``"sfsort"``. Border
+            re-entry (``reentry_unseen_s`` above 0, as in ``"tracky"``) stays off
+            without it rather than raising.
         **options: the preset's keyword arguments, only with a preset name. See
             `tracky.presets`.
 
@@ -139,6 +141,10 @@ class Tracker:
         new_track_max_iou: float = 0.5,
         fade_s: float = 0.0,
         fade_to: float = 0.5,
+        reentry_unseen_s: float = 8.0,
+        reentry_margin: float = 0.0,
+        reentry_min_pan: float = 0.35,
+        reentry_pan_tau_s: float = 3.0,
         same_class: bool = True,
         appearance: bool = False,
         appearance_distance: float = 0.25,
@@ -628,7 +634,10 @@ class Tracker:
         }
         if self._image_size is not None:
             options["image_size"] = ", ".join(map(repr, self._image_size))
-        return explain(self._config, self._preset, options)
+        text = explain(self._config, self._preset, options)
+        if self._config.lifecycle.reentry_unseen_s > 0 and self._image_size is None:
+            text += "\n\nborder re-entry: off (pass image_size to enable)"
+        return text
 
     def reconfigure(  # noqa: PLR0912, PLR0915
         self,
@@ -842,6 +851,10 @@ def _motion(config: Config) -> tuple[int, list[float]]:
             motion.detection_noise,
             motion.start_position_noise,
             motion.start_velocity_noise,
+            float(motion.noise_by_score),
+            motion.noise_score_scale,
+            motion.noise_score_floor,
+            float(motion.freeze_lost_size),
         ]
     if isinstance(motion, AverageVelocity):
         return 1, [float(motion.steps)]
@@ -932,6 +945,10 @@ def _engine_arguments(
         "edge_unseen_s": config.lifecycle.edge_unseen_s,
         "fade_s": config.lifecycle.fade_s,
         "fade_to": config.lifecycle.fade_to,
+        "reentry_unseen_s": config.lifecycle.reentry_unseen_s,
+        "reentry_margin": config.lifecycle.reentry_margin,
+        "reentry_min_pan": config.lifecycle.reentry_min_pan,
+        "reentry_pan_tau_s": config.lifecycle.reentry_pan_tau_s,
         "image_size": image_size,
         "appearance": (
             (config.appearance.keep, config.appearance.by_score, config.appearance.refresh_s)

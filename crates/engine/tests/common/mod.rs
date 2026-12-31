@@ -36,6 +36,10 @@ pub const KALMAN: ConstantVelocity = ConstantVelocity {
     start_position_noise: 0.05,
     start_velocity_noise: 1.0,
     replay_gaps: false,
+    noise_by_score: false,
+    noise_score_scale: 2.5,
+    noise_score_floor: 0.25,
+    freeze_lost_size: false,
 };
 
 /// The `ByteTrack` preset.
@@ -60,6 +64,10 @@ pub fn spec() -> Spec {
             edge_unseen_s: 1.0,
             fade_s: 0.0,
             fade_to: 0.5,
+            reentry_unseen_s: 0.0,
+            reentry_margin: 0.0,
+            reentry_min_pan: 0.35,
+            reentry_pan_tau_s: 3.0,
         },
         same_class: true,
         image_size: None,
@@ -137,6 +145,7 @@ pub fn snapshot(engine: &Engine) -> Vec<u64> {
             t.start_time()[row].to_bits(),
             t.last_seen()[row].to_bits(),
             t.last_embedded()[row].to_bits(),
+            u64::from(t.away()[row]),
         ]);
         for c in [t.cx(), t.cy(), t.w(), t.h()] {
             for v in [&c.pos, &c.vel, &c.p_pp, &c.p_pv, &c.p_vv] {

@@ -25,12 +25,24 @@ Tools.
   `tentative_removed`, `other`), plus `summary()`, `switches_by_reason()`, `to_dict()`
   and `to_json()`. The normal `Tracker.update()` path is unchanged.
 - Guide: `docs/tools.md` covers all four tools with runnable examples.
-- `tracky` now uses the four-stage S1 layout: `IoU() * HeightOverlap()`, confirmed and
+- `tracky` now uses the five-stage S2 layout: `IoU() * HeightOverlap()`, confirmed and
   lost tracks on strong detections, weak detections on confirmed tracks at 0.5,
-  tentative tracks on strong detections at 0.3, and an enlarged-box rescue stage at
-  buffer 0.5. It adds `weak_min_iou`, `tentative_min_iou`, `rescue_buffer`,
-  `new_track_max_iou`, `confirm_hits=2` and `max_unseen_s=1.5`, and turns fading off by
-  default (`fade_s=0.0`). See `docs/decisions/0010-tracky-preset-v2.md`.
+  tentative tracks on strong detections at 0.3, an enlarged-box rescue stage at
+  buffer 0.5, and camera-gated border re-entry on last-seen boxes at buffer 0.3 and
+  minimum 0.05. It adds `weak_min_iou`, `tentative_min_iou`, `rescue_buffer`,
+  `new_track_max_iou`, `confirm_hits=2`, `max_unseen_s=1.5`,
+  `reentry_unseen_s=8.0`, `reentry_margin=0.0`, `reentry_min_pan=0.35`,
+  `reentry_pan_tau_s=3.0`, and turns fading off by default (`fade_s=0.0`). The motion
+  uses `position_noise=0.25`, score-scaled measurement noise
+  (`noise_by_score=True`, `noise_score_scale=2.5`, `noise_score_floor=0.25`) and
+  `freeze_lost_size=True`. See `docs/decisions/0010-tracky-preset-v2.md`.
+- New opt-in `ConstantVelocity` fields `noise_by_score`, `noise_score_scale`,
+  `noise_score_floor` and `freeze_lost_size`; new `Lifecycle` fields
+  `reentry_unseen_s`, `reentry_margin`, `reentry_min_pan` and `reentry_pan_tau_s`; and
+  the `"reentry"` track filter literal for `Match(tracks=...)` (bit 8). Border re-entry
+  stays inactive without `image_size` and is noted by `Tracker.explain()`. Saved state
+  persists each track's `away` flag and the smoothed `pan` speed; existing schema 1-4
+  configs without the new keys load with defaults.
 - Preset default fixes: `bytetrack` and `botsort` add `weak_min_iou=0.5`,
   `confirm_hits=2`, `new_track_max_iou=0.5` and restrict the weak stage to tentative and
   confirmed tracks; `ocsort`, `deepocsort` and `hybridsort` add the enlarged-box rescue

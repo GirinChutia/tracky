@@ -356,10 +356,10 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "strong_per_tenfold": 0.0,
         "new_track_per_tenfold": 0.0,
         "geometry": 0,
-        "motion": (0, [1.0, 2.0, 3.0, 4.0, 5.0]),
+        "motion": (0, [1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 2.5, 0.25, 0.0]),
         "replay_gaps": False,
         "stages": [
-            (1, 7, [(0, 0.3), (1, 0.0)], 0.4, 0.0, []),
+            (1, 15, [(0, 0.3), (1, 0.0)], 0.4, 0.0, []),
             (2, 2, [(0, 0.0)], 0.2, 0.0, []),
             (3, 4, [(0, 0.0)], 0.2, 0.0, []),
         ],
@@ -376,6 +376,10 @@ def test_config_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         "edge_unseen_s": 1.0,
         "fade_s": 0.0,
         "fade_to": 0.5,
+        "reentry_unseen_s": 0.0,
+        "reentry_margin": 0.0,
+        "reentry_min_pan": 0.35,
+        "reentry_pan_tau_s": 3.0,
         "image_size": None,
         "appearance": None,
         "per_class": [],
@@ -413,8 +417,8 @@ def test_new_blocks_reach_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (seen["strong_per_tenfold"], seen["new_track_per_tenfold"]) == (-0.1, 0.2)
     assert seen["replay_gaps"] is True
     assert seen["stages"] == [
-        (1, 7, [(3, 0.0), (1, 0.0)], 0.4, 0.05, [(0, 0.5, 2.0, 1.0)]),
-        (2, 7, [(2, 0.1)], 0.2, 0.0, []),
+        (1, 15, [(3, 0.0), (1, 0.0)], 0.4, 0.05, [(0, 0.5, 2.0, 1.0)]),
+        (2, 15, [(2, 0.1)], 0.2, 0.0, []),
     ]
     assert (seen["edge_margin"], seen["edge_unseen_s"]) == (0.1, 0.5)
     assert seen["new_track_max_iou"] == 0.5

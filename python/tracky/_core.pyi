@@ -40,7 +40,9 @@ class _Engine:
         # 0 axis-aligned, 1 oriented.
         geometry: int = 0,
         # 0 ConstantVelocity: [position, velocity, detection, start position,
-        #   start velocity noise]
+        #   start velocity noise] or [position, velocity, detection, start position,
+        #   start velocity noise, noise_by_score, noise_score_scale, noise_score_floor,
+        #   freeze_lost_size]
         # 1 AverageVelocity: [steps]
         # 2 Stationary: []
         motion: tuple[int, list[float]],
@@ -49,6 +51,7 @@ class _Engine:
         # min_similarity_per_tenfold, prefer). Terms are (0, buffer) IoU predicted,
         # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI, (4, 0.0) Appearance,
         # (5, 0.0) HeightOverlap.
+        # Track state bits are tentative (1), confirmed (2), lost (4) and reentry (8).
         # prefer holds (kind, a, b, c): 0 Direction (per_radian, steps, min_shift),
         # 1 AppearanceFloor (max_distance, min_iou, 0), 2 AppearanceBonus
         # (weight, boost, 0), 3 Confidence (weight, 0, 0), 4 Shape (weight, 0, 0),
@@ -75,6 +78,10 @@ class _Engine:
         include: int,
         drop_invalid: bool,
         skip_bad_time: bool,
+        reentry_unseen_s: float = 0.0,
+        reentry_margin: float = 0.0,
+        reentry_min_pan: float = 0.35,
+        reentry_pan_tau_s: float = 3.0,
         image_size: tuple[float, float] | None = None,
         fps: float | None = None,
         # (keep, by_score, refresh_s) of the appearance memory; None if no stage uses
@@ -111,7 +118,9 @@ class _Engine:
         # 0 axis-aligned, 1 oriented.
         geometry: int = 0,
         # 0 ConstantVelocity: [position, velocity, detection, start position,
-        #   start velocity noise]
+        #   start velocity noise] or [position, velocity, detection, start position,
+        #   start velocity noise, noise_by_score, noise_score_scale, noise_score_floor,
+        #   freeze_lost_size]
         # 1 AverageVelocity: [steps]
         # 2 Stationary: []
         motion: tuple[int, list[float]],
@@ -120,6 +129,7 @@ class _Engine:
         # min_similarity_per_tenfold, prefer). Terms are (0, buffer) IoU predicted,
         # (1, 0.0) Score, (2, buffer) IoU last seen, (3, 0.0) BBSI, (4, 0.0) Appearance,
         # (5, 0.0) HeightOverlap.
+        # Track state bits are tentative (1), confirmed (2), lost (4) and reentry (8).
         # prefer holds (kind, a, b, c): 0 Direction (per_radian, steps, min_shift),
         # 1 AppearanceFloor (max_distance, min_iou, 0), 2 AppearanceBonus
         # (weight, boost, 0), 3 Confidence (weight, 0, 0), 4 Shape (weight, 0, 0),
@@ -146,6 +156,10 @@ class _Engine:
         include: int,
         drop_invalid: bool,
         skip_bad_time: bool,
+        reentry_unseen_s: float = 0.0,
+        reentry_margin: float = 0.0,
+        reentry_min_pan: float = 0.35,
+        reentry_pan_tau_s: float = 3.0,
         image_size: tuple[float, float] | None = None,
         # (keep, by_score, refresh_s) of the appearance memory; None if no stage uses
         # appearance.

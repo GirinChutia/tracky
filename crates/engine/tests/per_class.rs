@@ -29,6 +29,10 @@ fn simple() -> Spec {
             edge_unseen_s: 1.0,
             fade_s: 0.0,
             fade_to: 0.5,
+            reentry_unseen_s: 0.0,
+            reentry_margin: 0.0,
+            reentry_min_pan: 0.35,
+            reentry_pan_tau_s: 3.0,
         },
         ..spec()
     }

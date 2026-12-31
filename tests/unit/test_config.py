@@ -49,7 +49,7 @@ def test_defaults() -> None:
     assert ScoreLevels() == ScoreLevels(strong=0.6, weak=0.1, new_track=0.6)
     assert Match() == Match(
         dets="strong",
-        tracks=("tentative", "confirmed", "lost"),
+        tracks=("tentative", "confirmed", "lost", "reentry"),
         similarity=IoU(buffer=0.0),
         min_similarity=0.2,
     )
@@ -69,7 +69,17 @@ def test_every_new_block_is_off_by_default() -> None:
     assert (Match().prefer, Match().min_similarity_per_tenfold) == ((), 0.0)
     assert (Lifecycle().edge_margin, Lifecycle().edge_unseen_s) == (0.0, 1.0)
     assert Lifecycle().new_track_max_iou == 1.0
+    assert (
+        Lifecycle().reentry_unseen_s,
+        Lifecycle().reentry_margin,
+        Lifecycle().reentry_min_pan,
+        Lifecycle().reentry_pan_tau_s,
+    ) == (0.0, 0.0, 0.35, 3.0)
     assert ConstantVelocity().replay_gaps is False
+    assert ConstantVelocity().noise_by_score is False
+    assert ConstantVelocity().noise_score_scale == 2.5
+    assert ConstantVelocity().noise_score_floor == 0.25
+    assert ConstantVelocity().freeze_lost_size is False
     assert IoU().track_box == "predicted"
     assert Direction() == Direction(per_radian=0.2, steps=3, min_shift=1.0)
     assert Direction(min_shift=0).min_shift == 0.0
@@ -362,8 +372,31 @@ def test_sequences_are_stored_as_tuples_in_a_fixed_order() -> None:
         (lambda: ScoreLevels(new_track_per_tenfold=2), "new_track_per_tenfold must be between"),
         (lambda: Lifecycle(edge_margin=0.5), "Lifecycle.edge_margin must be at least 0 and below"),
         (lambda: Lifecycle(edge_unseen_s=-1), "Lifecycle.edge_unseen_s must be at least 0"),
+        (lambda: Lifecycle(reentry_unseen_s=-1), "Lifecycle.reentry_unseen_s must be at least 0"),
+        (
+            lambda: Lifecycle(reentry_margin=0.5),
+            "Lifecycle.reentry_margin must be at least 0 and below",
+        ),
+        (lambda: Lifecycle(reentry_min_pan=-1), "Lifecycle.reentry_min_pan must be at least 0"),
+        (lambda: Lifecycle(reentry_pan_tau_s=0), "Lifecycle.reentry_pan_tau_s must be above 0"),
+        (
+            lambda: ConstantVelocity(noise_by_score=1),
+            "ConstantVelocity.noise_by_score must be a bool",
+        ),
+        (
+            lambda: ConstantVelocity(noise_score_scale=0),
+            "ConstantVelocity.noise_score_scale must be above 0",
+        ),
+        (
+            lambda: ConstantVelocity(noise_score_floor=0),
+            "ConstantVelocity.noise_score_floor must be above 0",
+        ),
+        (
+            lambda: ConstantVelocity(freeze_lost_size=1),
+            "ConstantVelocity.freeze_lost_size must be a bool",
+        ),
     ],
-    ids=range(72),
+    ids=range(80),
 )
 def test_rejects(build: Callable[[], object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
@@ -446,6 +479,13 @@ def test_stage_needs_tracks_that_can_exist(state: str, lifecycle: Lifecycle) -> 
     with pytest.raises(ConfigError, match=rf"stages\[0\] matches only {state} tracks"):
         valid_config(stages=[stage], lifecycle=lifecycle)
     valid_config(stages=[stage], lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=1))
+
+
+def test_reentry_stage_needs_reentry_turned_on() -> None:
+    stage = Match(tracks=("reentry",))
+    with pytest.raises(ConfigError, match=r"stages\[0\] matches only reentry tracks"):
+        valid_config(stages=[stage], lifecycle=Lifecycle(reentry_unseen_s=0.0))
+    valid_config(stages=[stage], lifecycle=Lifecycle(reentry_unseen_s=8.0))
 
 
 def test_products_work_in_any_order() -> None:

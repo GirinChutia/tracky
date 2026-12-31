@@ -104,6 +104,8 @@ pub struct Tracks {
     start_time: Vec<f64>,
     last_seen: Vec<f64>,
     last_embedded: Vec<f64>,
+    /// 1 if the track was lost at a border while the camera panned, else 0.
+    away: Vec<u8>,
     history: History,
     replay: Option<Replay>,
     /// The slot of each track's appearance memory, or [`NO_SLOT`]. Empty until
@@ -154,6 +156,7 @@ impl Tracks {
             start_time: Vec::with_capacity(capacity),
             last_seen: Vec::with_capacity(capacity),
             last_embedded: Vec::with_capacity(capacity),
+            away: Vec::with_capacity(capacity),
             history: History::default(),
             replay: None,
             slot: Vec::with_capacity(capacity),
@@ -295,6 +298,17 @@ impl Tracks {
         &self.last_embedded
     }
 
+    /// Whether each track is flagged as carried out of view by the camera.
+    #[must_use]
+    pub fn away(&self) -> &[u8] {
+        &self.away
+    }
+
+    /// Whether each track is flagged as carried out of view by the camera, to change.
+    pub fn away_mut(&mut self) -> &mut [u8] {
+        &mut self.away
+    }
+
     /// Record that track `row` was embedded at `time` seconds.
     ///
     /// # Panics
@@ -359,6 +373,7 @@ impl Tracks {
         fit_capacity(&mut self.start_time, capacity);
         fit_capacity(&mut self.last_seen, capacity);
         fit_capacity(&mut self.last_embedded, capacity);
+        fit_capacity(&mut self.away, capacity);
         if self.memory.dim() > 0 {
             fit_capacity(&mut self.slot, capacity);
         }
@@ -372,7 +387,27 @@ impl Tracks {
         if self.angle.is_some() {
             fit_capacity(&mut self.z_angle, capacity);
         }
+        let old_depth = self.history.depth;
         self.history.reconfigure(depth, capacity);
+        if old_depth == 0 && depth > 0 && !self.is_empty() {
+            // Start the history of existing tracks from their current state, so a
+            // last-seen stage can be turned on while tracking.
+            for row in 0..self.len() {
+                let [cx, cy, w, h] = [
+                    self.cx.pos[row],
+                    self.cy.pos[row],
+                    self.w.pos[row],
+                    self.h.pos[row],
+                ];
+                let bbox = [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h];
+                if let Some(angle) = &self.angle {
+                    let angle = normalize_angle(angle.pos[row]);
+                    self.start_history_oriented(row, [cx, cy, w, h, angle], self.last_seen[row]);
+                } else {
+                    self.start_history(row, bbox, self.last_seen[row]);
+                }
+            }
+        }
         match (self.replay.is_some(), replay) {
             (true, true) => {
                 if let Some(state) = &mut self.replay {
@@ -493,6 +528,7 @@ impl Tracks {
         self.start_time.push(time);
         self.last_seen.push(time);
         self.last_embedded.push(0.0);
+        self.away.push(0);
         self.start_history(row, [x1, y1, x2, y2], time);
         if self.memory.dim() > 0 {
             // No vector yet: the caller stores one with `set_vector`, which takes a slot then.
@@ -572,6 +608,7 @@ impl Tracks {
         self.start_time.push(time);
         self.last_seen.push(time);
         self.last_embedded.push(0.0);
+        self.away.push(0);
         self.start_history_oriented(row, [cx, cy, w, h, initial_angle], time);
         if self.memory.dim() > 0 {
             self.slot.push(NO_SLOT);
@@ -673,6 +710,7 @@ impl Tracks {
         f(&mut self.start_time);
         f(&mut self.last_seen);
         f(&mut self.last_embedded);
+        f(&mut self.away);
         if self.history.depth > 0 {
             f(&mut self.history);
         }
@@ -703,6 +741,22 @@ impl Tracks {
             }
         }
         best
+    }
+
+    /// Stop the width and height velocities of every track not matched since
+    /// `previous_time` (that is, missed on the previous frame).
+    pub fn freeze_unseen_sizes(&mut self, previous_time: f64) {
+        for row in 0..self.len() {
+            if self.last_seen[row] < previous_time {
+                self.w.vel[row] = 0.0;
+                self.h.vel[row] = 0.0;
+            }
+        }
+    }
+
+    /// Clear every track's away flag.
+    pub fn clear_away(&mut self) {
+        self.away.fill(0);
     }
 
     /// Move every track forward by `dt >= 0` seconds. Process noise of `cx` and

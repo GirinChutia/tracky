@@ -65,6 +65,10 @@ fn mahalanobis_uses_the_filters_uncertainty_per_box_size() {
         start_position_noise: 0.05,
         start_velocity_noise: 0.0,
         replay_gaps: false,
+        noise_by_score: false,
+        noise_score_scale: 2.5,
+        noise_score_floor: 0.25,
+        freeze_lost_size: false,
     });
     let first = [
         det(0.0, 0.0, 10.0, 10.0, 0.9),
@@ -95,6 +99,10 @@ fn mahalanobis_never_allows_a_pair_below_the_minimum() {
         start_position_noise: 0.05,
         start_velocity_noise: 1.0,
         replay_gaps: false,
+        noise_by_score: false,
+        noise_score_scale: 2.5,
+        noise_score_floor: 0.25,
+        freeze_lost_size: false,
     });
     let mut s = single(0.5);
     s.motion = motion;
@@ -170,6 +178,10 @@ fn invalid_shape_and_mahalanobis_are_rejected() {
         start_position_noise: 0.05,
         start_velocity_noise: 1.0,
         replay_gaps: false,
+        noise_by_score: false,
+        noise_score_scale: 2.5,
+        noise_score_floor: 0.25,
+        freeze_lost_size: false,
     });
     s.stages[0].similarity = vec![Term::Appearance];
     s.stages[0].shape = Some(Shape { weight: 0.25 });

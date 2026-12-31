@@ -207,10 +207,18 @@ def test_file_holds_every_value() -> None:
         "new_track_per_tenfold": 0.0,
     }
     assert data["motion"]["type"] == "constant_velocity"
-    assert len(data["motion"]) == 7
-    assert len(data["lifecycle"]) == 8
+    assert len(data["motion"]) == 11
+    assert len(data["lifecycle"]) == 12
+    assert data["motion"]["noise_by_score"] is False
+    assert data["motion"]["noise_score_scale"] == 2.5
+    assert data["motion"]["noise_score_floor"] == 0.25
+    assert data["motion"]["freeze_lost_size"] is False
     assert data["lifecycle"]["new_track_max_iou"] == 0.5
     assert (data["lifecycle"]["fade_s"], data["lifecycle"]["fade_to"]) == (0.0, 0.5)
+    assert data["lifecycle"]["reentry_unseen_s"] == 0.0
+    assert data["lifecycle"]["reentry_margin"] == 0.0
+    assert data["lifecycle"]["reentry_min_pan"] == 0.35
+    assert data["lifecycle"]["reentry_pan_tau_s"] == 3.0
     assert data["stages"][1] == {
         "dets": "weak",
         "tracks": ["tentative", "confirmed"],
@@ -235,7 +243,7 @@ def test_file_names_the_kind_of_each_block() -> None:
 def test_appearance_term_round_trips(tmp_path: Path) -> None:
     config = presets.tracky(reid=True)
     data = config.to_dict()
-    assert data["stages"][4]["similarity"] == [{"type": "appearance"}]
+    assert data["stages"][5]["similarity"] == [{"type": "appearance"}]
     for name in ("config.toml", "config.json"):
         path = tmp_path / name
         config.save(path)
@@ -362,6 +370,28 @@ def test_per_class_and_class_groups_round_trip(tmp_path: Path) -> None:
     reparsed = tomllib.loads(text)
     assert list(reparsed["per_class"]) == ["-1", "0", "10"]
     assert Config.from_dict(reparsed) == config
+
+
+def test_schema_four_configs_without_the_p2_fields_still_load() -> None:
+    data = presets.bytetrack().to_dict()
+    for name in (
+        "noise_by_score",
+        "noise_score_scale",
+        "noise_score_floor",
+        "freeze_lost_size",
+    ):
+        del data["motion"][name]
+    for name in (
+        "reentry_unseen_s",
+        "reentry_margin",
+        "reentry_min_pan",
+        "reentry_pan_tau_s",
+    ):
+        del data["lifecycle"][name]
+    loaded = Config.from_dict(data)
+    assert loaded == presets.bytetrack()
+    assert loaded.motion == ConstantVelocity()
+    assert loaded.lifecycle.reentry_unseen_s == 0.0
 
 
 def test_schema_one_and_two_configs_still_load() -> None:

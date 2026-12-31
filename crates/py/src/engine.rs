@@ -127,6 +127,19 @@ fn integer<T: TryFrom<i64>>(value: i64, name: &str) -> PyResult<T> {
         .map_err(|_| PyValueError::new_err(format!("{name} is out of range, got {value}")))
 }
 
+/// A flag encoded as 0 or 1 in a motion parameter list.
+fn flag(value: f32, name: &str) -> PyResult<bool> {
+    if value.to_bits() == 0.0_f32.to_bits() {
+        Ok(false)
+    } else if value.to_bits() == 1.0_f32.to_bits() {
+        Ok(true)
+    } else {
+        Err(PyValueError::new_err(format!(
+            "{name} must be 0 or 1, got {value}"
+        )))
+    }
+}
+
 /// `(model, its parameters)`, and whether gaps are replayed.
 fn motion((model, parameters): (i64, Vec<f32>), replay_gaps: bool) -> PyResult<Motion> {
     if replay_gaps && model != 0 {
@@ -151,6 +164,35 @@ fn motion((model, parameters): (i64, Vec<f32>), replay_gaps: bool) -> PyResult<M
             start_position_noise: start_position,
             start_velocity_noise: start_velocity,
             replay_gaps,
+            noise_by_score: false,
+            noise_score_scale: 2.5,
+            noise_score_floor: 0.25,
+            freeze_lost_size: false,
+        }),
+        (
+            0,
+            &[
+                position,
+                velocity,
+                detection,
+                start_position,
+                start_velocity,
+                by_score,
+                score_scale,
+                score_floor,
+                freeze,
+            ],
+        ) => Motion::ConstantVelocity(ConstantVelocity {
+            position_noise: position,
+            velocity_noise: velocity,
+            detection_noise: detection,
+            start_position_noise: start_position,
+            start_velocity_noise: start_velocity,
+            replay_gaps,
+            noise_by_score: flag(by_score, "noise_by_score")?,
+            noise_score_scale: score_scale,
+            noise_score_floor: score_floor,
+            freeze_lost_size: flag(freeze, "freeze_lost_size")?,
         }),
         (1, &[steps]) if steps.fract() == 0.0 => Motion::AverageVelocity {
             // The plan checks the range; the cast saturates.
@@ -581,6 +623,10 @@ fn build(
     edge_unseen_s: f64,
     fade_s: f64,
     fade_to: f32,
+    reentry_unseen_s: f64,
+    reentry_margin: f64,
+    reentry_min_pan: f32,
+    reentry_pan_tau_s: f32,
     same_class: bool,
     include: i64,
     drop_invalid: bool,
@@ -630,6 +676,10 @@ fn build(
             edge_unseen_s,
             fade_s,
             fade_to,
+            reentry_unseen_s,
+            reentry_margin,
+            reentry_min_pan,
+            reentry_pan_tau_s,
         },
         same_class,
         image_size,
@@ -707,7 +757,8 @@ impl PyEngine {
     #[new]
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
         geometry=0, motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou,
-        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include,
+        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, reentry_unseen_s=0.0,
+        reentry_margin=0.0, reentry_min_pan=0.35, reentry_pan_tau_s=3.0, same_class, include,
         drop_invalid, skip_bad_time, image_size=None, fps=None, appearance=None,
         per_class=Vec::new(), class_groups=Vec::new(), meta=None, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
@@ -730,6 +781,10 @@ impl PyEngine {
         edge_unseen_s: f64,
         fade_s: f64,
         fade_to: f32,
+        reentry_unseen_s: f64,
+        reentry_margin: f64,
+        reentry_min_pan: f32,
+        reentry_pan_tau_s: f32,
         same_class: bool,
         include: i64,
         drop_invalid: bool,
@@ -766,6 +821,10 @@ impl PyEngine {
             edge_unseen_s,
             fade_s,
             fade_to,
+            reentry_unseen_s,
+            reentry_margin,
+            reentry_min_pan,
+            reentry_pan_tau_s,
             same_class,
             include,
             drop_invalid,
@@ -793,7 +852,8 @@ impl PyEngine {
     /// Replace the live engine's plan, options and metadata, keeping the tracks.
     #[pyo3(signature = (*, strong, weak, new_track, strong_per_tenfold, new_track_per_tenfold,
         geometry=0, motion, replay_gaps, stages, confirm_hits, max_unseen_s, new_track_max_iou,
-        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, same_class, include,
+        max_tracks, edge_margin, edge_unseen_s, fade_s, fade_to, reentry_unseen_s=0.0,
+        reentry_margin=0.0, reentry_min_pan=0.35, reentry_pan_tau_s=3.0, same_class, include,
         drop_invalid, skip_bad_time, image_size=None, appearance=None, per_class=Vec::new(),
         class_groups=Vec::new(), meta, custom=Vec::new()))]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
@@ -817,6 +877,10 @@ impl PyEngine {
         edge_unseen_s: f64,
         fade_s: f64,
         fade_to: f32,
+        reentry_unseen_s: f64,
+        reentry_margin: f64,
+        reentry_min_pan: f32,
+        reentry_pan_tau_s: f32,
         same_class: bool,
         include: i64,
         drop_invalid: bool,
@@ -852,6 +916,10 @@ impl PyEngine {
             edge_unseen_s,
             fade_s,
             fade_to,
+            reentry_unseen_s,
+            reentry_margin,
+            reentry_min_pan,
+            reentry_pan_tau_s,
             same_class,
             include,
             drop_invalid,
@@ -1153,6 +1221,20 @@ impl PyEngine {
     fn _last_embedded(&self) -> PyResult<Vec<f64>> {
         let stream = self.lock()?;
         Ok(stream.engine.tracks().last_embedded().to_vec())
+    }
+
+    /// The away flag of each track in row order, for the Python tests only.
+    #[cfg(feature = "testing")]
+    fn _away(&self) -> PyResult<Vec<u8>> {
+        let stream = self.lock()?;
+        Ok(stream.engine.tracks().away().to_vec())
+    }
+
+    /// The smoothed camera pan speed, for the Python tests only.
+    #[cfg(feature = "testing")]
+    fn _pan(&self) -> PyResult<f32> {
+        let stream = self.lock()?;
+        Ok(stream.engine.pan())
     }
 
     /// `(frames, skipped_frames, invalid_boxes, ignored_boxes, tracks_started,

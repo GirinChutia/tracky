@@ -158,7 +158,15 @@ def test_a_long_lost_track_is_revived_only_above_iou_0_4(x: int, revived: bool) 
 
 def test_presets_have_fading_off_by_default() -> None:
     assert presets.tracky().lifecycle == Lifecycle(
-        confirm_hits=2, max_unseen_s=1.5, new_track_max_iou=0.5, fade_s=0.0, fade_to=0.5
+        confirm_hits=2,
+        max_unseen_s=1.5,
+        new_track_max_iou=0.5,
+        fade_s=0.0,
+        fade_to=0.5,
+        reentry_unseen_s=8.0,
+        reentry_margin=0.0,
+        reentry_min_pan=0.35,
+        reentry_pan_tau_s=3.0,
     )
     assert presets.botsort().lifecycle == Lifecycle(
         confirm_hits=2, max_unseen_s=1.0, new_track_max_iou=0.5
@@ -358,6 +366,10 @@ def test_fade_to_default_and_positive_fade_s_are_accepted() -> None:
         new_track_max_iou=0.5,
         fade_s=1.0,
         fade_to=0.2,
+        reentry_unseen_s=8.0,
+        reentry_margin=0.0,
+        reentry_min_pan=0.35,
+        reentry_pan_tau_s=3.0,
     )
     assert Tracker("tracky", fade_s=1.0, fade_to=1.0).config.lifecycle == Lifecycle(
         confirm_hits=2,
@@ -365,6 +377,10 @@ def test_fade_to_default_and_positive_fade_s_are_accepted() -> None:
         new_track_max_iou=0.5,
         fade_s=1.0,
         fade_to=1.0,
+        reentry_unseen_s=8.0,
+        reentry_margin=0.0,
+        reentry_min_pan=0.35,
+        reentry_pan_tau_s=3.0,
     )
     # Out-of-range fade_to is still reported as a range error first.
     with pytest.raises(ConfigError, match=re.escape("fade_to must be between 0 and 1, got 1.5")):

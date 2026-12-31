@@ -13,8 +13,11 @@ _OFF: dict[str, object] = {
     "min_similarity_per_tenfold": 0.0,
     "prefer": (),
     "replay_gaps": False,
+    "noise_by_score": False,
+    "freeze_lost_size": False,
     "edge_margin": 0.0,
     "fade_s": 0.0,
+    "reentry_unseen_s": 0.0,
     "new_track_max_iou": 1.0,
     "class_groups": (),
 }
@@ -117,6 +120,10 @@ def _is_off(name: str, values: Mapping[str, object]) -> bool:
         name = "edge_margin"
     if name == "fade_to":
         name = "fade_s"
+    if name in ("noise_score_scale", "noise_score_floor"):
+        return not values.get("noise_by_score", False)
+    if name in ("reentry_margin", "reentry_min_pan", "reentry_pan_tau_s"):
+        return values.get("reentry_unseen_s", 0.0) == 0.0
     return name in _OFF and values.get(name, _OFF[name]) == _OFF[name]
 
 

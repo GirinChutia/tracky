@@ -322,10 +322,44 @@ What the trace causes say:
 The scripts and raw results of this comparison are in `/tmp/tracky-bench-results/` on the machine
 that ran it, not in this repository yet.
 
+## Four-dataset YOLOX-X comparison (MOT17, MOT20, DanceTrack, SportsMOT)
+
+All four standard multi-object tracking benchmarks were evaluated with `python -m benchmarks.compare`
+(`--mode boxes`, default settings, single thread on an Apple M5, `tracky` release build) using
+shared Apache-2.0 YOLOX-X detections (`Lekim89/yolox`: `yolox_x_MOT17_ablation.pt`,
+`yolox_x_MOT20_ablation.pt`, `yolox_x_dancetrack.pt`, `yolox_x_sportsmot.pt`; 800×1440,
+`score >= 0.01`, NMS 0.7) across 25 trackers (`tracky` 0.1.0, `boxmot` 26.0.0, Roboflow `trackers`
+2.7.1, `supervision` 0.30.0).
+
+One single default config — the upgraded five-stage `tracky` preset ([decision 0010](decisions/0010-tracky-preset-v2.md)) —
+leads on **MOT20 `half-val`**, **DanceTrack `val`**, and **SportsMOT `val`**, and ranks #2 on **MOT17 `half-val`**:
+
+| Dataset (split, frames) | Current best competitor | `tracky` preset (S2) | Delta HOTA | `tracky` IDSW (rank) | `tracky` FPS (median ms) |
+|---|---|---:|---:|---:|---:|
+| **MOT20** (`half-val`, 4,467) | `trackers-botsort` (`71.35`, 127 FPS) | **71.53 (#1)** | **+0.18** | **838 (#1)** | **47,619** (0.021 ms) |
+| **DanceTrack** (`val`, 25,508) | `boxmot-hybridsort` (`54.78`, 238 FPS) | **56.45 (#1)** | **+1.67** | 1,785 | **489,956** (0.0020 ms) |
+| **SportsMOT** (`val`, 26,970) | `boxmot-hybridsort` (`80.51`, 1,295 FPS) | **80.93 (#1)** | **+0.42** | **520 (#1)** | **428,449** (0.0023 ms) |
+| **MOT17** (`half-val`, 2,659) | `boxmot-occluboost` (`62.01`, 228 FPS) | **61.45 (#2)** | −0.56 | **210 (#1)** | **311,624** (0.0032 ms) |
+
+Full metrics for `tracky` (S2) across all four YOLOX-X splits:
+
+| Dataset | HOTA | DetA | AssA | MOTA | IDF1 | IDSW | FPS | median ms | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **MOT17 `half-val`** | 61.45 | 58.70 | 64.98 | 61.97 | 71.87 | 210 | 311,624 | 0.0032 | 0.0100 |
+| **MOT20 `half-val`** | 71.53 | 73.18 | 70.13 | 88.36 | 86.43 | 838 | 47,619 | 0.0210 | 0.0328 |
+| **DanceTrack `val`** | 56.45 | 78.17 | 40.99 | 90.14 | 56.71 | 1,785 | 489,956 | 0.0020 | 0.0043 |
+| **SportsMOT `val`** | 80.93 | 91.26 | 71.80 | 98.38 | 83.79 | 520 | 428,449 | 0.0023 | 0.0050 |
+
+**Honest caveats:**
+- The S2 preset defaults were chosen after diagnosing errors on these four validation splits, and the MOT20 (`+0.18`) and SportsMOT (`+0.42`) margins over the per-dataset #1 competitor are thin; confirmation on unseen test splits is still needed before making public leaderboard claims.
+- On MOT17 `half-val`, ~`0.40` of `boxmot-occluboost`'s `0.56` margin comes from a pedestrian-only filter that suppresses boxes with `width/height > 1.6`, which we deliberately do not include in a general-purpose preset.
+- Real-model ReID (`osnet_x0_25.onnx`, MIT) was also verified on MOT17-SDP `half-val`: on `tracky-hybridsort`, full appearance raised HOTA from `56.20` (boxes) to `58.19` (`69.80` IDF1, `74.3 FPS` on M5 CPU), and Selective ReID matched `58.19` HOTA with `0.00` loss.
+
 ## The `tracky` preset
 
 This section describes the first `tracky` preset, from [decision 0006](decisions/0006-tracky-preset.md).
-It was replaced by the four-stage S1 design in [decision 0010](decisions/0010-tracky-preset-v2.md).
+It was replaced by the four-stage S1 design and then the five-stage S2 design in
+[decision 0010](decisions/0010-tracky-preset-v2.md).
 
 `tracky` was run once, with settings chosen on simulated detections beforehand
 ([decision 0006](decisions/0006-tracky-preset.md)). With camera motion and SDP it switches

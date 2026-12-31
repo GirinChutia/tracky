@@ -42,10 +42,10 @@ __all__ = [
 ]
 
 Detections = Literal["strong", "weak", "any"]
-TrackState = Literal["tentative", "confirmed", "lost"]
+TrackState = Literal["tentative", "confirmed", "lost", "reentry"]
 Geometry = Literal["axis_aligned", "oriented"]
 
-TRACK_STATES: tuple[TrackState, ...] = ("tentative", "confirmed", "lost")
+TRACK_STATES: tuple[TrackState, ...] = ("tentative", "confirmed", "lost", "reentry")
 
 _MAX_BUFFER = 100.0
 _MAX_NOISE = 1e6
@@ -634,7 +634,9 @@ class Match:
     """Which detections: ``"strong"``, ``"weak"`` or ``"any"`` (both)."""
     tracks: Sequence[TrackState] = TRACK_STATES
     """Which tracks, by their state when the frame began: one or more of
-    ``"tentative"``, ``"confirmed"`` and ``"lost"``. Stored as a tuple in that order."""
+    ``"tentative"``, ``"confirmed"``, ``"lost"`` and ``"reentry"``. Stored as a tuple
+    in that order. ``"reentry"`` matches lost tracks that were carried out of view by
+    a panning camera and kept for ``Lifecycle.reentry_unseen_s``."""
     similarity: Similarity = field(default_factory=IoU)
     """`IoU`, `BBSI` or `Appearance`, alone or multiplied by `HeightOverlap`,
     `Score` and/or `Custom`, with exactly one measure. `HeightOverlap` needs a spatial
@@ -665,8 +667,8 @@ class Match:
             or len(set(tracks)) != len(tracks)
         ):
             raise ConfigError(
-                "Match.tracks must hold one or more of 'tentative', 'confirmed' and 'lost', "
-                f"each once, got {self.tracks!r}"
+                "Match.tracks must hold one or more of 'tentative', 'confirmed', 'lost' and "
+                f"'reentry', each once, got {self.tracks!r}"
             )
         _instance("Match.similarity", self.similarity, Similarity)
         terms = _terms(self.similarity)
@@ -746,6 +748,18 @@ class Lifecycle:
     `docs/config.md`."""
     fade_to: float = 0.5
     """The lowest factor of fading. 0 to 1; 1 turns fading off."""
+    reentry_unseen_s: float = 0.0
+    """Seconds a lost track carried out of view by a panning camera stays unseen.
+    Finite, at least 0; 0 turns border re-entry off. Needs ``image_size`` to act."""
+    reentry_margin: float = 0.0
+    """The border width, as a fraction of the image's width and height, at least 0 and
+    below 0.5. A lost box crossing it is flagged away while the camera pans. 0 means
+    the box edge crossing outside the image."""
+    reentry_min_pan: float = 0.35
+    """Camera pan speed, in box heights per second, above which a border loss is
+    treated as carried out of view. Finite, at least 0."""
+    reentry_pan_tau_s: float = 3.0
+    """Time constant of the pan speed smoothing, in seconds. Finite, above 0."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -767,6 +781,18 @@ class Lifecycle:
         fade_to = _number("Lifecycle.fade_to", self.fade_to, 0.0, 1.0)
         object.__setattr__(self, "fade_s", fade)
         object.__setattr__(self, "fade_to", fade_to)
+        reentry_unseen = _number("Lifecycle.reentry_unseen_s", self.reentry_unseen_s, 0.0)
+        reentry_margin = _number(
+            "Lifecycle.reentry_margin", self.reentry_margin, 0.0, 0.5, below_high=True
+        )
+        reentry_min_pan = _number("Lifecycle.reentry_min_pan", self.reentry_min_pan, 0.0)
+        reentry_tau = _number(
+            "Lifecycle.reentry_pan_tau_s", self.reentry_pan_tau_s, 0.0, above_low=True
+        )
+        object.__setattr__(self, "reentry_unseen_s", reentry_unseen)
+        object.__setattr__(self, "reentry_margin", reentry_margin)
+        object.__setattr__(self, "reentry_min_pan", reentry_min_pan)
+        object.__setattr__(self, "reentry_pan_tau_s", reentry_tau)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -794,6 +820,19 @@ class ConstantVelocity:
     """True or False. If True, a track found again after missed frames is corrected as
     if it had been seen in them, moving in a straight line from its last detection to
     the new one."""
+    noise_by_score: bool = False
+    """True or False. If True, the measurement variance of each matched detection is
+    multiplied by ``max(noise_score_scale * (1 - score), noise_score_floor)``, so a
+    less sure detection moves the track less. From GIAOTracker's NSA Kalman idea."""
+    noise_score_scale: float = 2.5
+    """The multiplier of ``1 - score`` when ``noise_by_score`` is True. Finite and
+    above 0; the factor and the floor are ours."""
+    noise_score_floor: float = 0.25
+    """The lowest multiplier of the measurement variance when ``noise_by_score`` is
+    True. Finite and above 0. The floor is ours."""
+    freeze_lost_size: bool = False
+    """True or False. If True, a track missed on the previous frame keeps its width
+    and height velocities at 0 while lost, so lost boxes stop resizing."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -808,6 +847,16 @@ class ConstantVelocity:
             value = _number(f"ConstantVelocity.{name}", getattr(self, name), low, _MAX_NOISE)
             object.__setattr__(self, name, value)
         _instance("ConstantVelocity.replay_gaps", self.replay_gaps, bool)
+        _instance("ConstantVelocity.noise_by_score", self.noise_by_score, bool)
+        _instance("ConstantVelocity.freeze_lost_size", self.freeze_lost_size, bool)
+        scale = _number(
+            "ConstantVelocity.noise_score_scale", self.noise_score_scale, 0.0, above_low=True
+        )
+        floor = _number(
+            "ConstantVelocity.noise_score_floor", self.noise_score_floor, 0.0, above_low=True
+        )
+        object.__setattr__(self, "noise_score_scale", scale)
+        object.__setattr__(self, "noise_score_floor", floor)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1078,6 +1127,10 @@ class Config:
                 > 0
                 for _, override in overrides
             )
+        if lifecycle.reentry_unseen_s > 0:
+            # An away track is Lost, and stays alive for re-entry even with max_unseen_s 0.
+            lost = True
+            possible.add("reentry")
         if lost:
             possible.add("lost")
         for i, stage in enumerate(self.stages):
@@ -1085,7 +1138,8 @@ class Config:
                 raise ConfigError(
                     f"Config.stages[{i}] matches only {' and '.join(stage.tracks)} tracks, but "
                     "this lifecycle never has any (tentative needs confirm_hits above 1, lost "
-                    "needs max_unseen_s above 0)"
+                    "needs max_unseen_s or reentry_unseen_s above 0, reentry needs "
+                    "reentry_unseen_s above 0)"
                 )
 
     def to_dict(self) -> dict[str, Any]:

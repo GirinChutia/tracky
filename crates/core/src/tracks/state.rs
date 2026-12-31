@@ -118,6 +118,9 @@ impl Tracks {
         for &value in &self.last_embedded {
             writer.f64(value);
         }
+        for &value in &self.away {
+            writer.u8(value);
+        }
 
         self.history.encode_state(writer);
         if let Some(replay) = &self.replay {
@@ -284,6 +287,17 @@ impl Tracks {
             &mut tracks.last_embedded,
             "track last embedded times",
         )?;
+        reader.expect(size_of(len, 1, "track away flags")?, "track away flags")?;
+        tracks.away.clear();
+        for _ in 0..len {
+            let away = reader.u8()?;
+            if away > 1 {
+                return Err(StateError::new(format!(
+                    "invalid state: unknown away flag {away}"
+                )));
+            }
+            tracks.away.push(away);
+        }
 
         tracks.history = History::decode_state(reader, len, capacity, depth)?;
         let present = reader.u8()?;

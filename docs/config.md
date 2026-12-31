@@ -95,7 +95,7 @@ tracker = tracky.Tracker(config, fps=30)
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
-| `tracky` | Ours, not published: four-stage preset with HIoU, weak, tentative and enlarged rescue stages, see [decision 0010](decisions/0010-tracky-preset-v2.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
+| `tracky` | Ours, not published: S2 preset with HIoU, weak, tentative, enlarged rescue and camera-gated border re-entry stages, score-scaled measurement noise and frozen lost sizes, see [decision 0010](decisions/0010-tracky-preset-v2.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
 | `hybridsort` | Yang et al., "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking", AAAI 2024 (arXiv 2308.00783), with appearance as an option |
 | `boosttrack` | Stanojevic and Todorovic, "BoostTrack++", MVA 2024 (arXiv 2408.13003), with appearance as an option |
 | `tracktrack` | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 (arXiv 2411.15838), with appearance as an option |
@@ -114,7 +114,7 @@ more accurate on your video, so compare them there.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular tracker in mind | `tracky` | Four stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, and an enlarged-box rescue stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Its S1 layout was #1 on MOT20 and DanceTrack in our boxes benchmark and #2 on MOT17 ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. The settings are tuned on the same benchmark splits, so the margins are optimistic; on SportsMOT it was fourth |
+| You have no particular tracker in mind | `tracky` | Five stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, an enlarged-box rescue stage and a camera-gated border re-entry stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Measurement noise scales with detection score, and lost boxes stop resizing. Its S2 layout was #1 on MOT20, DanceTrack and SportsMOT and #2 on MOT17 in our boxes benchmark ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. The settings are tuned on the same benchmark splits, so the margins are optimistic; pass `image_size` to enable border re-entry |
 | Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More id switches in crowds |
 | You want a published method | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
@@ -198,17 +198,27 @@ that its images are shrunk to before they are measured. It takes 64 to 4096.
 
 ### `tracky`
 
-Ours, not a published method: four matching stages on `IoU() * HeightOverlap()` with
-`ConstantVelocity` motion, plus optional fading and appearance-only re-identification.
-Strong detections first match confirmed and lost tracks; weak detections then match
-confirmed tracks; strong detections left over match tentative tracks; finally a rescue
-stage matches tentative and confirmed tracks on boxes enlarged by `rescue_buffer`. New
-tracks are suppressed when they overlap a live track too much, and lost tracks are kept
-for 1.5 seconds. The design and evidence are in
-[decision 0010](decisions/0010-tracky-preset-v2.md), which replaces
+Ours, not a published method: the S2 preset with matching stages on
+`IoU() * HeightOverlap()` and `ConstantVelocity` motion, plus optional fading and
+appearance-only re-identification. Strong detections first match confirmed and lost
+tracks; weak detections then match confirmed tracks; strong detections left over match
+tentative tracks; a rescue stage matches tentative and confirmed tracks on boxes enlarged
+by `rescue_buffer`; and when `reentry_unseen_s` is above 0, a re-entry stage matches
+away lost tracks on their last-seen box enlarged by 0.3 at minimum similarity 0.05.
+Measurement noise is scaled by detection score (`noise_by_score=True`,
+`noise_score_scale=2.5`, `noise_score_floor=0.25`) and lost width and height stop
+resizing (`freeze_lost_size=True`); the motion has `position_noise=0.25`. New tracks are
+suppressed when they overlap a live track too much, and lost tracks are kept for 1.5
+seconds unless they are flagged away at a border while the camera pans. The design and
+evidence are in [decision 0010](decisions/0010-tracky-preset-v2.md), which replaces
 [decision 0006](decisions/0006-tracky-preset.md). With `reid=True`, a final stage matches
 lost tracks to strong detections by their looks alone, even far from the predicted box;
 see [decision 0007](decisions/0007-appearance-only-reid.md).
+
+The border re-entry stage is enabled only when `image_size=(width, height)` is passed to
+`Tracker`; without it the stage is present in the config but stays inactive, and
+`Tracker("tracky")` still works. `Tracker.explain()` then adds
+`border re-entry: off (pass image_size to enable)`.
 
 | Option | Default | Range | Source |
 |---|---|---|---|
@@ -224,6 +234,10 @@ see [decision 0007](decisions/0007-appearance-only-reid.md).
 | `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization |
 | `fade_s` | 0.0 | 0 or more, seconds | ours, from decision 0006; 0 turns fading off, and then `fade_to` must be left at its default |
 | `fade_to` | 0.5 | 0 to 1 | ours, from decision 0006; only with `fade_s` above 0 |
+| `reentry_unseen_s` | 8.0 | 0 or more, seconds | ours: how long a track lost at a border while the camera pans is kept for re-entry; 0 removes the re-entry stage. Needs `image_size` in `Tracker` to act |
+| `reentry_margin` | 0.0 | at least 0 and below 0.5 | ours: fraction of image width and height that counts as the border; 0 means the box edge crosses the image edge |
+| `reentry_min_pan` | 0.35 | 0 or more, box heights per second | ours: camera pan speed above which a border loss is flagged away |
+| `reentry_pan_tau_s` | 3.0 | above 0, seconds | ours: time constant of the pan speed smoothing |
 | `same_class` | `True` | `True`, `False` | ours |
 | `appearance`, `appearance_distance`, `appearance_min_iou` | `False`, 0.25, 0.5 | as in `botsort` | paper, as in `botsort`; used by the first and tentative stages |
 | `appearance_keep` | 0.9 | 0 to 1 | paper: weight of a track's old embedding against a new one; also used by `reid=True` |
@@ -243,15 +257,18 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
 
 #### Limits
 
-- The S1 layout and its values were chosen on the MOT17, MOT20, DanceTrack and SportsMOT
-  boxes splits, so the margins are optimistic. In the diagnosis report S1 scored HOTA 60.75
-  on MOT17 (#2), 71.67 on MOT20 (#1), 56.00 on DanceTrack (#1) and 77.23 on SportsMOT
-  (#4). Only the MOT20 lead cleared zero in the paired bootstrap over sequences.
-- On MOT17 it is second, not first. On public detections it scored 55.05 on SDP and 48.69
-  on FRCNN, above `tracktrack` and the best competitor in `docs/accuracy.md`, though those
-  videos overlap the MOT17 half-val split.
+- The S2 layout and its values were chosen on the MOT17, MOT20, DanceTrack and SportsMOT
+  boxes splits, so the margins are optimistic. In the diagnosis report S2 scored HOTA 61.45
+  on MOT17 (#2), 71.53 on MOT20 (#1), 56.45 on DanceTrack (#1) and 80.93 on SportsMOT
+  (#1) with the same settings on every dataset. Only the MOT20 lead cleared zero in the
+  paired bootstrap over sequences.
+- On MOT17 it is second, not first. On public detections it scored 54.61 on SDP and 48.62
+  on FRCNN, close to `tracktrack`, though those videos overlap the MOT17 half-val split.
 - `confirm_hits=2` reports a new object one frame later than the old 1, and `fade_s=0`
   means lost tracks are no longer faded by default. Fading remains available as an option.
+- Border re-entry needs `image_size` and a panning camera above `reentry_min_pan`; without
+  either it stays off. Without the pan gate, keeping border losses longer lost about 0.6
+  HOTA on MOT20 and 0.5 on MOT17 in the diagnosis.
 - With fading on, the limits of [decision 0006](decisions/0006-tracky-preset.md) still
   apply: at 10 frames per second on crowds the rule was missed by 0.05 HOTA in the worst
   detector quality, and with `max_unseen_s=3` people hidden for 2.5 s kept their id about
@@ -819,8 +836,9 @@ All types take keyword arguments and check them when created. A wrong value rais
 
 If `scores.weak` is below `scores.strong`, or `scores.strong_per_tenfold` is above 0,
 at least one stage must take weak detections. A stage must also be able to find tracks: `tentative` exists only if
-`confirm_hits` is above 1, and `lost` only if `max_unseen_s` is above 0, or
-`edge_margin` and `edge_unseen_s` both are.
+`confirm_hits` is above 1, `lost` only if `max_unseen_s` is above 0, or
+`edge_margin` and `edge_unseen_s` both are, or `reentry_unseen_s` is above 0, and
+`reentry` only if `reentry_unseen_s` is above 0.
 
 ### `ScoreLevels`
 
@@ -847,7 +865,7 @@ Weak detections can keep a track going but never start one.
 | Field | Range | Default | Effect |
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
-| `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"` | all three | which tracks, by their state when the frame began |
+| `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"`, `"reentry"` | all four | which tracks, by their state when the frame began. `"reentry"` is a lost track flagged away at a border while the camera panned |
 | `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `HeightOverlap`, `Score()` and/or `Custom(fn)` | `IoU()` | how a track and a detection are compared, 0 to 1 |
 | `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
@@ -1015,6 +1033,10 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
 | `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's spatial similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; `Appearance` stages do not fade; needs `max_unseen_s` above 0 |
 | `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. Only with `fade_s` above 0; the `tracky` preset refuses another value when `fade_s=0`. See [`tracky`](#tracky) |
+| `reentry_unseen_s` | seconds, finite and 0 or more | 0.0 (off) | a lost track flagged away at a border during a camera pan expires after this instead of `max_unseen_s` / `edge_unseen_s`; 0 turns border re-entry off. Needs `image_size` to act |
+| `reentry_margin` | fraction of the image, at least 0 and below 0.5 | 0.0 | width of the border a lost box must cross to be flagged away; 0 means the box edge crosses outside the image |
+| `reentry_min_pan` | box heights per second, finite and 0 or more | 0.35 | camera pan speed above which a border loss is flagged away |
+| `reentry_pan_tau_s` | seconds, finite and above 0 | 3.0 | time constant of the pan speed EMA |
 
 The edge settings help when a new object takes the id of one that just left the
 picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge
@@ -1022,6 +1044,18 @@ if the centre of its last detection is within `edge_margin` of the width from th
 left or right side, or of the height from the top or bottom. An object hidden near
 the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 `image_size`.
+
+Border re-entry runs only when `reentry_unseen_s` is above 0 and `image_size` is known.
+Each frame it estimates the camera pan speed in box heights per second: from the camera
+translation divided by the median matched box height and the frame time when `camera=`
+is given, or from the median `(vx / h, vy / h)` of matched tracks with more than one hit
+(0 with fewer than 3 such tracks). The speed is smoothed by an EMA with time constant
+`reentry_pan_tau_s`. A lost track whose box crosses the `reentry_margin` border is flagged
+away when the smoothed speed is at least `reentry_min_pan`; it then keeps bit 8
+(`"reentry"`) and, while within `max_unseen_s`, bit 4 (`"lost"`) in stage filters. The
+`away` flags and the smoothed pan are saved in tracker state. Without `image_size`,
+`Tracker` does not raise: border re-entry stays off and `Tracker.explain()` notes
+`border re-entry: off (pass image_size to enable)`.
 
 `new_track_max_iou` is Track-Aware Initialization from TrackTrack. When it is below 1,
 unmatched strong detections that would start a track (those above the new-track level)
@@ -1057,6 +1091,14 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 | `detection_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | detected boxes are trusted less, so output is smoother and reacts more slowly |
 | `start_position_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | a new track is less sure of where it is |
 | `start_velocity_noise` | box sizes per second, 0 to 1,000,000 | 1.0 | a new track is less sure of its speed, so it takes it from the first matches more readily |
+| `noise_by_score` | `True`, `False` | `False` | if `True`, each matched detection's measurement variance is multiplied by `max(noise_score_scale * (1 - score), noise_score_floor)` (NSA Kalman, from GIAOTracker and StrongSORT) |
+| `noise_score_scale` | above 0 and finite | 2.5 | multiplier of `1 - score` when `noise_by_score=True`; ours |
+| `noise_score_floor` | above 0 and finite | 0.25 | lowest multiplier of the measurement variance when `noise_by_score=True`; ours. The floor keeps detections with score 1 from getting no smoothing |
+| `freeze_lost_size` | `True`, `False` | `False` | if `True`, a track missed on the previous frame keeps its width and height velocities at 0 while lost, so its box stops resizing |
+
+`noise_by_score` scales `r_scale` identically for axis-aligned and oriented boxes. Both
+`noise_score_scale` and `noise_score_floor` are still validated when the switch is off.
+With `freeze_lost_size=False` nothing extra runs per frame.
 
 `replay_gaps` is `True` or `False` (the default). When a track is found again
 after missed frames, its speed may have drifted far from what the object did.
@@ -1087,7 +1129,7 @@ These change input and output, not tracking, so they are not saved in a config.
 | `invalid` | `"raise"`, `"drop"` | `"raise"` | what to do with an invalid detection |
 | `on_bad_time` | `"raise"`, `"skip"` | `"raise"` | what to do with a timestamp that does not advance |
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
-| `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort` |
+| `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort`; border re-entry (`reentry_unseen_s` above 0) stays off without it and is noted by `explain()` |
 
 `update(dets, ..., embeddings=None, image=None, embedder=None)` takes the embeddings of the
 appearance rules, one row per detection, including for `tracky(reid=True)`, or the image and
@@ -1107,7 +1149,8 @@ must be set. The ranges and checks are the same as the global settings:
 | `fade_s`, `fade_to` | fading of a lost track of that class |
 | `new_track_max_iou` | new-track suppression overlap for that class |
 
-Other settings, such as `max_tracks` or `edge_margin`, are global. Detections are split
+Other settings, such as `max_tracks`, `edge_margin` and the `reentry_*` settings, are
+global. Detections are split
 into strong, weak and ignored using their own class's levels. A track uses the override
 of its current class for confirmation, removal, fading and new-track suppression; a new
 track starts with its detection's class, and a match updates it to the detection's class.
@@ -1149,12 +1192,16 @@ True
 ```
 
 `to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict:
-a missing or unknown field is an error. Tables carry `schema: 4`, which adds
-`appearance.refresh_s` to schema 3. A schema 3 table has no `refresh_s`; it loads with
-`1.0`. A schema 2 table also has no `geometry`; it loads with `"axis_aligned"`. A schema
-1 table also lacks `per_class` and `class_groups`; it loads with both empty and with
-`"axis_aligned"`. Older tables are written back as schema 4. A schema newer than 4
-raises `ConfigError`.
+a missing or unknown field is an error, except for fields added after schema 4 was first
+written. Tables carry `schema: 4`, which adds `appearance.refresh_s` to schema 3. A schema
+3 table has no `refresh_s`; it loads with `1.0`. A schema 2 table also has no `geometry`;
+it loads with `"axis_aligned"`. A schema 1 table also lacks `per_class` and `class_groups`;
+it loads with both empty and with `"axis_aligned"`. Schema 1 to 4 files without the
+score-noise, frozen-size or border re-entry fields load with their defaults
+(`noise_by_score=False`, `noise_score_scale=2.5`, `noise_score_floor=0.25`,
+`freeze_lost_size=False`, `reentry_unseen_s=0.0`, `reentry_margin=0.0`,
+`reentry_min_pan=0.35`, `reentry_pan_tau_s=3.0`). Older tables are written back as schema
+4. A schema newer than 4 raises `ConfigError`.
 
 ## Save and load tracker state
 
@@ -1181,7 +1228,8 @@ fields byte for byte and the same `stats` as the original, and `to_state()` matc
 This holds mid-stream for every preset, with appearance, camera matrices, skipped
 frames, `reset()` and `reconfigure()`, because the state includes the config, preset
 name and options, tracker options (`fps`, `invalid`, `on_bad_time`, `include`,
-`image_size`), statistics, time, camera history, appearance memory and track history.
+`image_size`), statistics, time, camera history, the smoothed pan speed and away flags of
+border re-entry, appearance memory and track history.
 
 The container is little-endian with no padding: the 8-byte magic `TRKYSTAT`, a `u32`
 format version (currently 2), a `u32` metadata length, UTF-8 strict JSON metadata, a
@@ -1193,7 +1241,10 @@ Bad magic, an unknown version, truncation, trailing bytes and a CRC mismatch rai
 duplicate, missing or unknown keys and non-finite numbers raise `ConfigError`. Metadata
 whose config is schema 3 or older loads with `refresh_s=1.0` and any older defaults; older
 metadata without `geometry` restores as axis-aligned, and an axis-aligned state cannot be
-restored into an oriented tracker. No pickling is used: the JSON holds no code.
+restored into an oriented tracker. Schema 4 metadata without the P2 fields loads with
+their defaults. The native state also stores each track's `away` flag and the smoothed
+pan speed, so border re-entry resumes bit-identically. No pickling is used: the JSON holds
+no code.
 
 A config with `Custom` cannot be saved to dict, TOML, JSON or tracker state. `to_state()`
 and `save_state()` raise `ConfigError`, as do `Config.to_dict()` and `Config.save()`.
@@ -1274,8 +1325,9 @@ options, tracks, stats and `to_state()` bytes are unchanged.
 | Motion type (`ConstantVelocity`, `AverageVelocity`, `Stationary`) | No: needs a new tracker |
 | `replay_gaps` from `False` to `True` while tracks exist | No: needs a new tracker; `True` to `False` is live, and turning it on with no tracks is live |
 | `max_tracks` below the number of live tracks | No: needs a new tracker; raising it, or lowering it to at least the live count, is live |
-| Growing history past evicted observations (for example higher `Direction.steps` or `AverageVelocity.steps`, or from no history with live tracks) | No: needs a new tracker; shrinking, or growing before anything was evicted, is live |
-| Everything else: scores, stages and similarities, `per_class`, `class_groups`, `same_class`, `lifecycle`, other motion settings, appearance (including switching it on or off), presets, and `invalid`, `on_bad_time`, `include`, `image_size` | Live and atomic |
+| Growing history past evicted observations (for example higher `Direction.steps` or `AverageVelocity.steps`) | No: needs a new tracker; shrinking, or growing before anything was evicted, is live |
+| Turning on a last-seen stage (such as border re-entry's) while tracks exist | Live: existing tracks seed their history from their current box, so `bytetrack` can switch to `tracky` while tracking |
+| Everything else: scores, stages and similarities, `per_class`, `class_groups`, `same_class`, `lifecycle`, `reentry_*`, score-scaled noise, frozen lost sizes, other motion settings, appearance (including switching it on or off), presets, and `invalid`, `on_bad_time`, `include`, `image_size` | Live and atomic |
 
 Switching appearance on or off live keeps the appearance memory; switching `Custom`
 callbacks live is allowed, though a tracker with `Custom` cannot be saved.

@@ -80,6 +80,18 @@ pub enum Error {
     FadeSeconds { value: f64 },
     /// `fade_to` outside 0 to 1.
     FadeTo { value: f32 },
+    /// `noise_score_scale` not above 0 or not finite.
+    NoiseScoreScale { value: f32 },
+    /// `noise_score_floor` not above 0 or not finite.
+    NoiseScoreFloor { value: f32 },
+    /// `reentry_unseen_s` is negative, infinite or not a number.
+    ReentryUnseen { value: f64 },
+    /// `reentry_margin` outside `[0, 0.5)`.
+    ReentryMargin { value: f64 },
+    /// `reentry_min_pan` is negative, infinite or not a number.
+    ReentryMinPan { value: f32 },
+    /// `reentry_pan_tau_s` is not above 0 or not finite.
+    ReentryPanTau { value: f32 },
     /// A width or height of the image that is not positive and finite.
     ImageSize { width: f64, height: f64 },
     /// An edge margin without the size of the image.
@@ -277,8 +289,8 @@ impl fmt::Display for Error {
             ),
             Self::StageTracks { stage, bits } => write!(
                 f,
-                "stages[{stage}].tracks must name tentative (1), confirmed (2) or lost (4), \
-                 got {bits}"
+                "stages[{stage}].tracks must name tentative (1), confirmed (2), lost (4) or \
+                 reentry (8), got {bits}"
             ),
             Self::SimilarityTerms { stage, count } => write!(
                 f,
@@ -374,6 +386,30 @@ impl fmt::Display for Error {
             Self::FadeTo { value } => write!(
                 f,
                 "Lifecycle.fade_to must be between 0 and 1, got {value:?}"
+            ),
+            Self::NoiseScoreScale { value } => write!(
+                f,
+                "ConstantVelocity.noise_score_scale must be above 0 and finite, got {value:?}"
+            ),
+            Self::NoiseScoreFloor { value } => write!(
+                f,
+                "ConstantVelocity.noise_score_floor must be above 0 and finite, got {value:?}"
+            ),
+            Self::ReentryUnseen { value } => write!(
+                f,
+                "Lifecycle.reentry_unseen_s must be finite and 0 or more, got {value:?}"
+            ),
+            Self::ReentryMargin { value } => write!(
+                f,
+                "Lifecycle.reentry_margin must be at least 0 and below 0.5, got {value:?}"
+            ),
+            Self::ReentryMinPan { value } => write!(
+                f,
+                "Lifecycle.reentry_min_pan must be finite and 0 or more, got {value:?}"
+            ),
+            Self::ReentryPanTau { value } => write!(
+                f,
+                "Lifecycle.reentry_pan_tau_s must be above 0 and finite, got {value:?}"
             ),
             Self::ImageSize { width, height } => write!(
                 f,

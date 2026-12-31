@@ -231,6 +231,51 @@ def _class_groups(data: object) -> list[list[Any]]:
     ]
 
 
+def _with_defaults(table: object, defaults: tuple[tuple[str, Any], ...]) -> object:
+    """A copy of the mapping ``table`` with each missing key of ``defaults`` filled in."""
+    if not isinstance(table, Mapping):
+        return table
+    filled = dict(table)
+    for name, default in defaults:
+        filled.setdefault(name, default)
+    return filled
+
+
+def _migrate(data: dict[str, Any], schema: int) -> dict[str, Any]:
+    """Fill in the fields that older schemas did not have."""
+    if schema <= 3:
+        data["appearance"] = _with_defaults(data.get("appearance"), (("refresh_s", 1.0),))
+        if schema <= 2:
+            if schema == 1:
+                data.setdefault("per_class", {})
+                data.setdefault("class_groups", [])
+            data.setdefault("geometry", "axis_aligned")
+    if schema <= 4:
+        # Schema 4 was written before border re-entry and score-scaled noise; older
+        # files without the new keys load with their defaults.
+        data["lifecycle"] = _with_defaults(
+            data.get("lifecycle"),
+            (
+                ("reentry_unseen_s", 0.0),
+                ("reentry_margin", 0.0),
+                ("reentry_min_pan", 0.35),
+                ("reentry_pan_tau_s", 3.0),
+            ),
+        )
+        motion = data.get("motion")
+        if isinstance(motion, Mapping) and motion.get("type") == "constant_velocity":
+            data["motion"] = _with_defaults(
+                motion,
+                (
+                    ("noise_by_score", False),
+                    ("noise_score_scale", 2.5),
+                    ("noise_score_floor", 0.25),
+                    ("freeze_lost_size", False),
+                ),
+            )
+    return data
+
+
 def from_dict(data: Mapping[str, Any]) -> Config:
     """See `Config.from_dict`."""
     if not isinstance(data, Mapping):
@@ -245,18 +290,7 @@ def from_dict(data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"schema {schema} is newer than this version of tracky reads ({SCHEMA}). Upgrade tracky"
         )
-    if schema <= 3:
-        data = dict(data)
-        appearance = data.get("appearance")
-        if isinstance(appearance, Mapping):
-            appearance = dict(appearance)
-            appearance.setdefault("refresh_s", 1.0)
-            data["appearance"] = appearance
-        if schema <= 2:
-            if schema == 1:
-                data.setdefault("per_class", {})
-                data.setdefault("class_groups", [])
-            data.setdefault("geometry", "axis_aligned")
+    data = _migrate(dict(data), schema)
     values = dict(_table(data, "", ["schema", *_fields(Config)]))
     del values["schema"]
     for name, cls in _PLAIN_TABLES.items():

@@ -171,9 +171,29 @@ def test_tracky() -> None:
                 similarity=IoU(buffer=0.5) * HeightOverlap(),
                 min_similarity=0.2,
             ),
+            Match(
+                dets="strong",
+                tracks=("reentry",),
+                similarity=IoU(buffer=0.3, track_box="last_seen") * HeightOverlap(),
+                min_similarity=0.05,
+            ),
         ],
-        motion=ConstantVelocity(),
-        lifecycle=Lifecycle(confirm_hits=2, max_unseen_s=1.5, new_track_max_iou=0.5),
+        motion=ConstantVelocity(
+            position_noise=0.25,
+            noise_by_score=True,
+            noise_score_scale=2.5,
+            noise_score_floor=0.25,
+            freeze_lost_size=True,
+        ),
+        lifecycle=Lifecycle(
+            confirm_hits=2,
+            max_unseen_s=1.5,
+            new_track_max_iou=0.5,
+            reentry_unseen_s=8.0,
+            reentry_margin=0.0,
+            reentry_min_pan=0.35,
+            reentry_pan_tau_s=3.0,
+        ),
         same_class=True,
     )
 
@@ -192,6 +212,10 @@ def test_tracky_options() -> None:
         new_track_max_iou=0.4,
         fade_s=1.0,
         fade_to=0.2,
+        reentry_unseen_s=4.0,
+        reentry_margin=0.05,
+        reentry_min_pan=0.4,
+        reentry_pan_tau_s=2.0,
         same_class=False,
         appearance=True,
         appearance_distance=0.1,
@@ -207,22 +231,41 @@ def test_tracky_options() -> None:
         ("confirmed",),
         ("tentative",),
         ("tentative", "confirmed"),
+        ("reentry",),
         ("lost",),
     ]
-    assert [stage.min_similarity for stage in config.stages] == [0.25, 0.4, 0.35, 0.25, 0.8]
+    assert [stage.min_similarity for stage in config.stages] == [
+        0.25,
+        0.4,
+        0.35,
+        0.25,
+        0.05,
+        0.8,
+    ]
     floor = AppearanceFloor(max_distance=0.1, min_iou=0.4)
     assert config.stages[0].prefer == (floor,)
     assert config.stages[1].prefer == ()
     assert config.stages[2].prefer == (floor,)
     assert config.stages[3].similarity == IoU(buffer=0.3) * HeightOverlap()
-    assert config.stages[4].similarity == Appearance()
-    assert config.motion == ConstantVelocity()
+    assert config.stages[4].similarity == IoU(buffer=0.3, track_box="last_seen") * HeightOverlap()
+    assert config.stages[5].similarity == Appearance()
+    assert config.motion == ConstantVelocity(
+        position_noise=0.25,
+        noise_by_score=True,
+        noise_score_scale=2.5,
+        noise_score_floor=0.25,
+        freeze_lost_size=True,
+    )
     assert config.lifecycle == Lifecycle(
         confirm_hits=3,
         max_unseen_s=2.0,
         new_track_max_iou=0.4,
         fade_s=1.0,
         fade_to=0.2,
+        reentry_unseen_s=4.0,
+        reentry_margin=0.05,
+        reentry_min_pan=0.4,
+        reentry_pan_tau_s=2.0,
     )
     assert config.same_class is False
     assert config.appearance == AppearanceMemory(keep=0.5, refresh_s=0.5)
@@ -230,11 +273,14 @@ def test_tracky_options() -> None:
 
 def test_tracky_stages_follow_the_lifecycle() -> None:
     # No rescue stage when rescue_buffer is 0.
-    assert len(presets.tracky(rescue_buffer=0).stages) == 3
+    no_rescue = presets.tracky(rescue_buffer=0)
+    assert len(no_rescue.stages) == 4
+    assert no_rescue.stages[-1].tracks == ("reentry",)
     # No tentative stage when confirm_hits is 1, and the rescue stage takes only confirmed tracks.
     no_tentative = presets.tracky(confirm_hits=1)
-    assert len(no_tentative.stages) == 3
+    assert len(no_tentative.stages) == 4
     assert no_tentative.stages[2].tracks == ("confirmed",)
+    assert no_tentative.stages[3].tracks == ("reentry",)
     # With max_unseen_s 0 there are no lost tracks to match in the first stage.
     assert presets.tracky(max_unseen_s=0).stages[0].tracks == ("confirmed",)
     # Without weak detections there is no weak stage.
@@ -242,7 +288,22 @@ def test_tracky_stages_follow_the_lifecycle() -> None:
         "strong",
         "strong",
         "strong",
+        "strong",
     ]
+    # Reentry off removes its stage.
+    assert len(presets.tracky(reentry_unseen_s=0).stages) == 4
+    assert all(stage.tracks != ("reentry",) for stage in presets.tracky(reentry_unseen_s=0).stages)
+
+
+def test_tracky_reentry_options_are_validated() -> None:
+    with pytest.raises(ConfigError, match="reentry_unseen_s must be at least 0"):
+        presets.tracky(reentry_unseen_s=-1.0)
+    with pytest.raises(ConfigError, match=r"reentry_margin must be at least 0 and below 0\.5"):
+        presets.tracky(reentry_margin=0.5)
+    with pytest.raises(ConfigError, match="reentry_min_pan must be at least 0"):
+        presets.tracky(reentry_min_pan=-0.1)
+    with pytest.raises(ConfigError, match="reentry_pan_tau_s must be above 0"):
+        presets.tracky(reentry_pan_tau_s=0.0)
 
 
 def test_ocsort() -> None:
@@ -328,9 +389,9 @@ def test_hybridsort_options() -> None:
     assert config.scores == ScoreLevels(strong=0.7, weak=0.2, new_track=0.8)
     assert [s.min_similarity for s in config.stages] == [0.2, 0.4, 0.2, 0.25]
     assert [s.tracks for s in config.stages] == [
-        ("tentative", "confirmed", "lost"),
+        ("tentative", "confirmed", "lost", "reentry"),
         ("tentative", "confirmed"),
-        ("tentative", "confirmed", "lost"),
+        ("tentative", "confirmed", "lost", "reentry"),
         ("tentative", "confirmed"),
     ]
     assert config.stages[0].prefer == (

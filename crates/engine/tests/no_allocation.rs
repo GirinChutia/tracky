@@ -380,6 +380,90 @@ fn check_selective(s: &Spec) {
     assert!(stats.invalid_boxes > 0 && stats.skipped_frames > 0);
 }
 
+#[test]
+fn p2_features_do_not_allocate_after_warm_up() {
+    for oriented in [false, true] {
+        let mut s = base();
+        s.geometry = if oriented {
+            Geometry::Oriented
+        } else {
+            Geometry::AxisAligned
+        };
+        s.lifecycle.reentry_unseen_s = 8.0;
+        s.lifecycle.reentry_margin = 0.0;
+        s.lifecycle.reentry_min_pan = 0.35;
+        s.lifecycle.reentry_pan_tau_s = 3.0;
+        s.image_size = Some((900.0, 900.0));
+        s.motion = Motion::ConstantVelocity(ConstantVelocity {
+            noise_by_score: true,
+            noise_score_scale: 2.5,
+            noise_score_floor: 0.25,
+            freeze_lost_size: true,
+            ..KALMAN
+        });
+        let mut reentry = stage(dets::STRONG, states::REENTRY, 0.05);
+        reentry.similarity = vec![Term::IouLastSeen { buffer: 0.3 }, Term::HeightOverlap];
+        s.stages.push(reentry);
+
+        let mut frames = scene(1, 120, 100, 3);
+        if oriented {
+            frames = frames
+                .into_iter()
+                .enumerate()
+                .map(|(frame, rows)| {
+                    let mut out = Vec::with_capacity(rows.len() / 6 * 7);
+                    for (i, row) in rows.chunks_exact(6).enumerate() {
+                        let [x1, y1, x2, y2, score, class] = row.try_into().expect("six columns");
+                        let angle = (((i * 37 + frame * 13) % 628) as f32) / 100.0 - 3.0;
+                        out.extend([
+                            f32::midpoint(x1, x2),
+                            f32::midpoint(y1, y2),
+                            x2 - x1,
+                            y2 - y1,
+                            angle,
+                            score,
+                            class,
+                        ]);
+                    }
+                    out
+                })
+                .collect();
+        }
+        let options = Options {
+            include: states::TENTATIVE | states::LOST,
+            drop_invalid: true,
+            skip_bad_time: true,
+        };
+        let pans = [
+            Matrix::new([1.0, 0.0, 4.0, 0.0, 1.0, -1.0]),
+            Matrix::new([1.0, 0.0, -3.0, 0.0, 1.0, 0.5]),
+        ];
+        let mut engine = with_options(&s, options);
+        // Warm-up over every buffer, both with a camera matrix and without one.
+        for (f, rows) in frames.iter().enumerate() {
+            let time = f as f64 / 30.0;
+            let camera = if f % 2 == 0 {
+                Some(pans[f % 4 / 2].input())
+            } else {
+                None
+            };
+            engine.update(rows, time, camera, None).unwrap();
+        }
+        engine.reset();
+        for (f, rows) in frames.iter().enumerate() {
+            let time = f as f64 / 30.0;
+            let camera = if f % 2 == 0 {
+                Some(pans[f % 4 / 2].input())
+            } else {
+                None
+            };
+            let before = allocations();
+            engine.update(rows, time, camera, None).unwrap();
+            assert_eq!(allocations() - before, 0, "oriented {oriented}, frame {f}");
+        }
+    }
+}
+
 fn check(s: &Spec) {
     let oriented = s.geometry == Geometry::Oriented;
     let options = Options {
