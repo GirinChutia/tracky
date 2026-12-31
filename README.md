@@ -1,6 +1,8 @@
-<img align="right" src="docs/assets/logo.png" alt="" width="88" height="88" />
+<p align="center">
+  <img src="docs/assets/logo.png" alt="tracky" width="96" height="96" />
+</p>
 
-# tracky
+<h1 align="center">tracky</h1>
 
 Multi-object tracking in Rust, for Python and Rust. Pass in the boxes from any detector, and tracky gives each object an ID that stays with it from frame to frame.
 
