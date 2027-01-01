@@ -167,7 +167,8 @@ def _panel(
     low, high = 0.0, 4.3  # powers of ten, in microseconds
 
     def px(time_us: float) -> float:
-        return x0 + (math.log10(time_us) - low) / (high - low) * (x1 - x0)
+        """Faster is further right."""
+        return x1 - (math.log10(time_us) - low) / (high - low) * (x1 - x0)
 
     def py(hota: float) -> float:
         return y1 - (hota - bottom) / (top - bottom) * (y1 - y0)
@@ -189,8 +190,8 @@ def _panel(
         parts.append(line(x, y1, x, y1 + 5, theme["muted"]))
         parts.append(text(x, y1 + 19, label, theme["muted"], 11.5, anchor="middle"))
 
-    parts.append(text(x0, y1 + 40, "\u2190 faster", theme["ink"], 12, weight=600))
-    parts.append(text(x1, y1 + 40, "slower \u2192", theme["ink"], 12, anchor="end", weight=600))
+    parts.append(text(x0, y1 + 40, "\u2190 slower", theme["ink"], 12, weight=600))
+    parts.append(text(x1, y1 + 40, "faster \u2192", theme["ink"], 12, anchor="end", weight=600))
     caption = "Time per video frame"
     parts.append(text((x0 + x1) / 2, y1 + 40, caption, theme["muted"], 12, anchor="middle"))
 
@@ -209,17 +210,19 @@ def _panel(
     x, y = px(ours["median_us"]), py(ours["HOTA"])
     parts.append(mark("tracky", x, y, theme))
     score = f"tracky {ours['HOTA']:.2f}"
-    parts.append(text(x, y - 15, score, theme["ink"], 12.5, anchor="middle", weight=700))
+    parts.append(
+        text(min(x, x1 - 36), y - 15, score, theme["ink"], 12.5, anchor="middle", weight=700)
+    )
 
     best, fastest = data["best_other"], data["fastest_other"]
     row = trackers[best]
     x, y = px(row["median_us"]), py(row["HOTA"])
     label = f'{LABELS[best]} <tspan font-weight="700">{row["HOTA"]:.2f}</tspan>'
-    parts.append(text(min(x, x1 - 78), y - 12, label, theme["ink"], 11.5, anchor="middle"))
+    parts.append(text(max(x, x0 + 78), y - 12, label, theme["ink"], 11.5, anchor="middle"))
     if fastest != best:
         row = trackers[fastest]
         x, y = px(row["median_us"]), py(row["HOTA"])
-        parts.append(text(x - 9, y + 4, LABELS[fastest], theme["muted"], 11.5, anchor="end"))
+        parts.append(text(x + 9, y + 4, LABELS[fastest], theme["muted"], 11.5))
     return parts
 
 
@@ -227,7 +230,7 @@ def accuracy_latency(results: Mapping[str, Any], theme: Mapping[str, str]) -> st
     """HOTA against median time per frame, one panel per dataset."""
     parts = heading(
         "Accuracy and speed of 15 trackers",
-        "Best is top left: fast and accurate. Each step to the right is 10 times slower. "
+        "Best is top right: fast and accurate. Each step to the right is 10 times faster. "
         "Faded: not on the line.",
         theme,
     )
