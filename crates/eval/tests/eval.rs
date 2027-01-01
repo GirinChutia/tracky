@@ -495,6 +495,32 @@ fn mot_csv_parser_rejects_bad_rows() {
 }
 
 #[test]
+fn mot_parser_keeps_large_integer_ids_and_accepts_decimal_forms() {
+    let rows = parse_mot_text(
+        "1,9007199254740992,0,0,10,10\n1,9007199254740993,20,0,10,10\n1,3.0,30,0,10,10\n1,1e3,40,0,10,10\n",
+    )
+    .unwrap();
+    assert_eq!(rows[0].id, 9_007_199_254_740_992);
+    assert_eq!(rows[1].id, 9_007_199_254_740_993);
+    assert_eq!(rows[2].id, 3);
+    assert_eq!(rows[3].id, 1000);
+    let rows =
+        parse_mot_text("1,9223372036854775807,0,0,10,10\n1,-9223372036854775808,0,0,10,10\n")
+            .unwrap();
+    assert_eq!(rows[0].id, i64::MAX);
+    assert_eq!(rows[1].id, i64::MIN);
+    assert!(matches!(
+        parse_mot_text("1,9007199254740993.0,0,0,10,10\n"),
+        Err(Error::Invalid(message)) if message.contains("plain 64-bit integer")
+    ));
+    assert!(matches!(
+        parse_mot_text("1,9223372036854775808,0,0,10,10\n"),
+        Err(Error::Invalid(message)) if message.contains("plain 64-bit integer")
+    ));
+    assert!(parse_mot_text("1,-9223372036854775809,0,0,10,10\n").is_err());
+}
+
+#[test]
 fn evaluate_mot_reads_files_and_matches_in_memory() {
     let gt = "1,1,10,10,20,20,1,-1,-1\n2,1,12,10,20,20,1,-1,-1\n";
     let pred = "1,1,10,10,20,20,0.9,-1,-1\n2,1,12,10,20,20,0.9,-1,-1\n";

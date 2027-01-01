@@ -479,6 +479,31 @@ def test_evaluate_mot_reads_files(tmp_path: Path) -> None:
     assert result.pred_dets == 2
 
 
+def test_evaluate_mot_keeps_large_ids_apart(tmp_path: Path) -> None:
+    gt = tmp_path / "gt.txt"
+    pred = tmp_path / "pred.txt"
+    rows = [
+        "1,9007199254740992,0,0,10,10",
+        "1,9007199254740993,20,0,10,10",
+    ]
+    write_mot(gt, rows)
+    write_mot(pred, rows)
+    result = te.evaluate_mot(gt, pred)
+    assert result.gt_ids == 2
+    assert result.pred_ids == 2
+    assert result.hota == 1.0
+
+
+def test_evaluate_rejects_ids_outside_int64() -> None:
+    good = [([1], [[0, 0, 10, 10]])]
+    with pytest.raises(ValueError, match="ids must fit in int64"):
+        te.evaluate([(np.array([float(2**63)]), np.zeros((1, 4)))], good)
+    with pytest.raises(ValueError, match="ids must fit in int64"):
+        te.evaluate([(np.array([2**64 - 1], dtype=np.uint64), np.zeros((1, 4)))], good)
+    with pytest.raises(ValueError, match="ids must fit in int64"):
+        te.evaluate([(np.array([float(-(2**63) - 2048)]), np.zeros((1, 4)))], good)
+
+
 def test_evaluate_mot_accepts_result_style_columns_in_ground_truth(tmp_path: Path) -> None:
     gt = tmp_path / "gt.txt"
     pred = tmp_path / "pred.txt"

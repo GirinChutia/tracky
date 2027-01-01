@@ -129,10 +129,21 @@ fn finite(value: &str, name: &str, line: usize) -> Result<f64, Error> {
 }
 
 fn whole(value: &str, name: &str, line: usize) -> Result<i64, Error> {
+    const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
+
+    if let Ok(number) = value.parse::<i64>() {
+        return Ok(number);
+    }
     let number = finite(value, name, line)?;
     if number.fract() != 0.0 {
         return Err(Error::Invalid(format!(
             "line {line}: {name} must be a whole number, got {value:?}"
+        )));
+    }
+    // At 2^53 a decimal form is ambiguous with 2^53 + 1 in f64.
+    if number.abs() >= EXACT_LIMIT {
+        return Err(Error::Invalid(format!(
+            "line {line}: {name} is too large; write it as a plain 64-bit integer, got {value:?}"
         )));
     }
     Ok(number as i64)

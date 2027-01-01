@@ -131,7 +131,9 @@ def _ids_array(ids: npt.ArrayLike, name: str, frame: int) -> npt.NDArray[np.int6
                 raise ValueError(f"{name}[{frame}] ids must be finite")
             if not np.equal(id_array, np.trunc(id_array)).all():
                 raise ValueError(f"{name}[{frame}] ids must be whole numbers")
-        if id_array.min() < np.iinfo(np.int64).min or id_array.max() > np.iinfo(np.int64).max:
+        low = int(np.iinfo(np.int64).min)
+        high = int(np.iinfo(np.int64).max)
+        if int(id_array.min()) < low or int(id_array.max()) > high:
             raise ValueError(f"{name}[{frame}] ids must fit in int64")
     checked_ids = np.array(id_array, dtype=np.int64, order="C", copy=True)
     if checked_ids.shape != (id_array.size,):
