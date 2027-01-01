@@ -9,6 +9,7 @@
 
 use pyo3::prelude::*;
 
+mod array;
 mod camera;
 mod engine;
 mod eval;

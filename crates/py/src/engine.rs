@@ -16,6 +16,8 @@ use tracky_engine::{
     Term, Writer,
 };
 
+use crate::array::safe_array;
+
 /// Detections plus tracks from which the engine runs without the interpreter
 /// lock. Taking the lock back from a thread busy with Python takes about 5 ms
 /// (the switch interval), which would turn a frame of a few microseconds into
@@ -537,22 +539,15 @@ impl PyEmbedder<'_, '_> {
             .cast::<PyArrayDyn<f32>>()
             .map_err(|_| PyValueError::new_err("embedder must return a 2D array of numbers"))?;
         let array = array.readonly();
-        let shape = array.shape();
+        let shape = array.shape().to_vec();
         if shape.len() != 2 {
             return Err(PyValueError::new_err(format!(
                 "embedder must return [K, D], got shape {shape:?}"
             )));
         }
+        let array = safe_array(array)?;
         out.clear();
-        if let Ok(slice) = array.as_slice() {
-            out.extend_from_slice(slice);
-        } else {
-            for row in array.as_array().rows() {
-                for &value in row {
-                    out.push(value);
-                }
-            }
-        }
+        out.extend_from_slice(array.as_slice()?);
         Ok(shape[1])
     }
 }
