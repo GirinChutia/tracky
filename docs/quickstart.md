@@ -41,10 +41,8 @@ The first call returns an empty `Tracks`. tracky reports an object on its second
 detection in a single frame does not get an ID. Change this with
 [`confirm_hits`](config.md#lifecycle).
 
-`"tracky"` selects [this package's own default tracker](presets.md#tracky), a five-stage Kalman and
-IoU/height-overlap preset built on the same engine. Pass `"bytetrack"`, `"botsort"`, `"ocsort"`, or
-any of the other published presets to use a paper tracker instead;
-[Choose and tune a tracker](choose-a-tracker.md) compares all 11 presets.
+`"tracky"` is our [default preset](presets.md#tracky). [Choose and tune a tracker](choose-a-tracker.md)
+compares all 11.
 
 ## Input format
 
@@ -299,7 +297,7 @@ print(separate.update(boxes=boxes, scores=np.array([0.9])).ids)
 
 A detection is invalid if a value is NaN or infinite, if `x2 <= x1` or `y2 <= y1`, if a coordinate
 is beyond 1,000,000 pixels in either direction, if the score is outside 0 to 1, or if the class is
-not a whole number or if its absolute value is above 16,777,216.
+not a whole number within ±16,777,216.
 
 By default `update` raises `ValueError` and changes nothing. The message names the first bad row:
 

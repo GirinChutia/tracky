@@ -36,7 +36,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## Crates offered under MIT OR Apache-2.0
 
 tracky uses each of these under the Apache License, Version 2.0. The full text
-is in `LICENSE-APACHE`, which ships next to this file. None of them includes a
+is in `LICENSE`, which ships next to this file. None of them includes a
 `NOTICE` file.
 
 | Crate | Version |

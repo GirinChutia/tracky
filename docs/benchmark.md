@@ -153,8 +153,8 @@ are more objects. In these crowds, most detections score below that limit.
 The interval comes from drawing the videos at random 10,000 times, with repeats. If it includes 0, as on
 MOT17, the result does not show which tracker is more accurate.
 
-On SportsMOT the camera pans a lot. With [`camera=`](moving-cameras.md), `tracky` scores 80.72 there, at about
-2 ms per frame.
+On SportsMOT the camera pans a lot. With [`camera=`](moving-cameras.md), `tracky` scores 80.72 there, for
+about 1 ms more per frame.
 
 ## Limits
 

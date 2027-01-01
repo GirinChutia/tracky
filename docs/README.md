@@ -17,17 +17,15 @@ Start with the [quickstart](quickstart.md) for detector input, track output, and
 
 ## Reference
 
-- [Presets](presets.md): the options and papers of all 11 trackers
+- [Presets](presets.md): the options and papers of all 11 presets, and how they differ from the papers
 - [Configuration](config.md): every setting, and how to build your own tracker
 
 ## Accuracy and speed
 
 - [Detailed benchmark results](benchmark.md): 11 tracky presets and 14 trackers from other packages on the same boxes
 - [Benchmark guide](../benchmarks/README.md): repeat the benchmark, or run it on your own data
-- [Accuracy](accuracy.md): MOT17 with its public boxes, with and without camera motion
 - [Motion noise](motion-noise.md): where the motion defaults come from
 
 ## For contributors
 
 - [Contributing](../CONTRIBUTING.md): build steps, checks, and rules
-- [Presets](presets.md): the paper behind each preset, and the differences

@@ -350,8 +350,7 @@ uv pip install --python .venv-eval --no-deps \
 .venv-eval/bin/python -m benchmarks.accuracy score MOT17/train results --detector SDP
 ```
 
-Results from the earlier MOT17 public-detection and camera-motion study are in
-[`docs/accuracy.md`](../docs/accuracy.md); the current four-dataset YOLOX-X benchmark is in
+The published benchmark uses YOLOX-X boxes instead: see
 [`docs/benchmark.md`](../docs/benchmark.md). MOT17 is licensed for non-commercial use, so do not
 commit or ship its data. Because `tracky`'s current default settings were evaluated using the four
 public datasets (as disclosed in `docs/benchmark.md`), confirming generalization requires separate

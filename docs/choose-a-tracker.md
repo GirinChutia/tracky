@@ -34,7 +34,7 @@ Choose another preset if you need a published method or your video has a particu
 | Medium-score false boxes start new tracks | `botsort` | It needs a score above 0.7 to start a new track, against 0.6 for `bytetrack` | Real objects with scores near 0.6 start later or never |
 | Objects stop, turn or change speed while hidden | `ocsort` | It also looks where a track was last seen | It ignores detections at or below `min_score` |
 | Predicted and detected boxes barely overlap | `cbiou` | It enlarges boxes before comparing them | Larger boxes also overlap more wrong detections |
-| You do not want a motion model | `sfsort` | A track stays where it was last seen | It needs `image_size` (or `edge_margin=0`) and has MOT20 HOTA 29.55 against 73.79 for `tracky`, so dense crowds are a poor fit |
+| You do not want a motion model | `sfsort` | A track stays where it was last seen | It needs `image_size` (or `edge_margin=0`), and misses most people in dense crowds |
 | You want direction and confidence as extra cues | `hybridsort` | It compares overlap, height, direction, and score | It is slightly slower than `bytetrack` |
 | Box shapes vary, or predictions are uncertain | `boosttrack` | It also compares box shape and distance from the prediction | It reports an object the third time it sees it |
 | New tracks start on top of objects you already track | `tracktrack` | It matches confirmed tracks first, and blocks new tracks that overlap them | It can block a new object right beside another one |
@@ -50,9 +50,8 @@ small synthetic scenes, so treat them as starting points rather than measured gu
 
 Options written in lowercase, such as `min_iou`, go to the preset:
 `tracky.Tracker("bytetrack", fps=30, min_iou=0.4)`. Settings written with a class name, such as
-`IoU` or `ConstantVelocity`, need [your own config](config.md#build-your-own-tracker). We tested
-the changes with `sort` and `bytetrack`; other presets share most of the same options, listed in
-[Presets](presets.md). Each preset accepts only the options in its own table.
+`IoU` or `ConstantVelocity`, need [your own config](config.md#build-your-own-tracker). Each preset
+accepts only the options in its own table in [Presets](presets.md).
 
 ### IDs swap between objects
 
@@ -76,7 +75,7 @@ If people cross and boxes alone cannot tell them apart, try [matching by appeara
 | After each missed detection, with `sort` | Set `max_unseen_s` above 0, or use `bytetrack` | A new object nearby is more likely to get the old ID |
 | When its score drops, for example behind glass | Lower `weak_score` | More false detections can attach to tracks |
 | When its class label flickers | Set `same_class=False` | `class_id` still flickers; take the most frequent value |
-| When the camera moves | Pass [`camera=`](moving-cameras.md) | About 0.7 ms for a 1080p frame on an Apple M5 |
+| When the camera moves | Pass [`camera=`](moving-cameras.md) | About 1 ms for a 1080p frame on an Apple M5 |
 
 ### Tracks are false, late or missing
 

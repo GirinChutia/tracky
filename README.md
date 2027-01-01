@@ -1,15 +1,15 @@
 <div align="center">
   <img src="docs/assets/banner.png" alt="tracky" width="320">
 
-  <p><strong>Multi-object tracking in Rust, with a Python API</strong><br />
-  One compiled engine: presets based on 10 published trackers (ByteTrack, BoT-SORT, OC-SORT, and more) plus tracky's own default preset. Works with any detector.</p>
+  <p><strong>Track anything your detector finds</strong><br />
+  ByteTrack, BoT-SORT, OC-SORT, and more in one fast Rust engine, with a simple Python API.</p>
 
   <p>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/ci.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CI&labelColor=0f172a" alt="CI"></a>
     <a href="https://app.codecov.io/gh/GirinChutia/tracky"><img src="https://img.shields.io/codecov/c/github/GirinChutia/tracky?style=flat-square&logo=codecov&logoColor=5eead4&label=coverage&labelColor=0f172a" alt="Coverage"></a>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/codeql.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CodeQL&labelColor=0f172a" alt="CodeQL"></a>
     <a href="https://scorecard.dev/viewer/?uri=github.com/GirinChutia/tracky"><img src="https://img.shields.io/ossf-scorecard/github.com/GirinChutia/tracky?style=flat-square&label=OpenSSF%20Scorecard&labelColor=0f172a" alt="OpenSSF Scorecard"></a>
-    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0d9488?style=flat-square&labelColor=0f172a" alt="License: MIT OR Apache-2.0"></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0d9488?style=flat-square&labelColor=0f172a" alt="License: Apache-2.0"></a>
   </p>
 </div>
 
@@ -36,7 +36,7 @@ pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"
 pip install ultralytics
 ```
 
-`[video]` adds the packages for drawing and the `tracky` command. Ultralytics detects the objects in these examples; it has its own license (AGPL-3.0), and you can use any other detector. For the tracker alone (NumPy as the only Python dependency, free-threaded Python ready), run `pip install git+https://github.com/GirinChutia/tracky`.
+`[video]` adds drawing and the `tracky` command. Ultralytics is the detector in these examples. It has its own license (AGPL-3.0), and you can use any other detector. For the tracker alone, which needs only NumPy, run `pip install git+https://github.com/GirinChutia/tracky`.
 
 ## Try it on a video
 
@@ -98,22 +98,22 @@ for (i, image) in (0..).zip(&images) {
 </td></tr>
 </table>
 
-`tracks.ids` has one ID for each box in `tracks.boxes`. tracky confirms a track on its second detection so single-frame false positives do not produce IDs.
+`tracks.ids` has one ID for each box in `tracks.boxes`. A new object gets its ID on its second detection, so a false detection in a single frame gets none.
 
 For other detectors, `update_from` reads results from supervision, torchvision, and Hugging Face. You can also call `tracker.update(boxes)` with one row per box: `x1, y1, x2, y2, score, class`. The [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) covers both input paths, and [Use tracky in an application](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md) covers live cameras.
 
-In Rust, place the snippet inside `main`, where `images` is a list of image files (one per frame). Add both crates and import the types used:
+For the Rust snippet, `images` is a list of image files, one per frame. Add both crates:
 
 ```sh
 cargo add ultralytics-inference
 cargo add tracky-engine --git https://github.com/GirinChutia/tracky
 ```
 
-`presets::tracky()` matches the Python `"tracky"` preset, except it leaves `image_size: None` (border re-entry off) until you set `image_size`. Re-entry also needs a camera matrix in `update`. The other presets are only in the Python package for now; [`examples/custom.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/custom.rs) shows how to define a custom tracker in Rust.
+The Rust crate has the `tracky` preset only. To build another tracker, see [`examples/custom.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/custom.rs).
 
 ### Switch trackers
 
-`"tracky"` selects [tracky's default tracker](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky), a five-stage Kalman and IoU/height-overlap preset built on the engine. To use one of the other 10 presets instead, pass its name (and any option overrides):
+Pass the name of a preset, and any options to change:
 
 ```python
 import tracky
@@ -123,7 +123,7 @@ tracker = tracky.Tracker("botsort", fps=30, max_unseen_s=2.0)
 tracker = tracky.Tracker("ocsort", fps=30)
 ```
 
-You can also pass a custom or loaded `Config` object to `Tracker(...)`, or a `.toml`/`.json` file path to `--tracker` on the CLI. All 11 presets are listed in the table below; see [Choose and tune a tracker](https://github.com/GirinChutia/tracky/blob/main/docs/choose-a-tracker.md) and [Presets](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md) for details.
+[Choose and tune a tracker](https://github.com/GirinChutia/tracky/blob/main/docs/choose-a-tracker.md) compares the presets, and [Presets](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md) lists their options. You can also [build your own](https://github.com/GirinChutia/tracky/blob/main/docs/config.md#build-your-own-tracker).
 
 ## Results
 
@@ -132,24 +132,23 @@ You can also pass a custom or loaded `Config` object to `Tracker(...)`, or a `.t
   <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="docs/assets/accuracy-latency-light.svg">
 </picture>
 
-HOTA (higher is better) of all 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance:
+HOTA (higher is better) of all 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance. Bold marks the best preset:
 
 | Preset | MOT17 | SportsMOT | MOT20 | DanceTrack | µs per frame (MOT17, Apple M5) |
 |---|---:|---:|---:|---:|---:|
-| [`tracky`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky) | **68.20** | 79.37 | 73.81 | **61.50** | 2.9 |
+| [`tracky`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky) | **68.20** | 79.37 | **73.81** | **61.50** | 2.9 |
 | [`hybridsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#hybridsort) | 67.14 | 78.27 | 73.57 | 60.27 | 3.1 |
 | [`tracktrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracktrack) | 67.28 | 76.15 | 72.78 | 60.50 | 2.5 |
-| [`cbiou`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#cbiou) | 67.60 | 79.38 | 72.25 | 55.55 | 2.4 |
+| [`cbiou`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#cbiou) | 67.60 | **79.38** | 72.25 | 55.55 | 2.4 |
 | [`botsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#botsort) | 67.73 | 75.48 | 73.46 | 57.33 | 2.4 |
 | [`bytetrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 67.22 | 75.46 | 73.54 | 57.34 | 2.5 |
 | [`ocsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#ocsort) | 66.57 | 76.95 | 72.25 | 57.52 | 2.7 |
 | [`deepocsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#deepocsort) | 66.57 | 76.95 | 72.25 | 57.52 | 7.3 |
 | [`boosttrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#boosttrack) | 66.27 | 74.77 | 71.90 | 54.33 | 2.9 |
-| [`sfsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort) | 65.67 | 75.57 | 29.55 | 55.55 | 2.2 |
-| [`sort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 61.95 | 71.47 | 67.86 | 49.24 | 2.2 |
-| Best BoxMOT tracker | 68.05<br>OccluBoost | **82.63**<br>HybridSORT | **74.03**<br>BoT-SORT | 59.62<br>HybridSORT | 765.7 |
+| [`sfsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort) | 65.67 | 75.57 | 29.55 | 55.55 | **2.2** |
+| [`sort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 61.95 | 71.47 | 67.86 | 49.24 | **2.2** |
 
-The [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) cover all 25 trackers, the method, and its limits.
+See the [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) for 14 trackers from other packages, the method, and its limits.
 
 ### Reproduce the results
 
@@ -164,22 +163,22 @@ benchmarks/reproduce.sh DATA          # all four datasets, about 5 hours
 
 ## Why it is fast
 
-Python trackers run separate NumPy calls for each step and allocate intermediate arrays along the way. tracky compiles a configuration into a native plan and executes the entire frame in one Rust call, with zero heap allocations after warm-up. A [counting-allocator test](https://github.com/GirinChutia/tracky/blob/main/crates/engine/tests/no_allocation.rs) checks 32 configurations and fails if any frame allocates.
+tracky processes a whole frame in one Rust call, and allocates no memory after the first frames. A [test](https://github.com/GirinChutia/tracky/blob/main/crates/engine/tests/no_allocation.rs) fails if any later frame allocates.
 
-The core, camera, and ReID crates have zero external Rust dependencies, and `unsafe_code = "deny"` is enforced across the workspace. For multi-camera workloads, `StreamPool` runs streams concurrently on native Rust threads without holding the Python GIL.
+The tracking, camera, and ReID crates have no external Rust dependencies. For many cameras, `StreamPool` runs the streams on native threads without holding the Python GIL.
 
 ## Features
 
 | Feature | What you get |
 |---|---|
-| [11 presets, one engine](https://github.com/GirinChutia/tracky/blob/main/docs/choose-a-tracker.md) | `tracky`, SORT, ByteTrack, OC-SORT, BoT-SORT, HybridSORT, C-BIoU, SFSORT, BoostTrack, TrackTrack, and Deep OC-SORT. Override settings or compose your own tracker from stages and metrics |
-| [Moving cameras](https://github.com/GirinChutia/tracky/blob/main/docs/moving-cameras.md) | Camera motion compensation without OpenCV, about 0.7 ms per 1080p frame |
-| [Selective appearance matching (ReID)](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md) | Bring an ONNX model. Runs only on ambiguous boxes where appearance can change a match |
-| [Oriented bounding boxes (OBB)](https://github.com/GirinChutia/tracky/blob/main/docs/rotated-boxes.md) | Rotated-box tracking for aerial, maritime, and top-down scenes |
-| [Multi-stream concurrency (`StreamPool`)](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md#many-cameras-streampool) | Tracks multiple camera streams concurrently on native Rust threads |
-| [Export and visualization](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md#export-tracks-trackyexport) | CSV, MOT, and COCO export, plus H.264 video drawing with boxes, labels, and trails |
-| [Evaluation, tuning, and ID-switch diagnostics](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md) | HOTA, MOTA, and IDF1 scoring, parameter search, and root-cause reports for ID switches |
-| [State snapshots and live reconfiguration](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md#save-and-restore-a-running-tracker) | Save and restore running tracker state and update settings without restarting |
+| [11 presets, one engine](https://github.com/GirinChutia/tracky/blob/main/docs/choose-a-tracker.md) | `tracky`, SORT, ByteTrack, OC-SORT, BoT-SORT, HybridSORT, C-BIoU, SFSORT, BoostTrack, TrackTrack, and Deep OC-SORT. Change their settings, or build your own tracker |
+| [Moving cameras](https://github.com/GirinChutia/tracky/blob/main/docs/moving-cameras.md) | Camera motion compensation without OpenCV, about 1 ms per 1080p frame |
+| [Appearance matching (ReID)](https://github.com/GirinChutia/tracky/blob/main/docs/reid.md) | Bring an ONNX model. It runs only on the boxes where appearance can change a match |
+| [Rotated boxes](https://github.com/GirinChutia/tracky/blob/main/docs/rotated-boxes.md) | For ships, parcels, and vehicles seen from above |
+| [Many cameras](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md#many-cameras-streampool) | `StreamPool` tracks many streams at once on native threads |
+| [Export and drawing](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md#export-tracks-trackyexport) | CSV, MOT, and COCO export, plus H.264 video drawing with boxes, labels, and trails |
+| [Scoring and tuning](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md) | HOTA, MOTA, and IDF1 scores, a search for better settings, and the cause of each ID switch |
+| [Save, restore, and reconfigure](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md#save-and-restore-a-running-tracker) | Continue after a restart with the same IDs, and change settings while tracking |
 
 ## More examples
 
@@ -197,7 +196,7 @@ The core, camera, and ReID crates have zero external Rust dependencies, and `uns
 </tr>
 </table>
 
-Unedited output with default settings. These clips are not part of the benchmark. [Video credits and licenses](https://github.com/GirinChutia/tracky/blob/main/docs/assets/clips/CREDITS.md).
+Unedited output with default settings, and `geometry="oriented"` for the harbor. These clips are not part of the benchmark. [Video credits and licenses](https://github.com/GirinChutia/tracky/blob/main/docs/assets/clips/CREDITS.md).
 
 ## Sources and contributing
 
@@ -207,4 +206,4 @@ tracky is written from papers, without code from other trackers, and checked wit
 
 ## License
 
-[MIT](https://github.com/GirinChutia/tracky/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/GirinChutia/tracky/blob/main/LICENSE-APACHE), at your option.
+[Apache-2.0](https://github.com/GirinChutia/tracky/blob/main/LICENSE)

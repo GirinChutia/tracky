@@ -49,8 +49,7 @@ which comes with
 `pip install "tracky[onnx] @ git+https://github.com/GirinChutia/tracky"`.
 
 You can pass any callable that takes the image and boxes and returns one row for each box. This one
-uses the average color of each box as a lighting-sensitive sanity check that exercises the loop
-without a model; it does not separate objects reliably:
+uses the average color of each box. It is only a check that the loop works, not a useful model:
 
 ```python
 import numpy as np
@@ -92,9 +91,7 @@ propagates unchanged.
 
 Only strong detections can be embedded. Most presets put the strong level at 0.6; `sort` uses 0.5
 and `sfsort` 0.82. Selection runs after camera motion and prediction, so an overlap is between the
-detection's box and each track's predicted box after camera motion. Overlap means positive width
-and positive height of the intersection. The table lists the three conditions that select a strong
-detection for embedding.
+detection's box and each track's predicted box after camera motion.
 
 | Overlap | Embedded when |
 |---|---|
@@ -231,16 +228,12 @@ We have only measured appearance on simulated crowds, not on real video, so comp
 your own video before you rely on it.
 
 `python -m benchmarks.appearance` simulates 40 people who cross and hide, with embeddings at three
-levels of noise. The table lists ID switches for each tracker and noise level.
+levels of noise. These are the ID switches over all three:
 
-| Tracker | Noise 0.3 | Noise 0.7 | Noise 1.5 | Total |
-|---|---:|---:|---:|---:|
-| `botsort` | 248 | 248 | 248 | 744 |
-| `botsort` with appearance | 242 | 242 | 248 | 732 |
-| `deepocsort` without appearance (`ocsort`) | 258 | 258 | 258 | 774 |
-| `deepocsort` | 237 | 241 | 241 | 719 |
-
-The gain is small here: 2% fewer switches for `botsort` and 7% fewer for `deepocsort`.
+| Tracker | Without appearance | With appearance |
+|---|---:|---:|
+| `botsort` | 732 | 720 |
+| `deepocsort` (`ocsort` without) | 816 | 767 |
 
 ## What it costs
 
@@ -252,7 +245,7 @@ scene:
 | Scene | Model calls | Boxes embedded |
 |---|---|---|
 | Uncrowded | 5 instead of 150 | 30 instead of 900 |
-| Crowded | 150, the same | 6,922 instead of 7,455 |
+| Crowded | 150, the same | 6,928 instead of 7,455 |
 
 `reid.crops` takes about 3 ms for 50 people in a 1080p frame, on one thread of an Apple M5.
 
@@ -262,8 +255,8 @@ thread of an Apple M5 at these box counts. The times exclude image decode and mo
 | Preset | 100 boxes | 500 boxes |
 |---|---:|---:|
 | `botsort` without appearance | 0.007 ms | 0.032 ms |
-| `botsort` with appearance | 0.039 ms | 0.19 ms |
-| `deepocsort` | 0.38 ms | 8.3 ms |
+| `botsort` with appearance | 0.041 ms | 0.20 ms |
+| `deepocsort` | 0.39 ms | 8.5 ms |
 
 `deepocsort` is slower because it compares every track with every detection. Each track stores one
 float32 embedding: 512 numbers take 2 KiB before overhead, so 500 tracks keep about 1 MiB of

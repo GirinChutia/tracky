@@ -5,6 +5,7 @@ changes are listed here.
 
 ## Unreleased
 
+- tracky is now licensed under Apache-2.0 only. It was MIT OR Apache-2.0.
 - The documentation has an index, `docs/README.md`, and new guides: choosing and tuning a tracker,
   presets, moving cameras, rotated boxes, the command line and using tracky in an application.
   `docs/config.md` is now only the reference.

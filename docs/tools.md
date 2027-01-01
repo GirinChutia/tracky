@@ -95,9 +95,8 @@ and `[x, y, w, h]` boxes. For ground truth in the 8-column MOT format, it
 applies TrackEval's pedestrian preprocessing: it ignores zero-marked and
 non-pedestrian rows and removes tracker boxes matched to distractor classes. These
 are MOT17's rules: MOT20 also has class 6 as a distractor, which counts as a false
-positive here. A
-missing file raises `FileNotFoundError`; malformed rows or a bad threshold
-raise `ValueError`.
+positive here. A missing file raises `FileNotFoundError`; malformed rows or a bad
+threshold raise `ValueError`.
 
 ```python
 Path("gt.txt").write_text(
@@ -153,8 +152,6 @@ print(len(replayed), len(loaded[5].detections))
 | `cache.ground_truth()` | Returns `(ids, boxes)` pairs ready for `tracky.eval.evaluate`; raises `ValueError` when the cache has no ground truth |
 | Properties | `geometry`, `fps`, `image_size`, `embedding_dim`, `has_timestamps`, `has_cameras`, `has_embeddings`, `has_gt`, `metadata`, `tags` |
 
-`replay` runs the ordinary `Tracker.update` path once per cached frame; the cache file stores one raw NumPy array per field and loads without pickle.
-
 ## Export tracks: `tracky.export`
 
 `TrackWriter(path, *, format=None, names=None, image_size=None, video=None,
@@ -182,11 +179,6 @@ strict UTF-8 JSON with no `NaN` or `Infinity`. CSV and MOT write each frame duri
 `append`; COCO keeps the image and annotation records in memory until `close`.
 
 ```python
-from pathlib import Path
-
-import tracky
-from tracky.export import TrackWriter
-
 with TrackWriter("tracks.csv", names={0: "person"}) as writer:
     replay = tracky.Tracker("bytetrack", fps=30)
     for frame in range(3):
@@ -227,30 +219,9 @@ Field paths are dotted, with `[index]` for lists: `scores.strong`,
 `motion.position_noise`, `appearance.keep`, `per_class.2.max_unseen_s` or
 `per_class[2].max_unseen_s`. `apply_overrides(config, params)` applies the same
 paths directly and returns a new validated `Config`; an unknown or invalid path
-raises `ConfigError`. Each trial replays and evaluates every frame, so tuning time
-scales with the number of trials times the total frame count.
+raises `ConfigError`.
 
 ```python
-# Rebuild the sample cache so this section runs on its own.
-import numpy as np
-import tracky
-from tracky.cache import CacheWriter
-from tracky.tune import FloatRange, IntRange, apply_overrides, tune
-
-gt = []
-dets = []
-for f in range(12):
-    box = [60.0 + 4.0 * f, 100.0, 100.0 + 4.0 * f, 180.0]
-    gt.append((np.array([1], dtype=np.int64), np.array([box], dtype=np.float32)))
-    rows = [[*box, 0.9, 0]] if f not in (5, 6) else []
-    if f == 9:
-        rows.append([500.0, 400.0, 540.0, 480.0, 0.8, 0])
-    dets.append(np.array(rows, dtype=np.float32).reshape(-1, 6))
-writer = CacheWriter(fps=30, image_size=(640, 480), metadata={"video": "clip"})
-for frame_index, det in enumerate(dets):
-    writer.append(det, gt_ids=gt[frame_index][0], gt_boxes=gt[frame_index][1])
-loaded = writer.save("tune-clip.npz")
-
 base = tracky.Config(
     stages=[tracky.Match(dets="any", similarity=tracky.IoU(), min_similarity=0.99)],
     scores=tracky.ScoreLevels(strong=0.5, weak=0.1, new_track=0.5, new_track_per_tenfold=-0.1),
@@ -342,9 +313,7 @@ fps=None, image_size=None, invalid="raise", on_bad_time="raise",
 confirmed and lost tracks, and records every event. `sequence` is a
 `SequenceCache` or an iterable of detection frames. If you omit `ground_truth`,
 `trace` uses the ground truth in the cache when it has any. When `ground_truth` is
-given it must have one entry per frame, or `ValueError` is raised. The trace is
-built from the returned tracks in Python and NumPy, so the normal
-`Tracker.update()` path is unchanged.
+given it must have one entry per frame, or `ValueError` is raised.
 
 Timing follows this priority: an explicit `fps` wins and ignores cached
 timestamps; otherwise a cache with timestamps passes them to the tracker;

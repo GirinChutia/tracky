@@ -84,8 +84,7 @@ with tracky.StreamPool("tracky", workers=2, fps=30) as pool:
 | `close(wait=True)` | Stops accepting frames. `wait=True` waits for queued frames; `wait=False` returns at once and lets queued frames finish on the workers. A `with` block calls `close(wait=True)`. After `close`, `add`, `submit` and `update` raise `RuntimeError` |
 
 `add` raises `ValueError` for a stream ID that is already in the pool, and for a stream without a
-config when the pool has no default config. A missing stream ID raises `KeyError` in `submit`,
-`update`, `tracker` and `remove`. Calling `close(wait=True)` from a worker thread raises
+config when the pool has no default config. Calling `close(wait=True)` from a worker thread raises
 `RuntimeError`, because waiting there would deadlock.
 
 In Rust, `tracky_engine::StreamPool` has the same design: `new(workers)`, `add_stream`,
@@ -156,7 +155,7 @@ You can change almost every setting this way. These need a new tracker:
 - `fps` and `geometry`
 - the type of motion model
 - `replay_gaps` from `False` to `True`, while there are tracks
-- `max_tracks` to less than the number of tracks.
+- `max_tracks` to less than the number of tracks
 - a longer history, such as higher `Direction.steps` or `AverageVelocity.steps`, after the tracker
   has dropped older positions
 

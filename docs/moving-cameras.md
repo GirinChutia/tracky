@@ -5,10 +5,8 @@ objects lose their IDs. `tracky.CameraMotion` measures how the background moved 
 Pass its matrix to `update` as `camera=`, and the tracks move with the background before tracky
 compares them with the new boxes.
 
-On the MOT17 videos with a moving camera, this raised the HOTA of `botsort` by up to 10.6 points,
-though on two of the four it changed almost nothing. [Accuracy](accuracy.md#moving-cameras) has the
-numbers. A 1080p frame takes about 0.7 ms on one thread of an Apple M5 at the default `size`,
-excluding the tracker update.
+On SportsMOT, where the camera pans a lot, this raised `tracky` from 79.37 to 80.72 HOTA. Measuring a 1080p
+frame takes about 1 ms on one thread of an Apple M5.
 
 If the camera never moves, leave `camera=` out.
 

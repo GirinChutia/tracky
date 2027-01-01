@@ -181,24 +181,7 @@ print(ids_used(wide_for_lost))
 [1]
 ```
 
-`ocsort` covers this case in another way: its second stage looks where the track
-was last seen.
-
-```python
-import tracky
-
-tracker = tracky.Tracker("ocsort", fps=30)
-ids = set()
-for frame in range(60):
-    x = 100 + 3 * min(frame, 29)
-    box = [[x, 50, x + 40, 130, 0.9, 0]] if not 30 <= frame < 45 else []
-    ids.update(tracker.update(box).ids.tolist())
-print(sorted(ids))
-```
-
-```text
-[1]
-```
+`ocsort` covers this case in another way: its second stage looks where the track was last seen.
 
 ### Parts of different presets
 
@@ -391,10 +374,6 @@ changes nothing.
 A track matched only once has no direction, and neither does one that moved less than
 `min_shift`; they count as if the angle were 0.
 
-On our made-up crowds the direction did not help in total. Turning it off gave 3,119 ID
-switches against 3,125 with the default, and no more in any single test setting. `direction_weight=0` in
-`ocsort` (or no `prefer`) turns it off, so compare the two on your own video.
-
 | Field | Unit and range | Default | A higher value means |
 |---|---|---|---|
 | `per_radian` | similarity per radian, 0 to 10 | 0.2 | direction counts for more against overlap |
@@ -407,8 +386,7 @@ Given as `Match(prefer=[tracky.Confidence()])`. It never allows a pair that
 `min_similarity` refuses. Each allowed pair's value is lowered by
 `weight * abs(track_score-det_score)`, but never below a thousandth of it, where `track_score` is the score of the
 track's latest matched detection and `det_score` is the detection's score. Equal scores
-change nothing. From Hybrid-SORT's confidence cue (TCM,
-Yang et al., AAAI 2024).
+change nothing. From Hybrid-SORT's confidence cue.
 
 | Field | Unit and range | Default | A higher value means |
 |---|---|---|---|
@@ -530,7 +508,7 @@ the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 
 Border re-entry runs only when `reentry_unseen_s` is above 0, `image_size` is known and `update` gets
 `camera=`. Boxes alone cannot tell a pan from objects that all move the same way past a fixed camera.
-The pan is the shift of the image centre, so a zoom or a roll about the centre does not count.
+The pan is the shift of the image center, so a zoom or a roll about the center does not count.
 A lost track whose box crosses the `reentry_margin` border while the camera pans at least
 `reentry_min_pan` box heights per second is flagged away. Stages with `tracks=("reentry",)`
 can match it; while the track is within `max_unseen_s`, stages that take `"lost"` tracks
@@ -580,7 +558,6 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 
 `noise_by_score` scales the measurement noise the same way for axis-aligned and oriented boxes. Both
 `noise_score_scale` and `noise_score_floor` are still validated when the switch is off.
-With `freeze_lost_size=False` nothing extra runs per frame.
 
 `replay_gaps` is `True` or `False` (the default). When a track is found again
 after missed frames, its speed may have drifted far from the object's true motion.
@@ -687,17 +664,16 @@ schema is strict: a missing or unknown field raises `ConfigError`.
 
 Files from older versions still load. tracky fills missing fields with the values below
 and saves them in the current format, schema 4. A file with a newer schema raises
-`ConfigError`. Schema 4 did not change its number when the S2 fields were added, so a
-schema 4 file written before those fields existed also uses these defaults.
+`ConfigError`. Early schema 4 files lack some fields too.
 
 | Missing in | Field | Loads as |
 |---|---|---|
 | Schema 3 and older | `appearance.refresh_s` | 1.0 |
 | Schema 2 and older | `geometry` | `"axis_aligned"` |
 | Schema 1 | `per_class`, `class_groups` | empty |
-| Schema 4 files without the S2 fields | `noise_by_score`, `noise_score_scale`, `noise_score_floor` | `False`, 2.5, 0.25 |
-| Schema 4 files without the S2 fields | `freeze_lost_size` | `False` |
-| Schema 4 files without the S2 fields | `reentry_unseen_s`, `reentry_margin`, `reentry_min_pan`, `reentry_pan_tau_s` | 0.0, 0.0, 0.35, 3.0 |
+| Early schema 4 | `noise_by_score`, `noise_score_scale`, `noise_score_floor` | `False`, 2.5, 0.25 |
+| Early schema 4 | `freeze_lost_size` | `False` |
+| Early schema 4 | `reentry_unseen_s`, `reentry_margin`, `reentry_min_pan`, `reentry_pan_tau_s` | 0.0, 0.0, 0.35, 3.0 |
 
 ## Tracker state format
 
@@ -723,11 +699,8 @@ restore an upright-box state into a tracker for rotated boxes.
 
 ## Calibration details
 
-`tracky.calibrate(sample, *, invalid="raise"|"drop")` suggests `ScoreLevels` from an
-unlabeled sample of detector scores. `sample` can be one `[N]` score array, one `[N, 6]`
-detection array (column 4 is the score), or any iterable of those, one per frame; empty
-frames are skipped. Oriented `[N, 7]` detection arrays are not accepted; pass the score
-column or a `[N, 6]` array instead.
+[`tracky.calibrate`](tools.md#calibrate-score-levels-trackycalibrate) suggests `ScoreLevels` from a sample
+of detector scores.
 
 `levels` has `0 <= weak <= strong <= new_track <= 1`. It splits the scores with Otsu's
 method over a 100-bin histogram of 0 to 1 (the mean of tied best split bins), rounds to
@@ -740,9 +713,3 @@ two decimals, and clamps:
   through `strong`; when there are none, 0.1 capped at `strong`.
 - `new_track`: `strong + 0.1`, capped at 0.95 and at the highest sample score, never
   below `strong`.
-
-`invalid="raise"` (the default) raises `ValueError` on a score that is not finite or is
-outside 0 to 1; `invalid="drop"` ignores it. Any other mode raises `ConfigError`. Bad
-shapes or non-numeric values raise `ValueError`, as does a sample with no valid scores.
-The result is an ordinary `ScoreLevels`, so it saves, loads and works with `Config` and
-`reconfigure()`.

@@ -15,7 +15,7 @@ tracky ran with its default settings, and nobody corrected the boxes or IDs. The
 | `workers.webp` | [worker-zone-detection](https://github.com/intel-iot-devkit/sample-videos) | Intel | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `harbor.webp` | [Top View of a Boat Crossing the River](https://www.pexels.com/video/top-view-of-a-boat-crossing-the-river-4884643/) | Tom Fisk | [Pexels License](https://www.pexels.com/license/) |
 
-The MIT and Apache licenses of tracky do not apply to these clips. The detectors are the
+The Apache license of tracky does not apply to these clips. The detectors are the
 YOLOX-X models in the [benchmark guide](../../../benchmarks/README.md#what-it-downloads), and the
 original [YOLOX-X](https://github.com/Megvii-BaseDetection/YOLOX) for sheep and boats. The
 `harbor.webp` clip uses Ultralytics `yolo26s-obb.pt` at 1280 with only the `ship` class, and the
