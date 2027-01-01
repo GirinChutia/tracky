@@ -33,6 +33,11 @@ impl CameraInput<'_> {
                 ],
             });
         }
+        if self.values.len() != 6 {
+            return Err(Error::CameraLength {
+                len: self.values.len(),
+            });
+        }
         let v = self.values;
         if let Some(&value) = v.iter().find(|value| !value.is_finite()) {
             return Err(Error::CameraValue { value });

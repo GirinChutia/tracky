@@ -305,6 +305,37 @@ fn errors_do_not_poison_the_pool_or_other_streams() {
 }
 
 #[test]
+fn malformed_camera_values_are_errors_and_the_stream_keeps_serving() {
+    let pool = StreamPool::new(1).expect("workers");
+    pool.add_stream("cam", engine(&spec())).expect("stream");
+    let camera = CameraInput {
+        shape: &[2, 3],
+        values: &[],
+    };
+    let bad = pool
+        .submit("cam", vec![], 0.0, Some(camera), None, 0)
+        .expect("queued");
+    let error = bad.wait().expect_err("malformed camera must fail");
+    assert!(error.to_string().contains("camera"), "{error}");
+    let good = pool
+        .submit("cam", flat(&[at(0.0)]), 0.1, None, None, 0)
+        .expect("queued");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let result = loop {
+        if let Some(result) = good.try_wait() {
+            break result;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stream stalled after a bad camera"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    let out = result.expect("stream still works");
+    assert_eq!(out.ids, [1]);
+}
+
+#[test]
 fn remove_waits_for_frames_already_queued() {
     let frames = make_frames(91, 40, 20, 2, 0, false);
     let (expected, final_state) = sequential(&spec(), &frames);

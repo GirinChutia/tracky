@@ -109,6 +109,8 @@ pub enum Error {
     /// `camera` is not a `[2, 3]` array. `ndim` counts its dimensions and `dims`
     /// holds its first two sizes, 0 where there are none.
     CameraShape { ndim: usize, dims: [usize; 2] },
+    /// The values of `camera` do not hold the six numbers of a `[2, 3]` matrix.
+    CameraLength { len: usize },
     /// A value of `camera` is not finite.
     CameraValue { value: f64 },
     /// `a * d - b * c` of `camera` is not above 0: the image would be mirrored or
@@ -248,6 +250,8 @@ pub enum Error {
     },
     /// The stream pool was shut down before a frame finished.
     PoolClosed,
+    /// A stream pool worker panicked while running a frame.
+    WorkerPanicked,
 }
 
 impl fmt::Display for Error {
@@ -447,6 +451,9 @@ impl fmt::Display for Error {
                 } else {
                     write!(f, "camera must have shape [2, 3], got {ndim} dimensions")
                 }
+            }
+            Self::CameraLength { len } => {
+                write!(f, "camera must hold 6 numbers, got {len}")
             }
             Self::CameraValue { value } => {
                 write!(f, "camera must hold finite numbers, got {value:?}")
@@ -651,6 +658,9 @@ impl fmt::Display for Error {
             }
             Self::PoolClosed => {
                 f.write_str("the stream pool was shut down before this frame finished")
+            }
+            Self::WorkerPanicked => {
+                f.write_str("a stream pool worker panicked while running a frame")
             }
         }
     }

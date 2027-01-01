@@ -133,6 +133,26 @@ fn every_camera_error_names_the_camera_and_changes_nothing() {
 }
 
 #[test]
+fn camera_values_must_hold_six_numbers() {
+    let mut e = verbose(&spec());
+    ids(&mut e, 0.0, &[at(0.0)]);
+    let before = snapshot(&e);
+    let short = [1.0, 0.0, 0.0, 0.0, 1.0];
+    let long = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    for values in [&short[..], &long[..], &[][..]] {
+        let camera = Matrix::shaped(&[2, 3], values);
+        let err = e
+            .update(&flat(&[at(1.0)]), 0.1, Some(camera.input()), None)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("camera must hold 6 numbers"),
+            "{err:?}"
+        );
+        assert_eq!(snapshot(&e), before);
+    }
+}
+
+#[test]
 fn time_is_checked_before_the_camera_and_the_camera_before_the_boxes() {
     let mut e = verbose(&spec());
     ids(&mut e, 0.0, &[at(0.0)]);

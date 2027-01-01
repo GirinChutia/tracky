@@ -20,21 +20,28 @@ struct OwnedCamera {
     values: Vec<f64>,
 }
 
-/// One frame waiting to be tracked, and the channel that returns its output.
-struct Task {
+/// One frame waiting to be tracked.
+struct Frame {
     rows: Vec<f32>,
     time: f64,
     camera: Option<OwnedCamera>,
     embeddings: Option<Vec<f32>>,
     embedding_width: usize,
+}
+
+/// One frame waiting to be tracked, and the channel that returns its output.
+struct Task {
+    frame: Frame,
     completion: SyncSender<Result<Output, Error>>,
 }
 
-/// The state of one stream. `engine` is `None` only while a worker runs a frame.
+/// The state of one stream. `engine` is `None` only while a worker runs a frame,
+/// or after a worker panicked on it.
 struct Stream {
     engine: Option<Engine>,
     queue: VecDeque<Task>,
     in_flight: bool,
+    failed: bool,
 }
 
 /// State shared by every worker and by the pool handle.
@@ -151,6 +158,7 @@ impl StreamPool {
                 engine: Some(engine),
                 queue: VecDeque::new(),
                 in_flight: false,
+                failed: false,
             },
         );
         Ok(())
@@ -183,6 +191,9 @@ impl StreamPool {
         let Some(mut entry) = state.streams.remove(id) else {
             return Err(Error::UnknownStream { id: id.to_owned() });
         };
+        if entry.failed {
+            return Err(Error::WorkerPanicked);
+        }
         entry.engine.take().ok_or(Error::PoolClosed)
     }
 
@@ -230,11 +241,13 @@ impl StreamPool {
             values: camera.values.to_vec(),
         });
         let task = Task {
-            rows,
-            time,
-            camera,
-            embeddings,
-            embedding_width,
+            frame: Frame {
+                rows,
+                time,
+                camera,
+                embeddings,
+                embedding_width,
+            },
             completion,
         };
         let shared = SharedState(Arc::clone(&self.shared));
@@ -245,6 +258,10 @@ impl StreamPool {
         let Some(entry) = state.streams.get_mut(id) else {
             return Err(Error::UnknownStream { id: id.to_owned() });
         };
+        if entry.failed {
+            let _ = task.completion.send(Err(Error::WorkerPanicked));
+            return Ok(Ticket { receiver });
+        }
         let start = !entry.in_flight && entry.queue.is_empty();
         entry.queue.push_back(task);
         if start {
@@ -309,6 +326,29 @@ impl Ticket {
 
 /// Worker loop: take one ready stream, run its next frame, put the engine back.
 fn run_worker(shared: &SharedState) {
+    run_worker_with(shared, run_frame);
+}
+
+/// Run one frame on an engine.
+fn run_frame(engine: &mut Engine, frame: &Frame) -> Result<Output, Error> {
+    let camera = frame.camera.as_ref().map(|camera| CameraInput {
+        shape: &camera.shape,
+        values: &camera.values,
+    });
+    let embeddings = frame.embeddings.as_ref().map(|values| EmbeddingInput {
+        dim: frame.embedding_width,
+        values,
+    });
+    engine
+        .update(&frame.rows, frame.time, camera, embeddings)
+        .cloned()
+}
+
+/// Worker loop with the frame runner supplied, so tests can exercise a panic.
+fn run_worker_with(
+    shared: &SharedState,
+    mut run: impl FnMut(&mut Engine, &Frame) -> Result<Output, Error>,
+) {
     loop {
         let (id, mut engine, task) = {
             let mut state = shared.lock();
@@ -321,7 +361,7 @@ fn run_worker(shared: &SharedState) {
                     let Some(entry) = state.streams.get_mut(&id) else {
                         continue;
                     };
-                    if entry.in_flight || entry.queue.is_empty() {
+                    if entry.in_flight || entry.failed || entry.queue.is_empty() {
                         continue;
                     }
                     let Some(task) = entry.queue.pop_front() else {
@@ -341,36 +381,103 @@ fn run_worker(shared: &SharedState) {
             }
         };
 
-        let Task {
-            rows,
-            time,
-            camera,
-            embeddings,
-            embedding_width,
-            completion,
-        } = task;
-        let camera = camera.as_ref().map(|camera| CameraInput {
-            shape: &camera.shape,
-            values: &camera.values,
-        });
-        let embeddings = embeddings.as_ref().map(|values| EmbeddingInput {
-            dim: embedding_width,
-            values,
-        });
-        let result = engine.update(&rows, time, camera, embeddings).cloned();
-        {
+        let Task { frame, completion } = task;
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut engine, &frame)));
+        if let Ok(result) = outcome {
             let mut state = shared.lock();
             let mut requeue = false;
             if let Some(entry) = state.streams.get_mut(&id) {
                 entry.engine = Some(engine);
                 entry.in_flight = false;
-                requeue = !entry.queue.is_empty();
+                requeue = !entry.failed && !entry.queue.is_empty();
             }
             if requeue {
                 state.ready.push_back(id);
             }
             shared.0.wake.notify_all();
+            drop(state);
+            let _ = completion.send(result);
+        } else {
+            let mut state = shared.lock();
+            if let Some(entry) = state.streams.get_mut(&id) {
+                entry.failed = true;
+                entry.in_flight = false;
+                entry.engine = None;
+                for pending in entry.queue.drain(..) {
+                    let _ = pending.completion.send(Err(Error::WorkerPanicked));
+                }
+            }
+            shared.0.wake.notify_all();
+            drop(state);
+            let _ = completion.send(Err(Error::WorkerPanicked));
         }
-        let _ = completion.send(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Options;
+    use crate::plan::Plan;
+    use crate::presets;
+
+    fn test_engine() -> Engine {
+        Engine::new(
+            Plan::new(&presets::tracky()).expect("valid plan"),
+            Options::default(),
+        )
+        .expect("valid engine")
+    }
+
+    #[test]
+    fn a_panicking_worker_fails_its_stream_and_keeps_serving_others() {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(PoolState {
+                streams: HashMap::new(),
+                ready: VecDeque::new(),
+                shutdown: false,
+            }),
+            wake: Condvar::new(),
+        });
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::spawn(move || {
+            run_worker_with(&SharedState(worker_shared), |engine, frame| {
+                assert!(frame.time != 0.0, "test panic");
+                run_frame(engine, frame)
+            });
+        });
+        let pool = StreamPool {
+            shared: Arc::clone(&shared),
+            workers: Vec::new(),
+        };
+        pool.add_stream("bad", test_engine()).expect("bad stream");
+        pool.add_stream("good", test_engine()).expect("good stream");
+        let bad = pool
+            .submit("bad", vec![], 0.0, None, None, 0)
+            .expect("submit");
+        let pending = pool
+            .submit("bad", vec![], 1.0, None, None, 0)
+            .expect("submit");
+        let good = pool
+            .submit("good", vec![], 1.0, None, None, 0)
+            .expect("submit");
+        assert!(matches!(bad.wait(), Err(Error::WorkerPanicked)));
+        assert!(matches!(pending.wait(), Err(Error::WorkerPanicked)));
+        assert!(
+            good.wait().is_ok(),
+            "the worker keeps serving other streams"
+        );
+        let later = pool
+            .submit("bad", vec![], 2.0, None, None, 0)
+            .expect("submit");
+        assert!(matches!(later.wait(), Err(Error::WorkerPanicked)));
+        assert!(matches!(
+            pool.remove_stream("bad"),
+            Err(Error::WorkerPanicked)
+        ));
+        assert!(!pool.has_stream("bad"));
+        drop(pool);
+        worker.join().expect("worker exits cleanly");
     }
 }
