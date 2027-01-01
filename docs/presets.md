@@ -14,8 +14,11 @@ This page lists the options of each preset. To pick one, see
 | [`sfsort`](#sfsort) | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | [`botsort`](#botsort) | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022 |
 | [`hybridsort`](#hybridsort) | Yang et al., "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking", AAAI 2024 (arXiv 2308.00783) |
-| [`boosttrack`](#boosttrack) | Stanojevic and Todorovic, "BoostTrack++", MVA 2024 (arXiv 2408.13003) |
-| [`tracktrack`](#tracktrack) | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 (arXiv 2411.15838) |
+| [`boosttrack`](#boosttrack) | Stanojevic and Todorovic, "BoostTrack++: using tracklet information to detect more objects in multiple object tracking", Filomat 2025 (arXiv 2408.13003) |
+| [`tracktrack`](#tracktrack) | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 |
+
+The presets share one engine and do not copy every part of their papers. Each section lists the main
+differences.
 
 Pass options by name. These two lines make the same tracker:
 
@@ -94,7 +97,7 @@ tracker = tracky.Tracker("tracky", fps=30, image_size=(1920, 1080))
 | `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization |
 | `fade_s` | 0.0 | 0 or more, seconds | ours, from decision 0006; 0 turns fading off, and then `fade_to` must be left at its default |
 | `fade_to` | 0.5 | 0 to 1 | ours, from decision 0006; only with `fade_s` above 0 |
-| `reentry_unseen_s` | 8.0 | 0 or more, seconds | ours: how long a track lost at a border while the camera pans is kept for re-entry; 0 removes the re-entry stage. Needs `image_size` in `Tracker` to act |
+| `reentry_unseen_s` | 8.0 | 0 or more, seconds | ours: how long a track lost at a border while the camera pans is kept for re-entry; 0 removes the re-entry stage. Needs `image_size` in `Tracker` and `camera=` in `update` to act |
 | `reentry_margin` | 0.0 | at least 0 and below 0.5 | ours: fraction of image width and height that counts as the border; 0 means the box edge crosses the image edge |
 | `reentry_min_pan` | 0.35 | 0 or more, box heights per second | ours: camera pan speed above which a border loss is flagged away |
 | `reentry_pan_tau_s` | 3.0 | above 0, seconds | ours: time constant of the pan speed smoothing |
@@ -115,7 +118,7 @@ needs `max_unseen_s` above 0.
 - We chose the stages and values on the same MOT17, MOT20, DanceTrack and SportsMOT videos that we
   use as a [benchmark](benchmark.md), so expect smaller margins on other videos.
 - With MOT17's public boxes, it scored 54.61 HOTA on SDP and 48.62 on FRCNN, close to `tracktrack`.
-- Re-entry only acts when the camera pans faster than `reentry_min_pan`. Without that limit, keeping
+- Re-entry only acts when `camera=` shows that the camera pans faster than `reentry_min_pan`. Without that limit, keeping
   these tracks longer cost about 0.6 HOTA on MOT20 and 0.5 on MOT17.
 - We have not measured the default of `reid_min_similarity` for re-identification. It comes from
   BoT-SORT's distance limit. The stage compares every lost track with every unmatched strong
@@ -152,7 +155,7 @@ the paper.
 | `new_track_max_iou` | 0.5 | above 0 to 1, 1 turns suppression off | ours, from TrackTrack's Track-Aware Initialization; the 0.5 value is ours |
 | `same_class` | `True` | `True`, `False` | ours |
 
-Two stages: strong detections first, then weak ones against the tentative and confirmed tracks left over. When `confirm_hits=1`, no tentative tracks exist, so the weak stage matches confirmed tracks only. Weak detections never revive lost tracks. New tracks that overlap a live track by more than `new_track_max_iou` are suppressed.
+Two stages: strong detections first, then weak ones against the tentative and confirmed tracks left over. When `confirm_hits=1`, no tentative tracks exist, so the weak stage matches confirmed tracks only. Weak detections never revive lost tracks; this is ours, as the ByteTrack paper matches them against all remaining tracks. New tracks that overlap a live track by more than `new_track_max_iou` are suppressed.
 
 In `sort`, `bytetrack` and `ocsort` the motion noise is [ours](motion-noise.md). These presets also
 differ from the papers in other ways. The motion model tracks width and height, where the SORT
@@ -213,7 +216,8 @@ second compares the detections left over with where each track was
 [last seen](config.md#match). A final rescue stage compares strong detections with tentative and confirmed tracks on boxes enlarged by `rescue_buffer`, as in C-BIoU; when `confirm_hits=1`, only confirmed tracks exist for that stage. The Kalman filter has [`replay_gaps`](config.md#constantvelocity)
 on.
 
-`direction_min_shift` is ours, not the paper's. Raise it if people who stand still keep
+`direction_min_shift` is ours, not the paper's. With the default 1, the direction only counts for objects
+that move a whole box size within `direction_steps` matches, so it rarely acts on people who walk. Raise it if people who stand still keep
 changing ID. On made-up crowds, 0 gave about 3.2 times the ID switches of the default 1,
 and `direction_weight=0` gave slightly fewer in total, so compare both on your own video
 (see [`benchmarks.direction_shift`](../benchmarks/README.md)).
@@ -331,6 +335,9 @@ no effect without `appearance=True`, so changing one from its default without it
 `appearance=True` uses Deep OC-SORT's bonus and score-weighted memory, not a separate
 model, and `update` then needs `embeddings=`.
 
+The preset simplifies two cues of the paper. Confidence is the score of the latest match, not a
+predicted one, and direction uses the box centers over one interval, not the four corners over several.
+
 ## `boosttrack`
 
 | Option | Default | Range | Source |
@@ -359,6 +366,9 @@ without gap replay. With `appearance=True`, the stage also prefers pairs by
 (`keep` 0.95); `update` then needs `embeddings=`. Without `appearance=True`, leave the other
 `appearance_` options at their defaults.
 
+The preset takes the shape and motion cues from BoostTrack++. It leaves out the paper's confidence boosts,
+which decide there which weak detections may match, so weak detections match here without one.
+
 ## `tracktrack`
 
 | Option | Default | Range | Source |
@@ -386,3 +396,6 @@ Track-Aware Initialization. With `appearance=True`, the confirmed and leftover s
 prefer pairs by `AppearanceFloor`, and only strong detections change the memory (`keep` 0.9);
 `update` then needs `embeddings=`. Without `appearance=True`, leave the other
 `appearance_` options at their defaults.
+
+Matching in stages is ours: the paper matches all tracks and detections jointly. The preset takes the
+height-modulated overlap and Track-Aware Initialization from it.

@@ -27,7 +27,17 @@ changes are listed here.
 - MOT17 and MOT20 now use the same ablation split as BoxMOT.
 - Corrected the benchmark again: the detector now gets normalized images, as in its training, and MOT20
   is scored with its own rules. Most scores rose for every package. The `tracky` preset is first on MOT17
-  and DanceTrack, second on SportsMOT and third on MOT20; before, it was first on all four.
+  and DanceTrack, and third on SportsMOT and MOT20; before, it was first on all four.
+- Fixed wrong IDs:
+  - A track no longer comes back with its old ID after a gap between two calls that is longer than its
+    limit, such as a stalled stream. Slow streams keep their tracks.
+  - Border re-entry of the `tracky` preset now needs `camera=`. It used to guess the pan from the
+    boxes, so on a fixed camera people walking the same way could give a new person an old ID. Without
+    `camera=`, `tracky` scores 79.37 HOTA on SportsMOT instead of 81.75. A zoom or a roll about the image
+    centre no longer counts as a pan.
+  - `AppearanceBonus`, `Confidence`, `Shape` and `Mahalanobis` lower the pairs that fit less well instead
+    of raising every pair. Two weak matches could beat a strong one and swap two IDs. This changes
+    `deepocsort`, `hybridsort` and `boosttrack`.
 - Fixed in tracking:
   - Arrays in column order or with unusual strides or alignment are read correctly everywhere. An
     `embedder` that returned a column-ordered array used to mix up the appearance of objects.

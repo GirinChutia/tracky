@@ -2,7 +2,7 @@
   <img src="docs/assets/banner.png" alt="tracky" width="320">
 
   <p><strong>Multi-object tracking in Rust, with a Python API</strong><br />
-  One compiled engine: 10 published trackers (ByteTrack, BoT-SORT, OC-SORT, and more) plus tracky's own default preset. Works with any detector.</p>
+  One compiled engine: presets based on 10 published trackers (ByteTrack, BoT-SORT, OC-SORT, and more) plus tracky's own default preset. Works with any detector.</p>
 
   <p>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/ci.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CI&labelColor=0f172a" alt="CI"></a>
@@ -109,7 +109,7 @@ cargo add ultralytics-inference
 cargo add tracky-engine --git https://github.com/GirinChutia/tracky
 ```
 
-`presets::tracky()` matches the Python `"tracky"` preset, except it leaves `image_size: None` (border re-entry off) until you set `image_size`. The other presets are only in the Python package for now; [`examples/custom.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/custom.rs) shows how to define a custom tracker in Rust.
+`presets::tracky()` matches the Python `"tracky"` preset, except it leaves `image_size: None` (border re-entry off) until you set `image_size`. Re-entry also needs a camera matrix in `update`. The other presets are only in the Python package for now; [`examples/custom.rs`](https://github.com/GirinChutia/tracky/blob/main/crates/engine/examples/custom.rs) shows how to define a custom tracker in Rust.
 
 ### Switch trackers
 
@@ -159,11 +159,11 @@ All 11 supported presets at default settings (boxes only, no camera motion or ap
     <tr>
       <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky"><code>tracky</code></a></td>
       <td>Optional</td>
-      <td align="right"><strong>68.15</strong></td>
+      <td align="right"><strong>68.20</strong></td>
       <td align="right">2.9</td>
-      <td align="right">81.75</td>
+      <td align="right">79.37</td>
       <td align="right">2.6</td>
-      <td align="right">73.79</td>
+      <td align="right">73.81</td>
       <td align="right">19.0</td>
       <td align="right"><strong>61.50</strong></td>
       <td align="right">2.1</td>
@@ -171,13 +171,13 @@ All 11 supported presets at default settings (boxes only, no camera motion or ap
     <tr>
       <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#hybridsort"><code>hybridsort</code></a></td>
       <td>Optional</td>
-      <td align="right">67.17</td>
+      <td align="right">67.14</td>
       <td align="right">3.1</td>
-      <td align="right">78.41</td>
+      <td align="right">78.27</td>
       <td align="right">2.8</td>
       <td align="right">73.57</td>
       <td align="right">21.8</td>
-      <td align="right">60.08</td>
+      <td align="right">60.27</td>
       <td align="right">2.2</td>
     </tr>
     <tr>
@@ -243,25 +243,25 @@ All 11 supported presets at default settings (boxes only, no camera motion or ap
     <tr>
       <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#deepocsort"><code>deepocsort</code></a></td>
       <td>Required</td>
-      <td align="right">66.27</td>
+      <td align="right">66.57</td>
       <td align="right">7.3</td>
-      <td align="right">76.86</td>
+      <td align="right">76.95</td>
       <td align="right">6.2</td>
-      <td align="right">71.58</td>
+      <td align="right">72.25</td>
       <td align="right">213.2</td>
-      <td align="right">56.40</td>
+      <td align="right">57.52</td>
       <td align="right">4.7</td>
     </tr>
     <tr>
       <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#boosttrack"><code>boosttrack</code></a></td>
       <td>Optional</td>
-      <td align="right">65.83</td>
+      <td align="right">66.27</td>
       <td align="right">2.9</td>
-      <td align="right">75.25</td>
+      <td align="right">74.77</td>
       <td align="right">2.5</td>
-      <td align="right">70.00</td>
+      <td align="right">71.90</td>
       <td align="right">23.7</td>
-      <td align="right">54.77</td>
+      <td align="right">54.33</td>
       <td align="right">2.2</td>
     </tr>
     <tr>
@@ -307,7 +307,7 @@ All 11 presets support moving cameras (`camera=`) and oriented bounding boxes (`
 
 We evaluated 25 trackers (11 tracky presets and 14 trackers from BoxMOT, Roboflow trackers, and supervision) on the same YOLOX-X boxes, scored with [TrackEval](https://github.com/JonathonLuiten/TrackEval). Times cover tracker execution only, without the detector, on one thread of an Apple M5. We chose tracky's default settings using these same four datasets, so scores on unseen videos can be lower.
 
-The `"tracky"` preset has the highest HOTA on MOT17 and DanceTrack, running 138x to 334x faster than the highest-HOTA external tracker across the four datasets. On SportsMOT, BoxMOT's HybridSORT scores higher, and on MOT20, BoxMOT's BoT-SORT and OccluBoost score higher. On MOT17 and SportsMOT, the HOTA differences fall within the 95% paired-bootstrap interval. The [detailed benchmark results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) report all 25 trackers, IDF1, ID switches, p99 latency, bootstrap intervals, the method, and its limits.
+The `"tracky"` preset has the highest HOTA on MOT17 and DanceTrack, running 138x to 334x faster than the highest-HOTA external tracker across the four datasets, and 43x to 55x faster than the fastest one. On SportsMOT, BoxMOT's HybridSORT scores 3.3 points higher, and on MOT20, BoxMOT's BoT-SORT and OccluBoost score higher. On MOT17, the 95% paired-bootstrap interval of the difference includes 0. With `camera=`, `tracky` scores 80.72 on SportsMOT. The [detailed benchmark results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) report all 25 trackers, IDF1, ID switches, p99 latency, bootstrap intervals, the method, and its limits.
 
 ### Reproduce the results
 
@@ -353,13 +353,16 @@ The core, camera, and ReID crates have zero external Rust dependencies, and `uns
 <td width="50%" align="center"><img src="docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID, and a trail"><br>Football, filmed from the stands</td>
 <td width="50%" align="center"><img src="docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID, and a trail"><br>Workers in a safety zone</td>
 </tr>
+<tr>
+<td colspan="2" align="center"><img src="docs/assets/clips/harbor.webp" width="380" alt="Cargo boats in a harbor seen from directly above. Each boat has a rotated box and an ID, and a moving boat leaves a trail."><br>Boats in a harbor, tracked with rotated boxes</td>
+</tr>
 </table>
 
 Unedited output with default settings. These clips are not part of the benchmark. [Video credits and licenses](https://github.com/GirinChutia/tracky/blob/main/docs/assets/clips/CREDITS.md).
 
-## Provenance and contributing
+## Sources and contributing
 
-Every algorithm in tracky is implemented from its paper, recorded in [`PROVENANCE.md`](https://github.com/GirinChutia/tracky/blob/main/PROVENANCE.md), and checked with an automated code-similarity scan before release.
+tracky is written from papers, without code from other trackers, and checked with an automated code-similarity scan before release. [Presets](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md) cites each paper and lists where a preset differs from it.
 
 [CONTRIBUTING.md](https://github.com/GirinChutia/tracky/blob/main/CONTRIBUTING.md) covers build steps, checks, and contribution rules. If a video gives bad tracks, [open an issue](https://github.com/GirinChutia/tracky/issues) with the detector and settings you used.
 

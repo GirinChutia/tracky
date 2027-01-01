@@ -279,7 +279,7 @@ weight instead, as Deep OC-SORT sets it.
 | Block | Used by | What it does |
 |---|---|---|
 | [`AppearanceFloor`](config.md#appearancefloor) | `botsort`, `tracktrack`, `tracky` | Counts a pair that looks alike at least as much as its overlap |
-| [`AppearanceBonus`](config.md#appearancebonus) | `deepocsort`, `hybridsort`, `boosttrack` | Raises a pair whose looks stand out among the others |
+| [`AppearanceBonus`](config.md#appearancebonus) | `deepocsort`, `hybridsort`, `boosttrack` | Lowers a pair whose looks fit less well than those of the others |
 | [`Appearance`](config.md#match) | `tracky` with `reid=True` | Matches by looks alone, above `reid_min_similarity` (0.75) |
 
 `AppearanceFloor` and `AppearanceBonus` only choose among pairs whose boxes already overlap enough.

@@ -8,7 +8,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// A pair's value after the direction penalty is never below its similarity divided
+/// A pair's value after a penalty is never below its similarity divided
 /// by this.
 const FLOOR: f32 = 1000.0;
 
@@ -25,6 +25,54 @@ use crate::candidates::Candidates;
 use crate::filter::measurement_variance;
 use crate::oriented::{align_oriented, intersection_metrics};
 use crate::tracks::{Observation, Tracks};
+
+/// `value` less `penalty`, but at least `value / 1000` and above 0, so that an allowed
+/// pair can still be matched when nothing better is free.
+#[inline]
+pub(crate) fn lowered(value: f32, penalty: f32) -> f32 {
+    (value - penalty).max((value / FLOOR).max(SMALLEST))
+}
+
+/// Buffers of the cues that compare a pair with its alternatives.
+#[derive(Default)]
+pub struct CueScratch {
+    /// The cue of each candidate pair, in the order of the candidates.
+    cue: Vec<f32>,
+    /// Largest cue of each detection.
+    det_top: Vec<f32>,
+}
+
+/// Lower each pair by what its cue lacks to the largest cue among the candidate pairs of its
+/// track and of its detection, see [`lowered`]. `cue[k]` belongs to candidate `k`, is at
+/// least 0, and `NaN` if it says nothing about the pair, which then keeps its value.
+///
+/// Adding the cue instead would reward every extra pair, since staying unmatched is worth 0:
+/// two weak pairs would beat one strong pair even if all cues were the same. Lowering by the
+/// distance to a perfect cue would push every poor pair to the floor, where the cue no longer
+/// tells them apart.
+pub(crate) fn lower_to_best(cue: &[f32], det_top: &mut Vec<f32>, c: &mut Candidates) {
+    det_top.clear();
+    det_top.resize(c.cols, 0.0);
+    // `max` skips `NaN`.
+    for (&cue, &col) in cue.iter().zip(&c.col) {
+        let top = &mut det_top[col as usize];
+        *top = top.max(cue);
+    }
+    let mut start = 0;
+    for row in 0..c.rows() {
+        let end = c.row_start[row + 1] as usize;
+        let track_top = cue[start..end]
+            .iter()
+            .fold(0.0_f32, |top, &cue| top.max(cue));
+        for k in start..end {
+            if !cue[k].is_nan() {
+                let top = track_top.max(det_top[c.col[k] as usize]);
+                c.gain[k] = lowered(c.gain[k], top - cue[k]);
+            }
+        }
+        start = end;
+    }
+}
 
 /// Replace the `IoU` of each pair with the `BBSI` of its two boxes:
 /// `(IoU - distance of the centres + agreement of height and width) / 3`.
@@ -141,14 +189,16 @@ pub fn add_shape_oriented(
     tracks: OrientedBoxesRef<'_>,
     dets: OrientedBoxesRef<'_>,
     weight: f32,
+    scratch: &mut CueScratch,
     c: &mut Candidates,
 ) {
+    scratch.cue.clear();
     let mut start = 0;
     for row in 0..c.rows() {
         let end = c.row_start[row + 1] as usize;
         let (tw, th) = (tracks.w[row], tracks.h[row]);
         let track_angle = tracks.angle[row];
-        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+        for &col in &c.col[start..end] {
             let j = col as usize;
             let (det_w, det_h, _) =
                 align_oriented(track_angle, dets.w[j], dets.h[j], dets.angle[j]);
@@ -164,10 +214,11 @@ pub fn add_shape_oriented(
             } else {
                 0.0
             };
-            *gain += weight * (-(dw + dh)).exp();
+            scratch.cue.push(weight * (-(dw + dh)).exp());
         }
         start = end;
     }
+    lower_to_best(&scratch.cue, &mut scratch.det_top, c);
 }
 
 /// Oriented counterpart of [`add_direction`]. The `min_shift` length tests
@@ -227,8 +278,7 @@ pub fn add_direction_oriented(
 
     let per_radian = direction.per_radian;
     for ((gain, &cross), &dot) in c.gain.iter_mut().zip(cross.iter()).zip(dot.iter()) {
-        let penalised = *gain - per_radian * angle(cross, dot);
-        *gain = penalised.max((*gain / FLOOR).max(SMALLEST));
+        *gain = lowered(*gain, per_radian * angle(cross, dot));
     }
 }
 
@@ -240,6 +290,7 @@ pub fn add_direction_oriented(
 /// # Panics
 ///
 /// If `tracks` is axis-aligned.
+#[allow(clippy::too_many_arguments)] // The two sides, the noise and the buffers.
 pub fn add_mahalanobis_oriented(
     tracks: &Tracks,
     track_boxes: OrientedBoxesRef<'_>,
@@ -247,6 +298,7 @@ pub fn add_mahalanobis_oriented(
     dets: OrientedBoxesRef<'_>,
     r: f32,
     weight: f32,
+    scratch: &mut CueScratch,
     c: &mut Candidates,
 ) {
     let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
@@ -255,6 +307,7 @@ pub fn add_mahalanobis_oriented(
         .expect("add_mahalanobis_oriented needs an oriented storage")
         .p_pp;
     let (widths, heights) = (&tracks.w().pos, &tracks.h().pos);
+    scratch.cue.clear();
     let mut start = 0;
     for row in 0..c.rows() {
         let end = c.row_start[row + 1] as usize;
@@ -275,7 +328,7 @@ pub fn add_mahalanobis_oriented(
             p_h[track] + measurement_variance(r, h, 1.0),
             p_angle[track] + measurement_variance(r, 1.0, 1.0),
         ];
-        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+        for &col in &c.col[start..end] {
             let j = col as usize;
             let (dw, dh, da) = align_oriented(track_box[4], dets.w[j], dets.h[j], dets.angle[j]);
             let detection = [dets.cx[j], dets.cy[j], dw, dh, da];
@@ -287,14 +340,19 @@ pub fn add_mahalanobis_oriented(
                     d2 += diff * diff / s;
                 }
             }
-            *gain += weight * (-d2 / CHI2_GATE).exp();
+            scratch.cue.push(weight * (-d2 / CHI2_GATE).exp());
         }
         start = end;
     }
+    lower_to_best(&scratch.cue, &mut scratch.det_top, c);
 }
 
-/// Add the confidence cue of `Hybrid-SORT` to each candidate pair:
-/// `weight * (1 - abs(track_score - det_score))`.
+/// Lower each candidate pair by the confidence cue of `Hybrid-SORT`, to
+/// `max(value - weight * abs(track_score - det_score), value / 1000)`.
+///
+/// It is a penalty and not a bonus of `weight * (1 - difference)`: staying unmatched
+/// is worth 0, so a bonus per pair would let two weak pairs beat one strong pair
+/// without any difference in the scores.
 ///
 /// `track_rows[i]` is the row in `track_scores` of candidate row `i`; `None`
 /// means they are the same. `det_rows[j]` is the row in `det_scores` of
@@ -315,20 +373,28 @@ pub fn add_confidence(
         let track_score = track_scores[track];
         for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
             let det = det_rows.map_or(col as usize, |rows| rows[col as usize] as usize);
-            *gain += weight * (1.0 - (track_score - det_scores[det]).abs());
+            let penalty = weight * (track_score - det_scores[det]).abs();
+            *gain = lowered(*gain, penalty);
         }
         start = end;
     }
 }
 
-/// Add the shape cue of `BoostTrack++` to each candidate pair:
-/// `weight * exp(-(dw + dh))`, where `dw = abs(tw - dw) / max(tw, dw)` and
+/// Lower each candidate pair by what its shape cue of `BoostTrack++` lacks to the best
+/// alternative, see `lower_to_best`. The cue is `weight * exp(-(dw + dh))`, where `dw = abs(tw - dw) / max(tw, dw)` and
 /// `dh = abs(th - dh) / max(th, dh)` are the relative width and height differences,
 /// or 0 when the larger of the two sizes is at most 0.
 ///
 /// Only the candidate pairs are touched, so this never changes which pairs are
-/// allowed. Allocates nothing.
-pub fn add_shape(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, weight: f32, c: &mut Candidates) {
+/// allowed.
+pub fn add_shape(
+    tracks: BoxesRef<'_>,
+    dets: BoxesRef<'_>,
+    weight: f32,
+    scratch: &mut CueScratch,
+    c: &mut Candidates,
+) {
+    scratch.cue.clear();
     let mut start = 0;
     for row in 0..c.rows() {
         let end = c.row_start[row + 1] as usize;
@@ -339,7 +405,7 @@ pub fn add_shape(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, weight: f32, c: &mut 
             tracks.y2[row],
         );
         let (tw, th) = (tx2 - tx1, ty2 - ty1);
-        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+        for &col in &c.col[start..end] {
             let j = col as usize;
             let (det_w, det_h) = (dets.x2[j] - dets.x1[j], dets.y2[j] - dets.y1[j]);
             let largest_w = tw.max(det_w);
@@ -354,13 +420,15 @@ pub fn add_shape(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, weight: f32, c: &mut 
             } else {
                 0.0
             };
-            *gain += weight * (-(dw + dh)).exp();
+            scratch.cue.push(weight * (-(dw + dh)).exp());
         }
         start = end;
     }
+    lower_to_best(&scratch.cue, &mut scratch.det_top, c);
 }
 
-/// Add the Kalman motion-uncertainty cue of `BoostTrack++` to each candidate pair:
+/// Lower each candidate pair by what its Kalman motion-uncertainty cue of `BoostTrack++`
+/// lacks to the best alternative, see `lower_to_best`. The cue is
 /// `weight * exp(-d2 / 9.4877)`, where `d2` is the squared diagonal Mahalanobis
 /// distance between the predicted track box and the detection box in
 /// `(cx, cy, w, h)`, over the innovation variance `p_pp + r` of each coordinate.
@@ -369,6 +437,7 @@ pub fn add_shape(tracks: BoxesRef<'_>, dets: BoxesRef<'_>, weight: f32, c: &mut 
 /// `track_rows[i]` is the row in `tracks` and `track_boxes` of candidate row `i`;
 /// `None` means they are the same. `track_boxes` holds the predicted boxes of all
 /// tracks, in row order. Allocates nothing.
+#[allow(clippy::too_many_arguments)] // The two sides, the noise and the buffers.
 pub fn add_mahalanobis(
     tracks: &Tracks,
     track_boxes: BoxesRef<'_>,
@@ -376,10 +445,12 @@ pub fn add_mahalanobis(
     dets: BoxesRef<'_>,
     r: f32,
     weight: f32,
+    scratch: &mut CueScratch,
     c: &mut Candidates,
 ) {
     let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
     let (widths, heights) = (&tracks.w().pos, &tracks.h().pos);
+    scratch.cue.clear();
     let mut start = 0;
     for row in 0..c.rows() {
         let end = c.row_start[row + 1] as usize;
@@ -400,7 +471,7 @@ pub fn add_mahalanobis(
             p_w[track] + measurement_variance(r, w, 1.0),
             p_h[track] + measurement_variance(r, h, 1.0),
         ];
-        for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
+        for &col in &c.col[start..end] {
             let j = col as usize;
             let detection = [
                 f32::midpoint(dets.x1[j], dets.x2[j]),
@@ -416,10 +487,11 @@ pub fn add_mahalanobis(
                     d2 += diff * diff / s;
                 }
             }
-            *gain += weight * (-d2 / CHI2_GATE).exp();
+            scratch.cue.push(weight * (-d2 / CHI2_GATE).exp());
         }
         start = end;
     }
+    lower_to_best(&scratch.cue, &mut scratch.det_top, c);
 }
 
 /// How much a pair that turns away from the track's direction is penalised.
@@ -519,8 +591,7 @@ pub fn add_direction(
     // Apart from the gathering above, so that this loop vectorises.
     let per_radian = direction.per_radian;
     for ((gain, &cross), &dot) in c.gain.iter_mut().zip(cross.iter()).zip(dot.iter()) {
-        let penalised = *gain - per_radian * angle(cross, dot);
-        *gain = penalised.max((*gain / FLOOR).max(SMALLEST));
+        *gain = lowered(*gain, per_radian * angle(cross, dot));
     }
 }
 
@@ -683,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn confidence_adds_the_score_gap_and_follows_row_maps() {
+    fn confidence_lowers_by_the_score_gap_and_follows_row_maps() {
         let mut c = Candidates::default();
         c.reset(2);
         c.col.extend([0, 1]);
@@ -699,8 +770,9 @@ mod tests {
             0.25,
             &mut c,
         );
-        assert!((c.gain[0] - (0.4 + 0.25 * (1.0 - 0.3))).abs() < 1e-7);
-        assert!((c.gain[1] - 0.75).abs() < 1e-7);
+        assert!((c.gain[0] - (0.4 - 0.25 * 0.3)).abs() < 1e-7);
+        // Equal scores change nothing.
+        assert_eq!(c.gain[1], 0.5);
     }
 
     #[test]
@@ -750,20 +822,59 @@ mod tests {
     }
 
     #[test]
+    fn a_cue_lowers_to_the_best_alternative() {
+        let mut c = Candidates::default();
+        c.reset(2);
+        for gains in [[0.9, 0.35], [0.35, 0.2]] {
+            c.col.extend([0, 1]);
+            c.gain.extend(gains);
+            c.finish_row();
+        }
+        let start = c.gain.clone();
+        // The same cue everywhere changes nothing.
+        lower_to_best(&[0.2; 4], &mut Vec::new(), &mut c);
+        assert_eq!(c.gain, start);
+        // Pair (1, 1) lacks 0.1 to its track's best. Pair (0, 1) has no cue.
+        lower_to_best(&[0.3, f32::NAN, 0.3, 0.2], &mut Vec::new(), &mut c);
+        assert_eq!(c.gain[..3], start[..3]);
+        assert!((c.gain[3] - 0.1).abs() < 1e-6);
+    }
+
+    /// What each candidate is worth after a cue, the obvious way.
+    fn lowered_f64(before: &[f32], cue: &[f64], c: &Candidates) -> Vec<f64> {
+        let rows: Vec<usize> = (0..c.rows())
+            .flat_map(|r| (c.row_start[r]..c.row_start[r + 1]).map(move |_| r))
+            .collect();
+        (0..cue.len())
+            .map(|k| {
+                let top = (0..cue.len())
+                    .filter(|&o| rows[o] == rows[k] || c.col[o] == c.col[k])
+                    .map(|o| cue[o])
+                    .fold(0.0, f64::max);
+                let value = f64::from(before[k]);
+                (value - (top - cue[k])).max(value / 1000.0)
+            })
+            .collect()
+    }
+
+    #[test]
     fn shape_matches_f64() {
         let mut rng = Rng(4);
         let (tracks, a) = boxes(&mut rng, 40);
         let (dets, b) = boxes(&mut rng, 50);
         let mut c = pairs(&tracks, &dets);
         let before = c.gain.clone();
-        add_shape(tracks.as_ref(), dets.as_ref(), 0.25, &mut c);
+        let mut scratch = CueScratch::default();
+        add_shape(tracks.as_ref(), dets.as_ref(), 0.25, &mut scratch, &mut c);
         assert!(c.col.len() > 100);
+        let mut cue = Vec::new();
         for (row, &a) in a.iter().enumerate() {
             for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
-                let shape = shape_f64(a, b[c.col[k] as usize]);
-                let expected = f64::from(before[k]) + 0.25 * shape;
-                assert!((f64::from(c.gain[k]) - expected).abs() < 1e-5);
+                cue.push(0.25 * shape_f64(a, b[c.col[k] as usize]));
             }
+        }
+        for (&got, want) in c.gain.iter().zip(lowered_f64(&before, &cue, &c)) {
+            assert!((f64::from(got) - want).abs() < 1e-5);
         }
     }
 
@@ -820,6 +931,7 @@ mod tests {
             dets.as_ref(),
             noise.r,
             0.3,
+            &mut CueScratch::default(),
             &mut subset_c,
         );
         let [p_cx, p_cy, p_w, p_h] = tracks.position_variances();
@@ -842,7 +954,7 @@ mod tests {
                 y2 - y1,
             ]
         };
-        let expected = |row: usize, col: usize, before: f32| {
+        let cue_of = |row: usize, col: usize| {
             let track = track_rows[row] as usize;
             let t = centre_size(raw[track]);
             let d = centre_size(raw_dets[col]);
@@ -851,11 +963,13 @@ mod tests {
                 .filter(|&k| s[k] > 0.0)
                 .map(|k| (t[k] - d[k]).powi(2) / s[k])
                 .sum();
-            f64::from(before) + 0.3 * (-d2 / 9.4877).exp()
+            0.3 * (-d2 / 9.4877).exp()
         };
-        assert!((f64::from(subset_c.gain[0]) - expected(0, 0, 0.5)).abs() < 1e-5);
-        assert!((f64::from(subset_c.gain[1]) - expected(0, 2, 0.4)).abs() < 1e-5);
-        assert!((f64::from(subset_c.gain[2]) - expected(1, 3, 0.2)).abs() < 1e-5);
+        let cue = [cue_of(0, 0), cue_of(0, 2), cue_of(1, 3)];
+        let want = lowered_f64(&[0.5, 0.4, 0.2], &cue, &subset_c);
+        for (&got, want) in subset_c.gain.iter().zip(want) {
+            assert!((f64::from(got) - want).abs() < 1e-5);
+        }
 
         // Without a row map, every row uses the track of the same row.
         add_mahalanobis(
@@ -865,21 +979,25 @@ mod tests {
             dets.as_ref(),
             noise.r,
             0.3,
+            &mut CueScratch::default(),
             &mut c,
         );
+        let mut cue = Vec::new();
         for row in 0..3 {
             let t = centre_size(raw[row]);
             let s = variances(row);
-            for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
-                let j = c.col[k] as usize;
+            for &col in &c.col[c.row_start[row] as usize..c.row_start[row + 1] as usize] {
+                let j = col as usize;
                 let d = centre_size(raw_dets[j]);
                 let d2: f64 = (0..4)
                     .filter(|&i| s[i] > 0.0)
                     .map(|i| (t[i] - d[i]).powi(2) / s[i])
                     .sum();
-                let want = f64::from(before[k]) + 0.3 * (-d2 / 9.4877).exp();
-                assert!((f64::from(c.gain[k]) - want).abs() < 1e-5);
+                cue.push(0.3 * (-d2 / 9.4877).exp());
             }
+        }
+        for (&got, want) in c.gain.iter().zip(lowered_f64(&before, &cue, &c)) {
+            assert!((f64::from(got) - want).abs() < 1e-5);
         }
     }
 

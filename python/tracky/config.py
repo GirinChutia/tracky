@@ -535,13 +535,18 @@ class AppearanceFloor:
 class AppearanceBonus:
     """A preference for a detection whose appearance stands out, used in ``Match.prefer``.
 
-    A pair's value grows by ``(weight + (zt + zd) / 2) * max(c, 0)``, where ``c`` is the
+    Each pair has a bonus of ``(weight + (zt + zd) / 2) * max(c, 0)``, where ``c`` is the
     cosine of the track's memory and the detection's embedding. ``zt`` is how clearly the
     track has one favourite detection: the gap between its best and second best cosine over
-    the detections of the stage, at most ``boost``. It raises every pair of the track, not
-    only the favourite. ``zd`` is the same for the detection over the tracks. The ``max`` is
-    ours: a negative cosine must not lower an allowed pair. It never changes which pairs are
-    allowed. From Deep OC-SORT, section 3.4.
+    the detections of the stage, at most ``boost``. It counts for every pair of the
+    track, not only the favourite. ``zd`` is the same for the detection over the tracks. The
+    ``max`` is ours. From Deep OC-SORT, section 3.4.
+
+    A pair's value is lowered by what its bonus lacks to the largest bonus among the allowed
+    pairs of its track and of its detection, but never below a thousandth of it. So looks
+    that do not tell the pairs apart change nothing, and two weak pairs cannot beat a strong
+    one by collecting two bonuses. A pair without an embedding keeps its value. It never
+    changes which pairs are allowed.
     """
 
     weight: float = 0.75
@@ -563,15 +568,15 @@ class Confidence:
     """A preference for detections whose score is close to the track's latest match.
 
     Used in ``Match.prefer``. It never changes which pairs are allowed. Each allowed
-    pair's value gains ``weight * (1 - abs(track_score - det_score))`` in the assignment,
+    pair's value is lowered by ``weight * abs(track_score - det_score)`` in the assignment,
     where ``track_score`` is the score of the track's latest matched detection and
-    ``det_score`` is the detection's score. A perfect score match gains ``weight``; a
-    score difference of 1 gains 0. From Hybrid-SORT's confidence cue (TCM, Yang et al.,
+    ``det_score`` is the detection's score, but never below a thousandth of it. Equal
+    scores change nothing. From Hybrid-SORT's confidence cue (TCM, Yang et al.,
     AAAI 2024).
     """
 
     weight: float = 0.2
-    """How much a perfect score match adds, 0 to 1."""
+    """How much a score difference of 1 lowers a pair, 0 to 1."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -584,15 +589,16 @@ class Shape:
     """A preference for detections whose box has a similar shape, used in ``Match.prefer``.
 
     Used in ``Match.prefer``. It never changes which pairs are allowed. Each allowed
-    pair's value gains ``weight * exp(-(dw + dh))``, where ``dw`` is
+    pair has a cue of ``weight * exp(-(dw + dh))``, where ``dw`` is
     ``abs(track_width - det_width) / max(track_width, det_width)`` and ``dh`` is the same
-    for height; both are 0 when the larger size is not above 0. The value lies between
-    ``exp(-2)`` and 1, and equals 1 for boxes of the same aspect ratio. From
-    BoostTrack++'s shape similarity cue (Stanojevic and Todorovic, MVA 2024).
+    for height; both are 0 when the larger size is not above 0. The pair's
+    value is lowered by what its cue lacks to the largest cue among the allowed pairs of its
+    track and of its detection, but never below a thousandth of it. From
+    BoostTrack++'s shape similarity cue (Stanojevic and Todorovic, 2025).
     """
 
     weight: float = 0.25
-    """How much an identical width and height adds, 0 to 10."""
+    """The cue of an identical width and height, 0 to 10."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -606,16 +612,17 @@ class Mahalanobis:
 
     Used in ``Match.prefer``. It never changes which pairs are allowed. It needs
     `ConstantVelocity` motion, whose filter keeps the position variance of each box
-    coordinate. Each allowed pair's value gains ``weight * exp(-d2 / 9.4877)``, where
+    coordinate. Each allowed pair has a cue of
+    ``weight * exp(-d2 / 9.4877)``, which lowers the pair as in `Shape`, where
     ``d2`` is the squared diagonal Mahalanobis distance between the predicted track box
     and the detection box in ``(cx, cy, w, h)``, over the innovation variance of each
     coordinate: the predicted position variance plus the measurement noise. The constant
     9.4877 is the 95% gate of a chi-squared distribution with 4 degrees of freedom. From
-    BoostTrack++'s motion-uncertainty cue (Stanojevic and Todorovic, MVA 2024).
+    BoostTrack++'s motion-uncertainty cue (Stanojevic and Todorovic, 2025).
     """
 
     weight: float = 0.25
-    """How much a detection exactly at the predicted box adds, 0 to 10."""
+    """The cue of a detection exactly at the predicted box, 0 to 10."""
 
     def __post_init__(self) -> None:
         """Check the values."""
@@ -750,13 +757,14 @@ class Lifecycle:
     """The lowest factor of fading. 0 to 1; 1 turns fading off."""
     reentry_unseen_s: float = 0.0
     """Seconds a lost track carried out of view by a panning camera stays unseen.
-    Finite, at least 0; 0 turns border re-entry off. Needs ``image_size`` to act."""
+    Finite, at least 0; 0 turns border re-entry off. Needs ``image_size``, and ``camera=`` in
+    `Tracker.update`, to act."""
     reentry_margin: float = 0.0
     """The border width, as a fraction of the image's width and height, at least 0 and
     below 0.5. A lost box crossing it is flagged away while the camera pans. 0 means
     the box edge crossing outside the image."""
     reentry_min_pan: float = 0.35
-    """Camera pan speed, in box heights per second, above which a border loss is
+    """Camera pan speed from ``camera=``, in box heights per second, above which a border loss is
     treated as carried out of view. Finite, at least 0."""
     reentry_pan_tau_s: float = 3.0
     """Time constant of the pan speed smoothing, in seconds. Finite, above 0."""

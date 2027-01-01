@@ -22,7 +22,7 @@ each preset.
 ## Choose a preset
 
 `tracky` is our own method. In our [benchmark](benchmark.md) it has the highest HOTA on MOT17 and
-DanceTrack, and places second on SportsMOT and third on MOT20. We chose its settings on those
+DanceTrack, and places third on SportsMOT and MOT20. We chose its settings on those
 datasets, so expect smaller margins on other videos.
 
 Choose another preset if you need a published method or your video has a particular problem:

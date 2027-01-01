@@ -10,8 +10,8 @@ use tracky_core::oriented::{
 };
 use tracky_core::overlap::Gating;
 use tracky_core::pairs::{
-    Direction, DirectionScratch, add_direction, add_direction_oriented, add_mahalanobis_oriented,
-    add_shape, add_shape_oriented, bbsi_oriented,
+    CueScratch, Direction, DirectionScratch, add_direction, add_direction_oriented,
+    add_mahalanobis_oriented, add_shape, add_shape_oriented, bbsi_oriented,
 };
 use tracky_core::state::{Reader, Writer};
 use tracky_core::tracks::{Affine, Motion, Tracks};
@@ -347,9 +347,15 @@ fn oriented_pairs_and_camera_rotation() {
     flipped.col.extend([0, 1]);
     flipped.gain.extend([0.2, 0.2]);
     flipped.finish_row();
-    add_shape_oriented(boxes.as_ref(), dets.as_ref(), 0.25, &mut flipped);
+    add_shape_oriented(
+        boxes.as_ref(),
+        dets.as_ref(),
+        0.25,
+        &mut CueScratch::default(),
+        &mut flipped,
+    );
     assert!((flipped.gain[0] - flipped.gain[1]).abs() < 1e-5);
-    assert!((flipped.gain[0] - (0.2 + 0.25)).abs() < 1e-4);
+    assert!((flipped.gain[0] - 0.2).abs() < 1e-4);
 
     // Mahalanobis sees the flipped detection as aligned too.
     let mut m_dets = OrientedBoxes::default();
@@ -373,10 +379,10 @@ fn oriented_pairs_and_camera_rotation() {
         m_dets.as_ref(),
         NOISE.r,
         0.25,
+        &mut CueScratch::default(),
         &mut mahal,
     );
-    assert!(mahal.gain[0] > 0.3);
-    assert!(mahal.gain[1] > 0.3);
+    assert!((mahal.gain[0] - 0.1).abs() < 1e-4);
     assert!((mahal.gain[0] - mahal.gain[1]).abs() < 1e-4);
 
     // Camera rotation adds the visual rotation to the continuous angle and

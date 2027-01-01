@@ -93,7 +93,9 @@ print(combined.tp, combined.gt_dets)
 files directly. Each row is `frame,id,x,y,w,h,conf,...`, with 1-based frames
 and `[x, y, w, h]` boxes. For ground truth in the 8-column MOT format, it
 applies TrackEval's pedestrian preprocessing: it ignores zero-marked and
-non-pedestrian rows and removes tracker boxes matched to distractor classes. A
+non-pedestrian rows and removes tracker boxes matched to distractor classes. These
+are MOT17's rules: MOT20 also has class 6 as a distractor, which counts as a false
+positive here. A
 missing file raises `FileNotFoundError`; malformed rows or a bad threshold
 raise `ValueError`.
 

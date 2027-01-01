@@ -91,7 +91,8 @@ from reference.tracker import (
     centre_size,
     size_squared,
 )
-from tracky import _core
+from tracky import _core, presets
+from tracky.tracker import _engine_arguments
 
 FloatArray = NDArray[np.float64]
 CameraArgument = NDArray[np.float64] | None
@@ -1220,39 +1221,11 @@ def weak_changes_memory(base: type[ReferenceEngine]) -> type:
 
 def second_over_candidates(base: type[ReferenceEngine]) -> type:
     class Mistake(base):  # type: ignore[valid-type,misc]
-        def bonus(
-            self,
-            tracks: list[int],
-            dets: list[int],
-            values: NDArray[np.float64],
-            weight: float,
-            boost: float,
-        ) -> NDArray[np.float64]:
-            # The gaps look at overlapping pairs only, where the similarity is above 0.
-            out = values.copy()
-            cos = np.full((len(tracks), len(dets)), np.nan)
-            for a, t in enumerate(tracks):
-                for b, i in enumerate(dets):
-                    value = self.cosine(self.tracks[t], i)
-                    if value is not None:
-                        cos[a, b] = value
-            overlap = values > 0
-            for a, b in zip(*np.nonzero(~np.isnan(cos)), strict=True):
-                track_gap = self._gap(cos[a][overlap[a]], boost)
-                det_gap = self._gap(cos[:, b][overlap[:, b]], boost)
-                share = (weight + (track_gap + det_gap) / 2) * max(cos[a, b], 0.0)
-                out[a, b] = values[a, b] + share
-            return out
-
-        @staticmethod
-        def _gap(scores: NDArray[np.float64], boost: float) -> float:
-            scores = scores[~np.isnan(scores)]
-            if scores.size == 0:
-                return 0.0
-            if scores.size == 1:
-                return boost
-            ordered = np.sort(scores)
-            return min(boost, float(ordered[-1] - ordered[-2]))
+        def stand_out(
+            self, cos: NDArray[np.float64], values: NDArray[np.float64], boost: float
+        ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+            # Only the overlapping pairs count for the gaps.
+            return super().stand_out(np.where(values > 0, cos, np.nan), values, boost)
 
     return Mistake
 
@@ -1386,7 +1359,7 @@ def shape_uses_squared_error(base: type[ReferenceEngine]) -> type:
             )
             boxes = last_seen if measure == IOU_LAST_SEEN else predicted
             detections = rows[dets, :4]
-            out = values.copy()
+            cue = np.zeros_like(values)
             for a in range(len(tracks)):
                 track_width = boxes[a, 2] - boxes[a, 0]
                 track_height = boxes[a, 3] - boxes[a, 1]
@@ -1397,8 +1370,8 @@ def shape_uses_squared_error(base: type[ReferenceEngine]) -> type:
                     largest_h = max(track_height, det_height)
                     dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
                     dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
-                    out[a, b] = values[a, b] + weight * math.exp(-(dw * dw + dh * dh))
-            return out
+                    cue[a, b] = weight * math.exp(-(dw * dw + dh * dh))
+            return self.lower_to_best(values, cue)
 
     return Mistake
 
@@ -1433,7 +1406,7 @@ def mahalanobis_without_filter_variance(base: type[ReferenceEngine]) -> type:
         ) -> FloatArray:
             predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
             detections = rows[dets, :4]
-            out = values.copy()
+            cue = np.zeros_like(values)
             for a, t in enumerate(tracks):
                 track = self.tracks[t]
                 t_box = centre_size(predicted[a])
@@ -1445,8 +1418,8 @@ def mahalanobis_without_filter_variance(base: type[ReferenceEngine]) -> type:
                         if variance[k] > 0.0:
                             diff = t_box[k] - d_box[k]
                             d2 += diff * diff / variance[k]
-                    out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
-            return out
+                    cue[a, b] = weight * math.exp(-d2 / 9.4877)
+            return self.lower_to_best(values, cue)
 
     return Mistake
 
@@ -1727,6 +1700,7 @@ def appearance_threshold_inclusive(base: type[ReferenceEngine]) -> type:
                     for a, t in enumerate(tracks):
                         for b, i in enumerate(dets):
                             allowed[a, b] &= self.tracks[t].class_id == int(rows[i, 5])
+                self.current_allowed = allowed
                 values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
                 for a, b in best_matching(np.where(allowed, values, 0.0)):
                     matches[tracks[a]] = dets[b]
@@ -1813,17 +1787,81 @@ MISTAKES: dict[str, Callable[[type[ReferenceEngine]], type]] = {
 }
 
 
+def run_faded_floor_scene() -> None:
+    """Two lost tracks that want one detection, with fading and the appearance floor.
+
+    Track 1 looks like the detection and overlaps it by 0.6, above the floor's 0.5, but by
+    only 0.3 once faded. Track 2 overlaps it more and looks different. The floor must read
+    the similarity before fading, and then track 1 wins. Random scenes rarely show this.
+    """
+    config = presets.tracky(appearance=True, confirm_hits=1, fade_s=0.01, fade_to=0.5)
+    args = _engine_arguments(config, ("lost",), "raise", "raise", image_size=None, meta=b"")
+    args.pop("meta")
+    engine, reference = _core._Engine(**args), LoggingReference(**args)
+
+    def at(*lefts: float) -> NDArray[np.float32]:
+        rows = [[x, 0.0, x + 100.0, 100.0, 0.9, 0.0] for x in lefts]
+        return np.array(rows, dtype=np.float32).reshape(-1, 6)
+
+    looks = np.eye(2, dtype=np.float32)
+    frames = [(at(-25.0, 17.0), looks)] * 3 + [(at(), looks[:0])] * 2 + [(at(0.0), looks[:1])]
+    for frame, (dets, embeddings) in enumerate(frames):
+        reference.log = []
+        want = outcome(reference, dets, frame / 30, None, embeddings)
+        got = outcome(engine, dets, frame / 30, None, embeddings)
+        assert isinstance(want, tuple)
+        assert isinstance(got, tuple)
+        found = difference(want, got)
+        assert found is None, f"frame {frame}: {found}"
+    assert got[0][got[4] == 0].tolist() == [1]
+
+
+def run_mahalanobis_scene() -> None:
+    """One detection between a small track and a larger, less certain one.
+
+    It overlaps the small track more, but is nearer to the large one in the filter's metric.
+    """
+    config = presets.boosttrack(
+        confirm_hits=1, buffer=0, min_iou=0.2, shape_weight=0, mahalanobis_weight=10.0
+    )
+    args = _engine_arguments(config, (), "raise", "raise", image_size=None, meta=b"")
+    args.pop("meta")
+    engine, reference = _core._Engine(**args), LoggingReference(**args)
+    sizes = ([(10.0, 10.0), (12.0, 12.0)], [(11.8, 10.0)])
+    for frame, boxes in enumerate(sizes):
+        dets = np.array([[0.0, 0.0, w, h, 0.9, 0.0] for w, h in boxes], dtype=np.float32)
+        reference.log = []
+        want = outcome(reference, dets, frame / 10, None, None)
+        got = outcome(engine, dets, frame / 10, None, None)
+        assert isinstance(want, tuple)
+        assert isinstance(got, tuple)
+        found = difference(want, got)
+        assert found is None, f"frame {frame}: {found}"
+    assert got[0].tolist() == [2]
+
+
+# Scenes made by hand for rules that random scenes rarely show.
+HAND_MADE = {"faded floor": run_faded_floor_scene, "mahalanobis": run_mahalanobis_scene}
+
+
+@pytest.mark.parametrize("name", list(HAND_MADE))
+def test_hand_made_scenes_match(name: str) -> None:
+    HAND_MADE[name]()
+
+
 @pytest.mark.parametrize("name", list(MISTAKES))
 def test_the_property_test_catches_the_mistake(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Scenes are run with the mistaken reference in place of ``LoggingReference``."""
     mistake = MISTAKES[name](LoggingReference)
     monkeypatch.setattr(sys.modules[__name__], "LoggingReference", mistake)
-    # Scene 577 has a lost track with its own look and fading, which catches the floor's
-    # similarity being read after fading even when the first 300 scenes do not. Scene 485
-    # catches an appearance stage being faded.
-    for scene in (*range(MAX_SCENES), 485, 577):
+    # Scene 485 catches an appearance stage being faded. The scenes made by hand catch
+    # the floor's similarity being read after fading, and the Mahalanobis cue being ignored.
+    for scene in (*range(MAX_SCENES), 485, *HAND_MADE):
         try:
-            run_scene(scene)
+            if isinstance(scene, int):
+                run_scene(scene)
+            else:
+                HAND_MADE[scene]()
         except AssertionError as error:
             print(f"{name}: caught at scene {scene}: {str(error).splitlines()[0][:120]}")
             return

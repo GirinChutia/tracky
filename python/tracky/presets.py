@@ -1,4 +1,4 @@
-"""Ready-made configs of published trackers.
+"""Ready-made configs based on published trackers.
 
 Where a paper gives no value, the choice is ours and is marked as such. The motion
 noise of the presets with a Kalman filter is ours; see `ConstantVelocity`.
@@ -188,13 +188,14 @@ def boosttrack(
     appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
-    """BoostTrack++: Stanojevic and Todorovic, MVA 2024 (arXiv 2408.13003).
+    """Based on BoostTrack++ (arXiv 2408.13003), Stanojevic and Todorovic, 2025.
 
     One matching stage takes every strong and weak detection over the predicted box
     enlarged by ``buffer``, and prefers pairs close in shape (`Shape`), close in the
     Kalman filter's motion metric (`Mahalanobis`), and, with ``appearance=True``, pairs
     whose embeddings stand out (`AppearanceBonus`). The motion is a constant-velocity
-    Kalman filter, which supports ``camera=`` in ``update``.
+    Kalman filter, which supports ``camera=`` in ``update``. The paper's confidence boosts
+    are left out.
 
     With ``appearance=True``, ``update`` needs ``embeddings=``, and each track's embedding
     is updated with a weight that depends on the detection's score. The appearance
@@ -977,9 +978,9 @@ def hybridsort(
     in ``ocsort``, and finally a rescue stage matches tentative and confirmed tracks on
     enlarged boxes. The first two stages also prefer detections whose score is close to
     the track's latest matched score, with `Confidence`. Motion uses a Kalman filter that
-    replays missed frames.
+    replays missed frames. Confidence and direction are simpler than in the paper.
 
-    With ``appearance=True``, the first stage also gives a bonus to pairs whose
+    With ``appearance=True``, the first stage also prefers pairs whose
     embeddings stand out (Deep OC-SORT, section 3.4), and each track's embedding is
     updated with a weight that depends on the detection's score (Deep OC-SORT, section
     3.3). ``update`` then needs ``embeddings=``. See ``docs/reid.md``.
@@ -1122,18 +1123,18 @@ def tracktrack(
     appearance_refresh_s: float = 1.0,
     geometry: Geometry = "axis_aligned",
 ) -> Config:
-    """TrackTrack: Shim et al., CVPR 2025 (arXiv 2411.15838).
+    """Based on TrackTrack: Shim et al., CVPR 2025.
 
     The paper is "Focusing on Tracks for Online Multi-Object Tracking".
 
-    Association is staged by track state: confirmed tracks match strong detections
-    first, then weak ones, and the strong detections still left over are offered to
-    lost and tentative tracks. Every stage uses the product of `IoU` and
-    `HeightOverlap` (HMIoU) with a constant-velocity Kalman filter. When a track is
-    started from an unmatched strong detection, Track-Aware Initialization suppresses
-    the detection if its box overlaps any non-lost track more than
-    ``new_track_max_iou``; candidates are considered from highest score down, so a
-    new track also suppresses lower-score duplicates in the same frame.
+    Association is staged by track state, where the paper matches jointly (ours): confirmed
+    tracks match strong detections first, then weak ones, and the strong detections still
+    left over are offered to lost and tentative tracks. Every stage uses the product of
+    `IoU` and `HeightOverlap` (HMIoU) with a constant-velocity Kalman filter. When a track
+    is started from an unmatched strong detection, Track-Aware Initialization suppresses the
+    detection if its box overlaps any non-lost track more than ``new_track_max_iou``;
+    candidates are considered from highest score down, so a new track also suppresses
+    lower-score duplicates in the same frame.
 
     With ``appearance=True``, the confirmed-track and leftover stages also prefer
     pairs whose embeddings are similar (BoT-SORT's floor), and ``update`` then needs
