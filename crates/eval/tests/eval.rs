@@ -576,6 +576,19 @@ fn evaluate_mot_filters_mot_ground_truth_columns() {
 }
 
 #[test]
+fn many_distinct_single_frame_ids() {
+    let truth: Vec<_> = (0..1500)
+        .map(|id| Frame::axis_aligned([(id, [0., 0., 10., 10.])]))
+        .collect();
+    let result = evaluate(&truth, &truth.clone(), config()).unwrap();
+    assert_eq!(result.hota, 1.0);
+    assert_eq!(result.idf1, 1.0);
+    assert_eq!(result.mota, 1.0);
+    assert_eq!(result.gt_ids, 1500);
+    assert_eq!(result.pred_ids, 1500);
+}
+
+#[test]
 fn rejects_boxes_with_non_finite_geometry() {
     let huge = Frame::axis_aligned([axis(1, 0.0, 0.0, 1e200, 1e200)]);
     assert!(matches!(
