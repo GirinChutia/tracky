@@ -41,8 +41,10 @@ The first call returns an empty `Tracks`. tracky reports an object on its second
 detection in a single frame does not get an ID. Change this with
 [`confirm_hits`](config.md#lifecycle).
 
-`"tracky"` is a preset, a ready-made set of settings. [Choose and tune a tracker](choose-a-tracker.md)
-compares the 11 presets, including `"bytetrack"`, `"botsort"`, and `"ocsort"`.
+`"tracky"` selects [this package's own default tracker](presets.md#tracky), a five-stage Kalman and
+IoU/height-overlap preset built on the same engine. Pass `"bytetrack"`, `"botsort"`, `"ocsort"`, or
+any of the other published presets to use a paper tracker instead;
+[Choose and tune a tracker](choose-a-tracker.md) compares all 11 presets.
 
 ## Input format
 
