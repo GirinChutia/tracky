@@ -16,13 +16,13 @@ in mind when you compare trackers:
 
 - We made tracky and chose its default settings on these four datasets. We did not tune the other
   trackers for them, which favors tracky.
-- Matching by appearance and camera motion are off for every tracker. Several of the other trackers
-  are designed to use them. BoxMOT, for example, publishes higher MOT17 scores than the ones here.
+- Matching by appearance and camera motion are off for every tracker. BoxMOT, for example,
+  publishes higher MOT17 scores when those features are enabled.
 - The differences in accuracy between the best trackers are small. See
   [How certain the differences are](#how-certain-the-differences-are).
 - The SportsMOT detector was trained on the training and validation videos, so scores on SportsMOT
   are too high for every tracker.
-- We measured times on one computer. We have not tested vehicles, animals or other processors.
+- We measured times on one computer. We have not tested vehicles, animals, or other processors.
 
 The other packages are [BoxMOT](https://github.com/mikel-brostrom/boxmot) 26.0.0,
 [Roboflow trackers](https://github.com/roboflow/trackers) 2.7.1 and
@@ -45,6 +45,10 @@ detector was trained on the first half.
 ## Results
 
 The best value in each column is bold.
+
+On the same boxes, `tracky` runs 138× to 334× faster than the highest-HOTA external tracker on
+each dataset (2.88 vs 765.73 µs on MOT17, 2.58 vs 820.08 µs on SportsMOT, 19.04 vs 2,622.23 µs on
+MOT20, and 2.08 vs 695.58 µs on DanceTrack).
 
 ### HOTA (higher is better)
 
@@ -172,23 +176,23 @@ The best value in each column is bold.
 This table compares tracky's default preset with the tracker from another package that has the
 highest HOTA on each dataset:
 
-| Dataset | Compared with | Difference in HOTA | Likely range | Videos where tracky scores higher |
+| Dataset | Compared with | Difference in HOTA | 95% bootstrap interval | Videos where tracky scores higher |
 |---|---|---:|---:|---:|
 | MOT17 | BoxMOT OccluBoost | +0.10 | −1.06 to +2.20 | 4 of 7 |
 | SportsMOT | BoxMOT HybridSORT | −0.88 | −2.65 to +1.04 | 18 of 45 |
 | MOT20 | BoxMOT BoT-SORT | −0.24 | −0.80 to −0.06 | 0 of 4 |
 | DanceTrack | BoxMOT HybridSORT | +1.88 | +0.20 to +3.35 | 16 of 25 |
 
-The likely range is a 95% interval from a paired bootstrap: we drew a random set of videos, with
-repeats, 10,000 times and recalculated the difference for each set. If the range includes 0, the
+The 95% bootstrap interval comes from a paired bootstrap: we drew a random set of videos, with
+repeats, 10,000 times and recalculated the difference for each set. If the interval includes 0, the
 result does not show which tracker is more accurate.
 
-- On DanceTrack, tracky is ahead of the best tracker from another package, and the range is above 0.
+- On DanceTrack, tracky is ahead of the best tracker from another package, and the interval is above 0.
 - On MOT20, BoxMOT BoT-SORT is more accurate, by a small margin. It scores higher on all four videos,
   and BoxMOT OccluBoost also has a higher score than tracky.
-- On MOT17 and SportsMOT the range includes 0. BoxMOT HybridSORT has the higher score on SportsMOT.
+- On MOT17 and SportsMOT the interval includes 0. BoxMOT HybridSORT has the higher score on SportsMOT.
 
-tracky's own `sfsort` preset does badly on MOT20 (29.55 HOTA). Following its paper, it raises the score
+tracky's own `sfsort` preset scores 29.55 HOTA on MOT20. Following its paper, it raises the score
 that a detection needs to start a track as the number of objects grows. In MOT20's crowds that limit is
 above most of this detector's scores, so the preset misses most people.
 
@@ -200,7 +204,7 @@ above most of this detector's scores, so the preset misses most people.
 - The scores come from TrackEval commit `12c8791`. `tracky.eval` agrees with it to within 0.005 points
   on every tracker and dataset. TrackEval reads boxes rounded to two decimals.
 - We measured times on one thread of an Apple M5, plugged in. The first 30 frames of each video are not
-  timed. Each number is the middle of three runs; tracky's own time varied by up to 14% between
+  timed. Each number is the median of three runs; tracky's own time varied by up to 14% between
   them. We repeated the three MOT17 runs, because the first ones started while the computer was busy
   and differed by up to 52%.
 - The detector gets images normalized with ImageNet's mean and standard deviation, as in its training.

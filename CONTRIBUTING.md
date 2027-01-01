@@ -1,16 +1,15 @@
 # Contributing to tracky
 
-The plan is in [`docs/PLAN.md`](docs/PLAN.md). Milestones run in order. Each one
-starts only after the one before passes its gate.
+The plan is in [`docs/PLAN.md`](docs/PLAN.md), where milestones run in order and each starts only after the previous one passes its gate.
 
 ## Write code from scratch
 
-- Work from papers and the plan. Do not open, copy or translate source code from
+- Work from papers and the plan. Do not open, copy, or translate source code from
   other trackers, whatever its license.
 - Record each algorithm in [`PROVENANCE.md`](PROVENANCE.md).
 - Coding agents follow the same rules. We run a code-similarity scan before each
   release and rewrite anything it flags.
-- Never commit or ship benchmark data: no videos, images, labels, boxes or tracks. Scores and
+- Never commit or ship benchmark data: no videos, images, labels, boxes, or tracks. Scores and
   times, such as `docs/benchmarks/results.json`, are fine. Check the terms of every dataset and any
   model weights before use.
 - A new dependency needs a good reason and a compatible license. Add it to
@@ -18,11 +17,11 @@ starts only after the one before passes its gate.
 
 ## Definition of done for each pull request
 
-1. It covers one checklist item.
+1. It covers one focused change, or one checklist item from `docs/PLAN.md`.
 2. Rust and Python tests pass, and lint and strict type checks pass.
-3. Changes to `core`, `engine` or `camera` include before-and-after benchmarks,
+3. Changes to `core`, `engine`, or `camera` include before-and-after benchmarks,
    with no slowdown beyond noise.
-4. New options have validation, a default, documentation and a test.
+4. New options have validation, a default, documentation, and a test.
 5. New algorithms have a `PROVENANCE.md` entry and a reference version in
    `tests/reference/`.
 6. Nothing falls back silently. If something requested cannot run, raise a clear
@@ -30,7 +29,7 @@ starts only after the one before passes its gate.
 
 ## Checks
 
-Set up once: install [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Python 3.11 or
+Set up once: install [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/), and Python 3.11 or
 later, create and activate a virtual environment, and run `uv pip install --group dev .`. Then run:
 
 ```sh
@@ -56,13 +55,13 @@ the virtual environment first, or set `PYO3_PYTHON`.
 1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and add
    a `## VERSION` section to `CHANGELOG.md`.
 2. Check that the crates listed in `THIRD_PARTY_NOTICES.md` match `Cargo.lock`.
-3. Run the similarity scan. Unpack the source of other trackers into one folder per
+3. Run the similarity scan. Extract the source of other trackers into one folder per
    project, outside this repository and without reading it, then run
    `python tools/similarity.py FOLDER`. Look only at our lines that it lists.
    Rewrite anything that is more than a standard formula or boilerplate, and record
    the result in `PROVENANCE.md`.
-4. Merge to `main`, and start the Release workflow by hand on `main`. It builds and
-   checks everything without publishing.
+4. Merge to `main`, and start the Release workflow by hand on `main` to build and
+   check everything without publishing.
 5. Push the tag `vVERSION`. The same workflow then publishes to PyPI and creates the
    GitHub release. A version on PyPI can never be replaced, only followed by a new one.
 

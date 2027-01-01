@@ -1,9 +1,12 @@
 # Command line
 
 `tracky run` tracks a video with an [Ultralytics](https://docs.ultralytics.com) model. It can save a
-video with boxes, labels and trails, and write the tracks to a file.
+video with boxes, labels, and trails, and write the tracks to a file.
 
 ## Install
+
+The base package and build requirements are in [Install tracky](../README.md#install). The command
+line needs the `[video]` extra and Ultralytics:
 
 ```sh
 pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"
@@ -11,7 +14,7 @@ pip install ultralytics
 ```
 
 Ultralytics has its own license (AGPL-3.0). On Linux, drawing also needs the system packages
-`libegl1`, `libgl1` and `libfontconfig1`.
+`libegl1`, `libgl1`, and `libfontconfig1`.
 
 ## Examples
 
@@ -35,7 +38,7 @@ tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.json
 
 ## Options
 
-Pass `--save`, `--export` or both.
+Pass `--save`, `--export`, or both.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -54,21 +57,27 @@ Pass `--save`, `--export` or both.
 
 ## What it writes
 
-- The video is an H.264 MP4 that browsers can play, with the input's size and frame times. Phone videos
-  come out upright. There is no sound, and an odd width or height grows by one pixel.
-- Track files have one row or entry for each track in each frame, with the detector's class names.
-  [Export](tools.md#export-tracks-trackyexport) describes the three formats. A `.txt` file can't hold
-  rotated boxes.
+The video is an H.264 MP4 with no audio. Its frame size matches the input, rounded up to an even
+width and height; an odd input width or height grows by one pixel. It keeps the input frame
+timestamps and applies rotation metadata so phone videos come out upright.
 
-tracky writes each file under a temporary name and renames it when the whole run succeeds, so a
-failed or stopped run leaves no broken files. It doesn't replace existing files without `--force`.
+Track files have one row or entry for each track in each frame, with the detector's class names.
+[Export](tools.md#export-tracks-trackyexport) describes the three formats. A `.txt` file cannot hold
+rotated boxes.
 
-The command line doesn't support appearance yet, so it refuses trackers that need it, such as
-`deepocsort`. Errors print one line and end with exit code 1 or 2.
+The command writes each output under a temporary name and renames it into place after the tracking
+loop succeeds, so an interrupted run does not leave truncated files. It does not replace existing
+files without `--force`, and it rejects an output path that equals the input video or another
+output.
+
+The command line has no appearance input. It exits with status 2 for any config that uses
+appearance, including `deepocsort`, `appearance=True`, or `reid=True`, and for a config whose
+`geometry` does not match the detector's boxes. Run errors print one line to stderr and exit 1;
+argument errors exit 2. Ctrl-C exits 130.
 
 ## Draw on your own frames
 
-`tracky.draw.Drawer` draws the same boxes, labels and trails in your own program. It needs the
+`tracky.draw.Drawer` draws the same boxes, labels, and trails in your own program. It needs the
 `tracky[video]` install, but not Ultralytics:
 
 ```python
@@ -90,14 +99,17 @@ print(drawn.shape, drawn.dtype)
 (120, 200, 3) uint8
 ```
 
-`draw` takes a `[height, width, 3]` uint8 image, the tracks and the time in seconds, which must not
-go backward. It returns a new image and leaves yours unchanged. For a new video, call
-`drawer.reset()` to forget the trails.
+`draw` takes a `[height, width, 3]` uint8 image in the drawer's color order, the tracks and the
+frame time in seconds. The time must be finite and must not decrease; a backward time raises
+`ValueError`. It returns a new, C-contiguous uint8 image with the same shape and color order and
+does not modify the input. A wrong image dtype or shape, a wrong tracks object, or a non-finite
+time also raises `ValueError`. For a new video, call `drawer.reset()` to clear the trails and the
+previous time.
 
 | `Drawer` option | Default | What it does |
 |---|---|---|
-| `names` | none | Class names, as a mapping or a list. A label is `person 12`, or `12` without a name |
-| `trail_s` | 2.4 | Length of a trail, in seconds |
+| `names` | none | Class names as a mapping from class ID or a sequence, from class ID 0. A label is `person 12`, or `12` without a name |
+| `trail_s` | 2.4 | Length of a trail in seconds, 0 or more; 0 turns trails off |
 | `boxes`, `labels` | `True` | Draws the boxes and the labels |
-| `brightness` | 0.86 | Darkens the image a little, so the tracks stand out |
+| `brightness` | 0.86 | Darkens the image to a multiplier from 0 to 1; 1 leaves the image unchanged away from the drawings |
 | `color_order` | `"bgr"` | The order of your image's colors: `"bgr"` as in OpenCV, or `"rgb"` |

@@ -1,8 +1,8 @@
 # Motion noise
 
-The motion settings (`ConstantVelocity`) say how much real objects drift and change
-speed, and how inaccurate detections are. This page says where the defaults come from,
-and which values to use for a camera that never moves.
+The motion settings (`ConstantVelocity`) describe how much real objects drift and change
+speed, along with the expected error in detector boxes. This page explains where the defaults
+come from and which values fit a fixed camera.
 
 ## A camera that never moves
 
@@ -22,20 +22,20 @@ config = dataclasses.replace(
 tracker = tracky.Tracker(config, fps=30)
 ```
 
-Do not use them if the camera pans, shakes or is carried: tracks then lose their
+Do not use them if the camera pans, shakes, or is carried: tracks then lose their
 objects more often.
 
 ## How the defaults were chosen
 
 The data is [MEVA](https://mevadata.org), videos from fixed security cameras with
-hand-made boxes of people and vehicles, under a license that allows commercial use
+human-annotated boxes of people and vehicles, under a license that allows commercial use
 (CC BY 4.0).
 
 1. Take windows of 4 seconds in which an object moves, half of them with fast objects.
 2. Copy each window as seen by a moving camera: random pans of about 5 degrees per
    second and tilts of about 2.
 3. Add detection errors of 5% of the box size, and hide the object for half a second.
-4. Track it at 30, 15, 10 and 5 frames per second with each of 240 settings. The
+4. Track it at 30, 15, 10, and 5 frames per second with each of 240 settings. The
    score is the overlap (IoU) of the predicted and the true box, half while the object
    is visible and half when it reappears.
 5. Among settings within 0.005 of the best score, prefer more `velocity_noise`: losing
@@ -66,10 +66,10 @@ With a `detection_noise` of 0.03 or 0.08, the choice for fixed cameras was the s
 together the rule picks 0.5, 1.5 and 2 with 0.03, and 0.35, 0.75 and 1 with 0.08. `start_position_noise`
 equals `detection_noise`, because a track starts from a detection.
 
-## Limits
+## Scope and limits
 
 - The camera motion is simulated.
-- MEVA shows people and vehicles. Sports, animals or drone videos may need more
+- MEVA shows people and vehicles. Sports, animals, or drone videos may need more
   `velocity_noise`.
 
 ## Reproduce

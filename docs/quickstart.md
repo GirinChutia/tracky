@@ -1,7 +1,7 @@
 # Quickstart
 
 A detector finds objects in one frame at a time. tracky connects its boxes across frames and gives
-each object an ID that stays the same. This guide covers the input, the output and the time
+each object an ID that stays the same. This guide covers the input, the output, and the time
 between frames.
 
 [Install tracky](../README.md#install) first. The Python examples run in order, as one program,
@@ -37,12 +37,12 @@ print(tracks.ids)
 
 Call `update` once for each frame, in order. It returns the tracks it found in that frame.
 
-The first call returns nothing. tracky reports an object the second time it sees it, so a false
-detection in a single frame doesn't get an ID. To change that, set
+The first call returns an empty `Tracks`. tracky reports an object on its second match, so a false
+detection in a single frame does not get an ID. Change this with
 [`confirm_hits`](config.md#lifecycle).
 
-`"tracky"` is a preset: a ready-made set of settings. There are 11, including `"bytetrack"`,
-`"botsort"` and `"ocsort"`. [Choose and tune a tracker](choose-a-tracker.md) compares them.
+`"tracky"` is a preset, a ready-made set of settings. [Choose and tune a tracker](choose-a-tracker.md)
+compares the 11 presets, including `"bytetrack"`, `"botsort"`, and `"ocsort"`.
 
 ## Input format
 
@@ -53,11 +53,14 @@ detection in a single frame doesn't get an ID. To change that, set
 | 4 | score (the detector's confidence), 0 to 1 |
 | 5 | class, a whole number |
 
-The shape is `[N, 6]`, and `N` can be 0. tracky uses a contiguous `float32` array as it is and
-converts other number types and layouts. It never changes your array.
+The shape is `[N, 6]`, and `N` can be 0. A contiguous `float32` array is used directly; other
+numeric dtypes and layouts are copied and converted. `update` does not modify the input, and
+another thread must not modify it until `update` returns.
 
-Keep the boxes with low scores. Run your detector with a low score limit, such as 0.1, because most
-presets use weak boxes to follow objects that are partly hidden.
+Set the detector's score limit at or below the preset's weak level. That level is 0.1 in `tracky`,
+`bytetrack`, `botsort`, `hybridsort`, `boosttrack`, and `tracktrack`, and 0.3 in `sfsort`; `sort`,
+`ocsort`, `deepocsort`, and `cbiou` do not use weak boxes. tracky ignores boxes at or below the
+weak level.
 
 ## Use your detector's results
 
@@ -67,7 +70,7 @@ presets use weak boxes to follow objects that are partly hidden.
 |---|---|
 | Ultralytics `Results` | `boxes.xyxy`, `boxes.conf`, `boxes.cls`; for rotated models `obb.xywhr`, `obb.conf`, `obb.cls` |
 | supervision `Detections` | `xyxy`, `confidence`, `class_id`; for rotated boxes `data["xyxyxyxy"]` |
-| torchvision and Hugging Face | a mapping with `"boxes"`, `"scores"` and `"labels"` |
+| torchvision and Hugging Face | a mapping with `"boxes"`, `"scores"`, and `"labels"` |
 | A list or tuple from a detector | the one result in it |
 
 ```python
@@ -117,21 +120,21 @@ for track in tracks:
 2 2 confirmed [300.0, 60.0, 360.0, 200.0]
 ```
 
-| Array | In a loop | Meaning |
-|---|---|---|
-| `ids` | `id` | starts at 1 and is never reused by the same tracker |
-| `boxes` | `box` | `x1, y1, x2, y2`, smoothed by the tracker, so not exactly your input box |
-| `scores` | `score` | score of the latest detection matched to the track |
-| `class_ids` | `class_id` | class of that detection |
-| `det_index` | `det_index` | row of this frame's input, or -1 |
-| `states` | `state` | 0, 1, 2 in the array; `tentative`, `confirmed`, `lost` in a loop |
-| `age_s` | `age_s` | seconds since the track started |
-| `unseen_s` | `unseen_s` | seconds since the track was last matched |
+| Array | In a loop | Dtype | Meaning |
+|---|---|---|---|
+| `ids` | `id` | `int64` | starts at 1 and is never reused by the same tracker |
+| `boxes` | `box` | `float32` | `x1, y1, x2, y2`, smoothed by the tracker, so not exactly your input box |
+| `scores` | `score` | `float32` | score of the latest detection matched to the track |
+| `class_ids` | `class_id` | `int32` | class of that detection |
+| `det_index` | `det_index` | `int32` | row of this frame's input, or -1 |
+| `states` | `state` | `uint8` in the array; string in a loop | 0, 1, 2 in the array; `tentative`, `confirmed`, `lost` in a loop |
+| `age_s` | `age_s` | `float32` | seconds since the track started |
+| `unseen_s` | `unseen_s` | `float32` | seconds since the track was last matched |
 
-IDs can have gaps, because a track that is never confirmed still uses up a number. Later calls
-don't change a `Tracks` result you already have.
+IDs can have gaps, because a track that is never confirmed still consumes a number. Each `Tracks`
+owns its arrays; later calls do not alter a returned result.
 
-To write tracks to a CSV, MOT or COCO file, see [Export](tools.md#export-tracks-trackyexport). To
+To write tracks to a CSV, MOT, or COCO file, see [Export](tools.md#export-tracks-trackyexport). To
 draw them, see [Draw on your own frames](command-line.md#draw-on-your-own-frames).
 
 ## Match tracks to your detections
@@ -170,7 +173,10 @@ tracky uses the time between frames to predict where each object moved and to de
 it. Give it a frame rate or timestamps. There is no default, because a wrong guess would give wrong
 results without an error.
 
-**For a video file, pass `fps`.** Then call `update` for every frame, including frames without
+Pass either `fps` when you create the tracker or `timestamp=` on every `update`. Passing both, or
+neither, raises `ValueError`.
+
+For a video file, pass `fps`. Then call `update` for every frame, including frames without
 detections. Each call moves the time forward by `1 / fps`:
 
 ```python
@@ -183,7 +189,7 @@ print(len(tracks))
 0
 ```
 
-**For a live camera, pass timestamps.** Leave out `fps` and give the time of each frame in seconds.
+For a live camera, pass timestamps. Leave out `fps` and give the time of each frame in seconds.
 The tracking then stays correct when the camera drops frames:
 
 ```python
@@ -198,16 +204,16 @@ print(tracks.ids, tracks.age_s.round(2))
 ```
 
 Only the differences between timestamps matter, but each one must be later than the one before.
-Otherwise `update` raises an error. With `Tracker(..., on_bad_time="skip")` it skips that frame,
-returns no tracks and counts it in `stats.skipped_frames`.
+Otherwise `update` raises `ValueError`. With `Tracker(..., on_bad_time="skip")` it skips that frame,
+returns an empty `Tracks` and increments `stats.skipped_frames`.
 
 [Use tracky in an application](deployment.md#live-video) has a complete loop for a live camera.
 
 ## Use one tracker for each video
 
 A tracker remembers the objects of one video, so make one for each video or camera. To reuse a
-tracker for the next video, call `reset()`. It forgets the tracks and the time but keeps counting
-IDs, so IDs stay unique across both videos:
+tracker for the next video, call `reset()`. It forgets the tracks and the time but keeps the ID
+counter and stats, so IDs stay unique across both videos:
 
 ```python
 tracker.reset()
@@ -223,7 +229,7 @@ For many cameras at once, use a [`StreamPool`](deployment.md#many-cameras-stream
 
 ## Show lost tracks
 
-When tracky doesn't find an object in a frame, its track becomes lost. The tracker keeps it for a
+When tracky does not find an object in a frame, its track becomes lost. The tracker keeps it for a
 while (1.5 seconds in `tracky`) in case the object returns. Results leave lost tracks out unless you
 ask for them:
 
@@ -269,7 +275,7 @@ print(boxes)
 [[100.  50. 140. 130.]]
 ```
 
-You can also pass boxes, scores and classes as separate arrays. `class_ids` is optional and
+You can also pass boxes, scores, and classes as separate arrays. `class_ids` is optional and
 defaults to 0:
 
 ```python
@@ -282,19 +288,16 @@ print(separate.update(boxes=boxes, scores=np.array([0.9])).ids)
 [1]
 ```
 
-- If your boxes are fractions of the image, multiply `x` by the image width and `y` by its height.
+- If your boxes are fractions of the image, multiply `x1` and `x2` by the image width and `y1` and
+  `y2` by its height.
 - If your scores are percentages, divide them by 100.
 - If your boxes are PyTorch tensors, use `tensor.detach().cpu().numpy()`.
 
 ## Handle invalid boxes
 
-A detection is invalid if:
-
-- a value is NaN or infinite,
-- `x2 <= x1` or `y2 <= y1`,
-- a coordinate is beyond 1,000,000 pixels in either direction,
-- the score is outside 0 to 1, or
-- the class is not a whole number, or its absolute value is above 16,777,216.
+A detection is invalid if a value is NaN or infinite, if `x2 <= x1` or `y2 <= y1`, if a coordinate
+is beyond 1,000,000 pixels in either direction, if the score is outside 0 to 1, or if the class is
+not a whole number or if its absolute value is above 16,777,216.
 
 By default `update` raises `ValueError` and changes nothing. The message names the first bad row:
 
@@ -310,7 +313,7 @@ except ValueError as error:
 dets[0] is not a valid box: [100.0, 50.0, 90.0, 130.0]. Use Tracker(..., invalid='drop') to ignore such boxes
 ```
 
-A frame that raises doesn't count as a frame. If you use `fps` and want to go on, pass an empty
+A frame that raises does not count as a frame. If you use `fps` and want to go on, pass an empty
 array in its place.
 
 With `invalid="drop"` the tracker leaves bad rows out and counts them. `det_index` still refers to
@@ -327,11 +330,12 @@ print(forgiving.update(both).det_index, forgiving.stats.invalid_boxes)
 [1] 2
 ```
 
-An array with the wrong shape always raises.
+An array with the wrong shape always raises `ValueError`.
 
 ## Check your setup with stats
 
-`tracker.stats` counts what happened since you created the tracker:
+`tracker.stats` counts events since the tracker was created or restored. `reset()` keeps the
+counts.
 
 ```python
 print(forgiving.stats)
@@ -345,11 +349,11 @@ If tracks are missing or IDs look wrong, check these counts first:
 
 | Count | Meaning | What to check |
 |---|---|---|
-| `frames` | frames processed | If it's lower than your frame count, some frames don't reach the tracker |
-| `skipped_frames` | frames whose time did not move forward | Your timestamps: repeated, out of order or in the wrong unit |
+| `frames` | frames processed, without skipped or rejected frames | If it is lower than your frame count, some frames do not reach the tracker |
+| `skipped_frames` | frames whose time did not move forward | Your timestamps: repeated, out of order, or in the wrong unit |
 | `invalid_boxes` | bad rows dropped with `invalid="drop"` | Your box format, for example `x, y, w, h` passed as corners |
 | `ignored_boxes` | boxes with scores at or below the weak level (0.1 in `tracky`, 0.5 in `sort`) | The score column and the score settings |
-| `tracks_started` | new tracks, confirmed or not | If it's far above the number of objects, IDs keep changing or there are false detections |
+| `tracks_started` | new tracks, confirmed or not | If it is far above the number of objects, IDs keep changing or there are false detections |
 | `tracks_evicted` | lost tracks removed to make room | `max_tracks` is too small |
 | `tracks_refused` | new tracks not created for lack of room | `max_tracks` is too small |
 | `embedder_calls`, `embedded_boxes` | work done by your [appearance model](reid.md) | How much time the model takes |

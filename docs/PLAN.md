@@ -1,20 +1,24 @@
 # tracky: Execution Plan v2
 
-> **Name:** `tracky` (unregistered on PyPI and crates.io on 2026-12-28)
-> **License:** `MIT OR Apache-2.0`
-> **Stack:** Rust core, Python API (PyO3 + maturin)
-> **Status:** approved, M2 done, v0.1 being released. Replaces v1. The v0.1 API is fixed in `decisions/0002-python-api.md`.
+> **Historical document:** This is the original execution plan and architecture specification.
+> For current status and benchmark results, see [`STATUS.md`](STATUS.md) and
+> [`benchmark.md`](benchmark.md); for design rationale, see [`decisions/`](decisions/).
+
+Name: `tracky` (unregistered on PyPI and crates.io on 2026-12-28). License: `MIT OR Apache-2.0`.
+Stack: Rust core with a Python API (PyO3 and maturin). The v0.1 API is fixed in
+[`decisions/0002-python-api.md`](decisions/0002-python-api.md).
 
 ## 1. Goal
 
 Build an object tracking package with a configurable design and low per-frame processing time.
 
-1. **We decide scope on our own terms.** What other packages include doesn't add or remove anything here. Other packages appear only in benchmarks, because "fastest" has to be measured.
-2. **Everything is implemented from scratch** and stays cleanly MIT/Apache.
-3. **Highly configurable and adaptable by design.** Every tracker is a configuration of one engine, not a separate class.
-4. **Flexibility never slows the default path.** Unused features cost nothing per frame.
+1. We decide scope on our own terms. What other packages include does not add or remove anything here. Other packages appear only in benchmarks, because speed claims have to be measured.
+2. Everything is implemented from scratch under MIT OR Apache-2.0.
+3. Every tracker is a configuration of one engine, not a separate class.
+4. Unused features do not slow down the default path.
 
-**Out of scope:** 3D tracking, radar/LiDAR and sensor fusion. This is a 2D image tracker for axis-aligned and oriented boxes.
+Out of scope: 3D tracking, radar/LiDAR, and sensor fusion. The package is a 2D image tracker for
+axis-aligned and oriented boxes.
 
 ## 2. Architecture: one engine, many trackers
 
@@ -89,12 +93,12 @@ tracky.Match(..., similarity=tracky.IoU() * tracky.Custom(same_lane))
 
 | Changes in | How the package adapts |
 |---|---|
-| Detector | Score thresholds live in a small profile. `tracky.calibrate(sample)` suggests one from sample detections. |
-| Frame rate, dropped frames | Motion, noise and expiry all use real elapsed time. |
-| Object type | Per-class overrides, plus class groups that may share a track. |
+| Detector | Score thresholds live in a small profile, and `tracky.calibrate(sample)` suggests one from sample detections. |
+| Frame rate, dropped frames | Motion, noise, and expiry all use real elapsed time in seconds. |
+| Object type | Per-class overrides and class groups let compatible classes share a track. |
 | Moving camera | Built-in estimator, or a matrix from ego-pose or IMU data. |
-| Scene, while running | `reconfigure()` |
-| Noise level | Optional automatic noise scaling. Off by default, bounded and visible in the stats. |
+| Scene, while running | `reconfigure()` updates settings live between frames. |
+| Noise level | Optional bounded automatic noise scaling, off by default and counted in stats. |
 
 Nothing adapts silently. Any automatic change shows up in `tracker.stats`.
 
@@ -120,10 +124,10 @@ A single-threaded C++ prototype on an Apple M5 ran one association step: predict
 | 200 x 200 | 0.074 ms | 0.044 ms |
 | 500 x 500 | 0.80 ms | 0.21 ms |
 
-- **Independent coordinates.** With a constant-velocity model and independent noise, each box coordinate can be filtered separately, with no matrix inversion. It agreed with the full 8x8 filter to 7e-13 over 200 runs with varying `dt`.
-- **Sparse assignment.** Shortest augmenting paths over candidate pairs only matched SciPy's optimal total in all 3,000 random cases.
-- **Sorted gating.** Sorting detections by left edge and skipping those out of reach gave the same matches as all-pairs in 300 of 300 scenes. All-pairs is slightly faster at 30 boxes, so the engine should choose by size.
-- **Overlap is the largest cost** at every size tested, so optimize it first.
+- Independent coordinates: with a constant-velocity model and independent noise, each box coordinate can be filtered separately without matrix inversion. It agreed with the full 8×8 filter to `7e-13` over 200 runs with varying `dt`.
+- Sparse assignment: shortest augmenting paths over candidate pairs matched SciPy's optimal total in all 3,000 random cases.
+- Sorted gating: sorting detections by left edge and skipping pairs out of reach gave the same matches as all-pairs in 300 of 300 scenes. All-pairs is slightly faster at 30 boxes, so the engine chooses by size.
+- Overlap dominates runtime at every size tested, so optimize it first.
 
 ### 3.2 Targets
 
@@ -152,9 +156,9 @@ To claim "fastest", publish a benchmark anyone can rerun: same detections, one t
 | Axis-aligned | `[N, 6]` | `x1, y1, x2, y2, score, class_id` |
 | Oriented | `[N, 7]` | `cx, cy, w, h, angle, score, class_id` |
 
-- Separate arrays (`boxes=, scores=, class_ids=`) are also accepted. Embeddings are always a separate `[N, D]` array.
-- **Angles** are in radians, counter-clockwise as seen in the image, and normalized to `[-pi/2, pi/2)`. A box turned by 180 degrees is the same box, and so is one turned by 90 degrees with `w` and `h` swapped. Motion and matching handle both.
-- **Invalid detections** raise an error. `invalid="drop"` removes them and counts them in the stats. `decisions/0002-python-api.md` lists what counts as invalid.
+- Separate arrays (`boxes=`, `scores=`, `class_ids=`) are also accepted. Embeddings are always a separate `[N, D]` array.
+- Angles are in radians, counter-clockwise as seen in the image, and normalized to `[-pi/2, pi/2)`. A box turned by 180 degrees is the same box, and so is one turned by 90 degrees with `w` and `h` swapped. Motion and matching handle both.
+- Invalid detections raise an error. `invalid="drop"` removes them and counts them in the stats. `decisions/0002-python-api.md` lists what counts as invalid.
 
 ### 4.2 Output
 
@@ -210,14 +214,14 @@ Optional extras, such as an ONNX Runtime embedder, never load with the base pack
 
 ## 6. Correctness
 
-- **Two implementations.** Every fast Rust routine has a short, obvious Python version in `tests/reference/`. Random tests require them to agree.
-- **Whole-tracker check.** The fast engine and the reference assign the same IDs on fixed scenes.
-- **Metrics.** Use TrackEval (MIT) in development. Our own evaluator later has to match it to 1e-6 on the same files.
-- **Accuracy record.** Pin detections, split, config and commit. A change that lowers HOTA by more than 0.1 needs an explanation in the PR.
-- **Real-stream test.** Drop and jitter frames. Tracking with timestamps must give fewer ID switches than the same tracker without them.
-- **Variety.** Include vehicles, sports, aerial footage and our own synthetic scenes, not only pedestrians.
-- **Fuzzing.** Empty frames, NaN, 1,000+ boxes, negative coordinates, huge time gaps, random valid configs.
-- **Soak.** 100,000 frames with less than 1 MB memory growth after warm-up.
+- Two implementations: every fast Rust routine has a short, plain Python version in `tests/reference/`, and random tests require them to agree.
+- Whole-tracker check: the fast engine and the reference assign the same IDs on fixed scenes.
+- Metrics: TrackEval (MIT) is used in development, and our evaluator must match it to `1e-6` on the same files.
+- Accuracy record: pin detections, split, config, and commit. A change that lowers HOTA by more than 0.1 needs an explanation in the PR.
+- Real-stream test: drop and jitter frames. Tracking with timestamps must produce fewer ID switches than tracking without them.
+- Variety: include vehicles, sports, aerial footage, and synthetic scenes, not only pedestrians.
+- Fuzzing: empty frames, NaN, 1,000+ boxes, negative coordinates, huge time gaps, and random valid configs.
+- Soak: 100,000 frames with less than 1 MB memory growth after warm-up.
 
 ## 7. Repository
 
@@ -303,13 +307,13 @@ Each milestone starts only after the previous one passes its gate.
 - [x] Presets: `ocsort`, `cbiou`, `sfsort`
 - [x] Stream pool that accepts frames as they arrive, without waiting for every camera
 
-**Gate:** every preset is only a config. Loading saved state continues with identical output. An unused feature adds no measurable time.
+**Gate:** every preset is only a config. Loading saved state continues with identical output. An unused feature does not add measurable time.
 
-**Gate status (2026-12-30):** passed. Every preset is a config; saved state continues with bit-identical output; unused features add no measurable time to the default path.
+**Gate status (2026-12-30):** passed. Every preset is a config; saved state continues with bit-identical output; unused features do not add measurable time to the default path.
 
 ### M4: Oriented boxes and moving cameras, release v0.3
 - [x] Oriented overlap, angle filtering, and all motion-only presets on oriented boxes
-- [x] Camera motion from our own optical flow and robust fitting
+- [x] Camera motion from our own optical flow and RANSAC similarity fitting
 - [x] Supplied camera matrices
 - [x] Preset: `botsort` without appearance
 
@@ -345,15 +349,15 @@ Freeze the API and config schema once v0.5 has been used on real projects.
 ### After v1.0
 Each of these is an optional add-on with its own contract and speed target, and none may slow the core:
 - Tracking across cameras
-- Line counting, zones and speed estimation
+- Line counting, zones, and speed estimation
 - Mask-guided matching and learned motion models
 - A server with metrics
 
 ## 9. Definition of done for each PR
 
 1. It covers one checklist item.
-2. Rust and Python tests pass, and lint and strict type checks are clean.
-3. Changes to `core`, `engine` or `camera` include before-and-after benchmarks, with no slowdown beyond noise.
+2. Rust and Python tests pass, and lint and strict type checks pass with zero warnings.
+3. Changes to `core`, `engine`, or `camera` include before-and-after benchmarks, with no slowdown beyond noise.
 4. New options have validation, a default, documentation and a test.
 5. New algorithms have a `PROVENANCE.md` entry and a reference version.
 6. Nothing falls back silently. If something requested can't run, raise a clear error.

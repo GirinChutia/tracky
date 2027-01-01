@@ -1,13 +1,13 @@
 # Match by appearance
 
-Boxes alone can't tell people apart when they cross, or when someone hides and reappears somewhere
+Boxes alone cannot tell objects apart when they cross, or when one hides and reappears somewhere
 else. A re-identification (ReID) model can help: it turns the image inside a box into a list of
-numbers, an *embedding*, and gives similar numbers for the same person. tracky can use these
+numbers, an *embedding*, and gives similar numbers for the same object. tracky can use these
 embeddings together with the boxes.
 
-You supply the model, because tracky doesn't include or download any. Running it usually takes much
-longer than the tracking. Try [the default tracker](choose-a-tracker.md) first, and add appearance
-if IDs still get mixed up.
+You supply the model, because tracky does not include or download any weights. Running the model
+usually takes much longer than tracking. Try [the `tracky` preset](choose-a-tracker.md#choose-a-preset)
+first, and add appearance if IDs still get mixed up.
 
 - [Choose how to use appearance](#choose-how-to-use-appearance)
 - [Let tracky call your model](#let-tracky-call-your-model)
@@ -20,11 +20,12 @@ if IDs still get mixed up.
 
 | You want to | Use | How it works |
 |---|---|---|
-| Keep IDs when people cross | `appearance=True` with `tracky`, `botsort`, `hybridsort`, `boosttrack` or `tracktrack`; or the `deepocsort` preset | Chooses between boxes that already overlap a track |
-| Find a person again in another place | `reid=True` with `tracky` | Also compares lost tracks with unmatched boxes by looks alone, anywhere in the picture |
+| Keep IDs when objects cross | `appearance=True` with `tracky`, `botsort`, `hybridsort`, `boosttrack`, or `tracktrack`; or the `deepocsort` preset | Chooses between boxes that already overlap a track |
+| Find an object again in another place | `reid=True` with `tracky` | Also compares lost tracks with unmatched boxes by looks alone, anywhere in the picture |
 
-With `reid=True`, tracky can only find a person again while it still keeps the lost track. That is
-1.5 seconds by default, so raise `max_unseen_s` for longer absences.
+With `reid=True`, tracky can only find an object again while it still keeps the lost track. The
+default `max_unseen_s` is 1.5 seconds, so raise it for longer absences. `reid=True` requires
+`max_unseen_s` above 0, because a track removed at its first miss has nothing to match later.
 
 ## Let tracky call your model
 
@@ -43,12 +44,13 @@ for frame in video:  # uint8 [height, width, 3], RGB
     tracks = tracker.update(dets, image=frame, embedder=embedder)
 ```
 
-`video` and `detect` stand for your own code. `OnnxEmbedder` needs the `onnxruntime` package, which
-comes with `pip install "tracky[onnx] @ git+https://github.com/GirinChutia/tracky"`.
+Replace `video` and `detect` with your own code. `OnnxEmbedder` needs the `onnxruntime` package,
+which comes with
+`pip install "tracky[onnx] @ git+https://github.com/GirinChutia/tracky"`.
 
-You can pass any function that takes the image and boxes and returns one row for each box. This one
-uses the average color of each box, so you can try the loop without a model. It can't tell people
-apart well, because colors change with the light:
+You can pass any callable that takes the image and boxes and returns one row for each box. This one
+uses the average color of each box as a lighting-sensitive sanity check that exercises the loop
+without a model; it does not separate objects reliably:
 
 ```python
 import numpy as np
@@ -74,27 +76,38 @@ print(tracker.stats.embedder_calls, tracker.stats.embedded_boxes)
 1 1
 ```
 
-tracky calls the function at most once for each frame, and not at all if no box needs it. It passes
-your image unchanged and a `float32 [K, 4]` array of `x1, y1, x2, y2` boxes. The function returns
-`[K, D]` numbers, where `D` is the same in every call.
+tracky calls the function at most once for each frame, and not at all when no box needs an
+embedding. It passes the image unchanged and a C-contiguous `float32 [K, 4]` array of `x1, y1, x2,
+y2` boxes in input order. The function returns `[K, D]` finite numbers: `D` must stay the same for
+every call until `reset()`, from 1 to 8,192, and tracky copies each row to `float32` and scales it
+to length 1. A row of zeros marks a box without an embedding.
+
+If the function raises, or returns a result with a bad shape, a wrong row count, a width outside 1
+to 8,192, a changed width, or a non-finite value, tracky rolls back the whole frame and re-raises the
+error. Tracks, time, stats, each track's last embedded time, and `to_state()` stay as they were, so
+you can retry the frame. A bad result raises `ValueError`; a Python exception from your function
+propagates unchanged.
 
 ### Which boxes it embeds
 
-Only strong detections (a score above 0.6 in the presets) can be embedded. After it has applied
-camera motion and prediction, tracky embeds one if:
+Only strong detections can be embedded. Most presets put the strong level at 0.6; `sort` uses 0.5
+and `sfsort` 0.82. Selection runs after camera motion and prediction, so an overlap is between the
+detection's box and each track's predicted box after camera motion. Overlap means positive width
+and positive height of the intersection. The table lists the three conditions that select a strong
+detection for embedding.
 
-- it overlaps two or more tracks;
-- it overlaps one track that is lost, that two or more detections overlap, or whose stored
-  appearance is missing or too old; or
-- it overlaps no track, and it could start a new one or match a lost track by looks.
+| Overlap | Embedded when |
+|---|---|
+| Two or more tracks | Always |
+| Exactly one track | That track is lost, is overlapped by two or more kept detections (weak detections count in this overlap check), has no stored appearance yet, or has a stored appearance older than `appearance_refresh_s` |
+| Zero tracks | Its score is above the new-track level for its class, or a stage with an `Appearance` similarity could match it and includes a track state present in the frame |
 
-"Too old" means more than 1 second since the last embedding. Change it with
-`appearance_refresh_s=`, where 0 embeds a selected track's box in every frame. For rotated boxes,
-tracky uses the upright box around each one. [Decision 0009](decisions/0009-selective-reid.md) has
-the exact rule.
-
-If your function raises or returns something unusable, tracky undoes the whole frame and raises the
-error, so you can try the frame again.
+Otherwise the detection is not embedded. With an embedder it keeps a zero row, which marks a box
+without an embedding. A stored appearance is stale when `now - last_embedded > appearance_refresh_s`;
+the default is 1.0 second. Set `appearance_refresh_s=0` to embed every selected detection in every
+frame. For oriented boxes, overlap and the boxes passed to the embedder use each box's axis-aligned
+bounding box (AABB), not the rotated polygon; AABB overlap can differ from polygon overlap.
+[Decision 0009](decisions/0009-selective-reid.md) has the exact rule.
 
 ## Compute the embeddings yourself
 
@@ -113,7 +126,7 @@ print(tracker.update(dets, embeddings=embeddings).ids)
 [1 2]
 ```
 
-With `reid=True`, a person keeps the ID after reappearing far away:
+With `reid=True`, an object keeps the ID after reappearing far away:
 
 ```python
 tracker = tracky.Tracker("tracky", fps=30, reid=True)
@@ -134,19 +147,24 @@ print(tracker.update(far, embeddings=look).ids)
 [1]
 ```
 
-- Each row has 1 to 8,192 numbers, the same count in every call until `reset()`.
+- Each row has 1 to 8,192 numbers, and the width must stay the same until `reset()`.
 - tracky scales each row to length 1 for you.
-- A row of zeros means "no embedding for this detection". The presets read only strong detections, so
-  you can skip the model for the others and give them zeros.
-- A tracker with appearance needs embeddings in every call that has detections, and a tracker without
-  it refuses them. So you never lose appearance without noticing.
-- Pass either `embeddings=`, or `image=` and `embedder=`, but not both.
+- A row of zeros means "no embedding for this detection". The presets use appearance only for
+  strong detections, so with a preset you can pass zero rows for weak and ignored detections.
+- A tracker whose config uses appearance requires embeddings in every call that has detections.
+  An empty frame accepts an empty list or a `[0, D]` array and does not need embeddings. A tracker
+  without appearance rejects embeddings with `ValueError`.
+- Pass either `embeddings=`, or both `image=` and `embedder=`, never both. `image` without
+  `embedder`, or `embedder` without `image`, raises `ValueError`.
 
 ## Prepare a model
 
-`reid.OnnxEmbedder` runs an ONNX model on the crops. The model takes `[N, 3, height, width]` float32
-images and returns `[N, D]` float32 embeddings. `OnnxEmbedder` refuses a model with several inputs or
-outputs, with float16 numbers, or with an output such as `[N, D, 1, 1]`.
+`reid.OnnxEmbedder` runs an ONNX model on the crops. The model must take one
+`[N, 3, height, width]` float32 input, in RGB order on a 0 to 1 scale and normalized with `mean` and
+`std`, and return one `[N, D]` float32 output. `OnnxEmbedder` refuses a model with several inputs or
+outputs, with float16 inputs or outputs, or with an output that is not two-dimensional, such as
+`[N, D, 1, 1]`. A fixed input height, width, or batch size must match `size` or the model's batch
+rule.
 
 | `OnnxEmbedder` option | Default | Set it if |
 |---|---|---|
@@ -156,29 +174,36 @@ outputs, with float16 numbers, or with an output such as `[N, D, 1, 1]`.
 | `batch` | 32 | You want to run more or fewer crops at a time |
 | `providers` | onnxruntime's default | You want to run on a GPU |
 
-A wrong size, color order or normalization doesn't raise an error, but gives poor embeddings. Compare
-one result with the original model's output to check.
+`size` is `(height, width)` with each side from 1 to 4096. `batch` is a whole number from 1 to
+65,536. `mean` and `std` are three channel values, and every `std` value must be above 0.
+`providers` is a sequence of execution provider names or `(name, options)` tuples, not a bare
+string. A fixed batch size in the model overrides `batch`.
 
-**License:** the weights and the data they were trained on have their own licenses. Several public
-person ReID datasets are for research only, and the same limit can apply to the weights. Check before
-you use a model in a product.
+A fixed input size that differs from `size` raises `ValueError`. When the model accepts a dynamic
+input shape, a wrong `size`, color order, or normalization does not raise; the embeddings are poor.
+Compare one output with the original model on the same crop to check the preprocessing.
+
+The weights and their training data keep their own licenses. Several public person ReID datasets
+are research-only, and the same limit can follow trained weights; check before shipping a model.
 
 ### Export a model to ONNX
 
 1. Load the trained weights and switch the model to inference mode.
 2. Export it with a dummy input of your crop size, with opset 13 or later. The batch size can be
    fixed or variable.
-3. Check the file with `onnx.checker.check_model`.
-4. Run both models on the same input, and compare the outputs.
+3. Check the exported file with `onnx.checker.check_model` before loading it in tracky.
+4. Run the original model and the exported model on the same input, then compare their outputs.
 
 ### Run on a GPU
 
 Install the GPU build of onnxruntime, which is a different package from the one that comes with
 `tracky[onnx]`, and pass its provider, for example
-`providers=["CUDAExecutionProvider", "CPUExecutionProvider"]`. If onnxruntime can't use a provider
-that you asked for, `OnnxEmbedder` raises an error instead of using the CPU without telling you.
+`providers=["CUDAExecutionProvider", "CPUExecutionProvider"]`. If onnxruntime cannot use a provider
+that you asked for, `OnnxEmbedder` raises an error instead of falling back to the CPU without
+telling you.
 
-Make one embedder in each process, because an onnxruntime session can't be sent to another process.
+Make one embedder in each process, because an onnxruntime session cannot be sent to another
+process.
 
 ### Use the crops only
 
@@ -194,8 +219,12 @@ print(pixels.shape, pixels.dtype)
 (1, 256, 128, 3) uint8
 ```
 
-If a box sticks out of the frame, `crops` stretches the visible part to the full size. A box that is
-completely outside gives a black crop.
+`crops` takes an RGB `[height, width, 3]` uint8 image and `[N, 4]` boxes with `x2 >= x1` and
+`y2 >= y1`. It does not accept oriented `[cx, cy, w, h, angle]` boxes; for rotated detections the
+tracker passes each box's axis-aligned bounding box (AABB). The default `size` is `(256, 128)` in
+`(height, width)` order, and the output has shape `[N, height, width, 3]` of uint8. If a box sticks
+out of the frame, `crops` clips it and stretches the visible part to the full size. A box with no
+pixel inside the image gives a black crop.
 
 ## How much it helps
 
@@ -203,7 +232,7 @@ We have only measured appearance on simulated crowds, not on real video, so comp
 your own video before you rely on it.
 
 `python -m benchmarks.appearance` simulates 40 people who cross and hide, with embeddings at three
-levels of noise. These are the ID switches:
+levels of noise. The table lists ID switches for each tracker and noise level.
 
 | Tracker | Noise 0.3 | Noise 0.7 | Noise 1.5 | Total |
 |---|---:|---:|---:|---:|
@@ -216,9 +245,10 @@ The gain is small here: 2% fewer switches for `botsort` and 7% fewer for `deepoc
 
 ## What it costs
 
-Your model is usually the largest cost, so measure it on your own computer with the number of people
-you expect. Selective ReID reduces how often it runs. `python -m benchmarks.selective_reid` compares
-it with embedding every strong detection, with the same HOTA in each scene:
+Your model is usually the largest cost, so measure it on your own computer with the number of
+objects you expect. Selective ReID reduces how often it runs. `python -m benchmarks.selective_reid`
+compares it with embedding every strong detection on synthetic scenes, with the same HOTA in each
+scene:
 
 | Scene | Model calls | Boxes embedded |
 |---|---|---|
@@ -227,8 +257,8 @@ it with embedding every strong detection, with the same HOTA in each scene:
 
 `reid.crops` takes about 3 ms for 50 people in a 1080p frame, on one thread of an Apple M5.
 
-The matching itself takes this long for each `update`, with 512 numbers in each embedding on an Apple
-silicon Mac:
+The matching itself takes this long for each `update`, with 512 numbers in each embedding, on one
+thread of an Apple M5 at these box counts. The times exclude image decode and model inference.
 
 | Preset | 100 boxes | 500 boxes |
 |---|---:|---:|
@@ -236,14 +266,16 @@ silicon Mac:
 | `botsort` with appearance | 0.039 ms | 0.19 ms |
 | `deepocsort` | 0.38 ms | 8.3 ms |
 
-`deepocsort` is slower because it compares every track with every detection. Each track stores its
-embedding, which takes 4 bytes for each number.
+`deepocsort` is slower because it compares every track with every detection. Each track stores one
+float32 embedding: 512 numbers take 2 KiB before overhead, so 500 tracks keep about 1 MiB of
+vectors.
 
 ## Matching rules
 
 tracky keeps one embedding for each track, its appearance memory. Each strong detection that matches
-the track moves the memory toward its own embedding, and weak detections never change it. The setting
-`keep` is the weight of the old memory.
+the track moves the memory toward its own embedding, and weak detections never change it. The
+setting `keep` is the weight of the old memory; `by_score` lets the detection's score set that
+weight instead, as Deep OC-SORT sets it.
 
 | Block | Used by | What it does |
 |---|---|---|
@@ -252,7 +284,8 @@ the track moves the memory toward its own embedding, and weak detections never c
 | [`Appearance`](config.md#match) | `tracky` with `reid=True` | Matches by looks alone, above `reid_min_similarity` (0.75) |
 
 `AppearanceFloor` and `AppearanceBonus` only choose among pairs whose boxes already overlap enough.
-Tracks and detections of different classes never match by looks, unless you set `same_class=False`.
+`Appearance` has no spatial gate. Tracks and detections of different classes never match by looks
+unless you set `same_class=False`; `same_class` applies to `Appearance` too.
 
 The reasons behind these rules are in decisions [0005](decisions/0005-appearance.md),
 [0007](decisions/0007-appearance-only-reid.md) and [0009](decisions/0009-selective-reid.md).

@@ -1,8 +1,13 @@
 # Accuracy
 
-This page reports the accuracy and speed of tracky's presets on MOT17, using the boxes that
-come with the dataset, and records how the defaults were chosen. For the benchmark in the
-README, see [Detailed benchmark results](benchmark.md).
+> **Historical study:** This page records the earlier MOT17 public-detection (SDP/FRCNN) and
+> moving-camera study. Its `tracky` preset rows use the v1 preset
+> ([decision 0006](decisions/0006-tracky-preset.md)), not the current v2 preset
+> ([decision 0010](decisions/0010-tracky-preset-v2.md)). For the current four-dataset YOLOX-X
+> benchmark, see [Detailed benchmark results](benchmark.md).
+
+This page reports the accuracy and speed of tracky's presets on MOT17 using the public detections
+that come with the dataset, and records how the defaults were chosen.
 
 **Do not compare this table with published MOT17 results.** It covers the seven *training*
 videos, scored on our machine with the detections that come with the dataset. Most published
@@ -72,27 +77,27 @@ and combined the scores with `tracky.eval.evaluate_sequences`. We cross-checked 
 combined entries (tracker, camera setting and detector) with TrackEval (commit `12c8791`): the maximum absolute
 difference was `2.84e-14` for HOTA, DetA and AssA, and 0 for MOTA, IDF1, IDSW, FP and FN.
 
-**Packages and versions**
+### Packages and versions
 
 - `tracky 0.1.0` (Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1), all 11 presets.
 - `boxmot 26.0.0` (AGPL-3.0; NumPy 2.6.0, SciPy 1.18.1, OpenCV 4.11.0.86): ByteTrack,
-  OC-SORT, BoT-SORT, SFSORT, HybridSort, DeepOcSort, BoostTrack and OccluBoost, with
+  OC-SORT, BoT-SORT, SFSORT, HybridSort, DeepOcSort, BoostTrack, and OccluBoost, with
   appearance off (`use_embeddings=False`). Box-only runs use `use_cmc=False`; camera runs use
-  `use_cmc=True` with each config's default CMC method (`sof` or `ecc`). SFSORT has no camera
-  switch.
-- `trackers` (Roboflow) `2.7.1` (Apache-2.0; supervision 0.34.3, NumPy 2.6.0, SciPy 1.18.1,
-  OpenCV 5.1.0.95): SORTTracker, ByteTrackTracker, OCSORTTracker, BoTSORTTracker and
-  CBIoUTracker. Camera runs for BoTSORTTracker and OCSORTTracker (`enable_cmc=True`); the other
-  three have no camera switch.
-- `supervision 0.30.0` (MIT; NumPy 2.6.0, SciPy 1.18.1, OpenCV 5.1.0.95): ByteTrack. No
+  `use_cmc=True` with each config's default CMC method (`sof` or `ecc`). SFSORT does not include a
   camera switch.
-- `norfair 2.3.0` (BSD-3-Clause; NumPy 1.26.4, SciPy 1.17.1): IoU tracker. No camera switch.
-- `similari-trackers-rs 0.26.12` (Apache-2.0; NumPy 2.6.0): SORT. No camera switch.
+- `trackers` (Roboflow) `2.7.1` (Apache-2.0; supervision 0.34.3, NumPy 2.6.0, SciPy 1.18.1,
+  OpenCV 5.1.0.95): SORTTracker, ByteTrackTracker, OCSORTTracker, BoTSORTTracker, and
+  CBIoUTracker. Camera runs cover BoTSORTTracker and OCSORTTracker (`enable_cmc=True`), because
+  the other three do not include a camera switch.
+- `supervision 0.30.0` (MIT; NumPy 2.6.0, SciPy 1.18.1, OpenCV 5.1.0.95): ByteTrack, without a
+  camera switch.
+- `norfair 2.3.0` (BSD-3-Clause; NumPy 1.26.4, SciPy 1.17.1): IoU tracker, without a camera switch.
+- `similari-trackers-rs 0.26.12` (Apache-2.0; NumPy 2.6.0): SORT, without a camera switch.
 
 We did not run Ultralytics: its documentation describes tracking only through `model.track()`
 with a YOLO model, not from plain detections.
 
-**Conditions**
+### Conditions
 
 - Timings are single-threaded on an Apple M5, with the single-thread environment variables set
   before NumPy was imported. The first 30 frames of each sequence were excluded as warm-up.
@@ -234,8 +239,7 @@ matrices on every frame.
 Trace totals can differ from the scored ID switches because `trace` includes tentative and lost
 tracks and does not apply the distractor-removal preprocessing that `tracky.eval` and TrackEval
 apply to predictions. Presets with `confirm_hits > 1` (`tracktrack` 2, `boosttrack` 3)
-therefore have larger trace totals than scored ID switches. In this comparison `tracky` and
-`hybridsort` used `confirm_hits = 1`; both now default to 2.
+therefore have larger trace totals than scored ID switches. In this historical comparison, `tracky` and `hybridsort` used `confirm_hits = 1`; both now default to 2.
 
 | Detections | Camera | Preset | Total switches | `track_removed_before_reappear` | `stolen_by_lost_track` | `stolen_by_active_track` | `missed_and_new_track` | other |
 |---|---|---:|---:|---:|---:|---:|---:|---:|

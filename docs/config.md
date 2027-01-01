@@ -16,7 +16,7 @@ probably don't need this page: see [Choose and tune a tracker](choose-a-tracker.
 - [Save and load](#save-and-load)
 - [Tracker state format](#tracker-state-format) and [calibration details](#calibration-details)
 
-The Python examples run in order, as one program.
+Each Python example includes the imports and setup it needs.
 
 ```python
 import dataclasses
@@ -36,13 +36,13 @@ import tracky
 4. It runs the **match stages** in order. A stage compares the tracks' boxes with
    detections and picks pairs, one detection per track, so that the total
    similarity is as high as possible. The next stage only sees what is left over.
-5. Matched tracks move toward their detections.
-6. Unmatched tracks change state, as the next table shows.
-7. Strong detections that are still unmatched start new tracks.
+5. Matched tracks move toward their detections, and unmatched tracks change state as the
+   next table shows.
+6. Strong detections that are still unmatched start new tracks.
 
 The usual similarity is **IoU** (intersection over union): the area two boxes
-share, divided by the area they cover together. 1 means the same box, 0 means no
-overlap.
+share, divided by the area they cover together. 1 means the same box, and 0 means
+the boxes do not overlap.
 
 A track is in one of three states:
 
@@ -61,6 +61,8 @@ default, results hold only confirmed tracks.
 name, it marks what you changed. Here is one part of it:
 
 ```python
+import tracky
+
 tracker = tracky.Tracker("bytetrack", fps=30, max_unseen_s=2.0)
 text = tracker.explain()
 print(text[text.index("lifecycle") : text.index("classes")].rstrip())
@@ -81,6 +83,8 @@ If you pass a `Config` object, even one from `tracky.presets`, it is shown as
 is nonempty.
 
 ```python
+import tracky
+
 override_config = tracky.Config(
     stages=[tracky.Match(dets="any")],
     scores=tracky.ScoreLevels(strong=0.6, weak=0.1, new_track=0.7),
@@ -101,6 +105,8 @@ max_unseen_s          3.0    (class override; global 1.0)
 A preset is only a `Config`. You can build one from the same parts.
 
 ```python
+import tracky
+
 config = tracky.Config(
     scores=tracky.ScoreLevels(strong=0.6, weak=0.1),
     stages=[
@@ -120,36 +126,42 @@ changed copy.
 A track that has been missing for a while then can't take the box of a track seen in the last frame:
 
 ```python
+import dataclasses
+
+import tracky
+
 base = tracky.presets.bytetrack()
 confirmed_first = dataclasses.replace(
     base,
     stages=[
         tracky.Match(dets="strong", tracks=("confirmed",)),
         tracky.Match(dets="strong", tracks=("tentative", "lost")),
-        tracky.Match(dets="weak"),
+        tracky.Match(dets="weak", tracks=("tentative", "confirmed"), min_similarity=0.5),
     ],
 )
 ```
 
 ### Search wider for lost tracks
 
-Lost tracks get a stage of their own, with larger boxes:
+Lost tracks get a stage of their own, with larger boxes. In this example, an object
+moves right, is hidden for half a second, and reappears where it was hidden:
 
 ```python
+import dataclasses
+
+import tracky
+
+base = tracky.presets.bytetrack()
 wide_for_lost = dataclasses.replace(
     base,
     stages=[
         tracky.Match(dets="strong", tracks=("tentative", "confirmed")),
         tracky.Match(dets="strong", tracks=("lost",), similarity=tracky.IoU(buffer=0.5)),
-        tracky.Match(dets="weak"),
+        tracky.Match(dets="weak", tracks=("tentative", "confirmed"), min_similarity=0.5),
     ],
 )
-```
 
-In this example, an object moves right, is hidden for half a
-second, and reappears where it was hidden:
 
-```python
 def ids_used(config):
     tracker = tracky.Tracker(config, fps=30)
     ids = set()
@@ -173,7 +185,15 @@ print(ids_used(wide_for_lost))
 was last seen.
 
 ```python
-print(ids_used(tracky.presets.ocsort()))
+import tracky
+
+tracker = tracky.Tracker("ocsort", fps=30)
+ids = set()
+for frame in range(60):
+    x = 100 + 3 * min(frame, 29)
+    box = [[x, 50, x + 40, 130, 0.9, 0]] if not 30 <= frame < 45 else []
+    ids.update(tracker.update(box).ids.tolist())
+print(sorted(ids))
 ```
 
 ```text
@@ -182,14 +202,19 @@ print(ids_used(tracky.presets.ocsort()))
 
 ### Parts of different presets
 
-You can combine the parts of different presets. This is `bytetrack` with another
-motion model that also drops lost tracks sooner near the edge of the picture:
+You can combine the parts of different presets. This keeps `bytetrack`'s lifecycle
+settings and changes only its motion model and edge expiry:
 
 ```python
+import dataclasses
+
+import tracky
+
+base = tracky.presets.bytetrack()
 mixed = dataclasses.replace(
     base,
     motion=tracky.AverageVelocity(steps=3),
-    lifecycle=tracky.Lifecycle(edge_margin=0.1, edge_unseen_s=0.5),
+    lifecycle=dataclasses.replace(base.lifecycle, edge_margin=0.1, edge_unseen_s=0.5),
 )
 tracker = tracky.Tracker(mixed, fps=30, image_size=(1920, 1080))
 ```
@@ -197,13 +222,18 @@ tracker = tracky.Tracker(mixed, fps=30, image_size=(1920, 1080))
 ### Custom similarity blocks
 
 `tracky.Custom(fn)` multiplies a stage's similarity by factors from your own Python
-function. It must be multiplied with `IoU()`, `BBSI()` or `Appearance()`, optionally with
-`HeightOverlap()` and/or `Score()`; a bare `Custom` is an error. The function is called at
-most once per stage and frame, only when the stage has candidate pairs, never once per
-pair. Those pairs are the stage's selected tracks and detections that already pass the
-base similarity and the stage minimum.
+function. Multiply it with `IoU()`, `BBSI()` or `Appearance()`, optionally with `Score()`;
+`HeightOverlap()` is valid only with `IoU()` or `BBSI()`. A bare `Custom` is an error, and
+`HeightOverlap()` cannot combine with `Appearance()`. The function is called at most once
+per stage and frame, only when the stage has candidate pairs, never once per pair. Those
+pairs are the stage's selected tracks and detections that already pass the base similarity
+and the stage minimum.
 
 ```python
+import numpy as np
+import tracky
+
+
 def same_lane(tracks, dets, pairs):
     track_x = (tracks.boxes[pairs[:, 0], 0] + tracks.boxes[pairs[:, 0], 2]) / 2
     det_x = (dets.boxes[pairs[:, 1], 0] + dets.boxes[pairs[:, 1], 2]) / 2
@@ -275,21 +305,23 @@ at least one stage must take weak detections. A stage must also be able to find 
 
 ### `ScoreLevels`
 
-Set these to suit your detector, because detectors differ in how high their scores are.
+Set these to suit your detector, because detectors report scores on different scales.
 
 | Field | Unit and range | Default | Effect |
 |---|---|---|---|
 | `strong` | score, 0 to 1 | 0.6 | above this a detection is strong |
 | `weak` | score, 0 to `strong` | 0.1 | above this, and not strong, it is weak; at or below, it is ignored |
-| `new_track` | score, `strong` to 1 (0 to 1 if a value below is not 0) | same as `strong` | an unmatched strong detection above this starts a track |
+| `new_track` | score, 0 to 1; at least `strong` unless `strong_per_tenfold` or `new_track_per_tenfold` is nonzero | same as `strong` | an unmatched strong detection above this starts a track |
 | `strong_per_tenfold` | score, -1 to 1 | 0.0 (off) | added to `strong` for every tenfold increase in objects |
 | `new_track_per_tenfold` | score, -1 to 1 | 0.0 (off) | the same for `new_track` |
 
 The `..._per_tenfold` values help when one set of levels does not suit both empty
-and crowded frames. The number of objects is the number of detections above
-`weak` in the frame. 1 object adds nothing, 10 add the value once and 100 add it
-twice. The adjusted `strong` stays from `weak` to 1, and the adjusted `new_track`
-from the adjusted `strong` to 1.
+and crowded frames. Tracky counts objects as the detections above `weak` in the
+frame: 1 object adds nothing, 10 add the value once and 100 add it twice. The
+adjusted `strong` stays from `weak` to 1, and the adjusted `new_track` from the
+adjusted `strong` to 1. A `new_track` below `strong` is allowed only when at least
+one of the two `..._per_tenfold` values is nonzero; otherwise creating the config
+raises `ConfigError`. The same rule applies to a class's `new_track_score` override.
 
 Weak detections can keep a track going but never start one.
 
@@ -299,8 +331,8 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|
 | `dets` | `"strong"`, `"weak"`, `"any"` | `"strong"` | which detections the stage takes; `"any"` is strong and weak |
 | `tracks` | any of `"tentative"`, `"confirmed"`, `"lost"`, `"reentry"` | all four | which tracks, by their state when the frame began. `"reentry"` is a lost track flagged away at a border while the camera panned |
-| `similarity` | `IoU()`, `BBSI()` or `Appearance()`, alone or multiplied by `HeightOverlap`, `Score()` and/or `Custom(fn)` | `IoU()` | how a track and a detection are compared, 0 to 1 |
-| `min_similarity` | 0 (1/3 with `BBSI`) to below 1 | 0.2 | a pair must be above this to match |
+| `similarity` | exactly one of `IoU()`, `BBSI()` or `Appearance()`, optionally multiplied by `Score()` and/or `Custom(fn)`; `HeightOverlap()` is allowed only with `IoU()` or `BBSI()` | `IoU()` | how a track and a detection are compared, 0 to 1 |
+| `min_similarity` | at least 0 (at least 1/3 with `BBSI`) and below 1 | 0.2 | a pair must be above this to match |
 | `min_similarity_per_tenfold` | -1 to 1 | 0.0 (off) | added to `min_similarity` for every tenfold increase in objects, staying in its range |
 | `prefer` | up to one each of `Direction`, `Confidence`, `Shape`, `Mahalanobis`, `AppearanceFloor`, `AppearanceBonus` | `()` | which allowed pairs to prefer, by their direction, confidence, shape, motion or appearance; the last two not with `Appearance()` |
 
@@ -308,7 +340,7 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|---|
 | `IoU` | `buffer` | fraction of box width or height, 0 to 100 | 0.0 | grows each side of both boxes before comparing, so near misses still overlap |
 | | `track_box` | `"predicted"`, `"last_seen"` | `"predicted"` | compare with where the motion model puts the track, or with its latest matched detection |
-| `BBSI` | none | | | IoU that also compares widths, heights and centers |
+| `BBSI` | none | | | IoU that also compares widths, heights and centers; formula under the table |
 | `HeightOverlap` | none | | | multiplies by the vertical overlap along `y`: intersection over union, 0 to 1 |
 | `Appearance` | none | | | cosine of the track's memory and the detection's embedding, clamped to 0 to 1; no spatial gate |
 | `Score` | none | | | multiplies by the detection's score |
@@ -328,8 +360,13 @@ hidden and the prediction went elsewhere. It does not follow an object that kept
 moving, so use it in a later stage.
 
 `BBSI` separates boxes that have about the same overlap but differ in shape or
-center. Boxes that do not overlap never match, and `min_similarity` must be at
-least 1/3.
+center. For two boxes, `BBSI = (IoU-d / (cw + ch) + sw + sh) / 3`, where `d` is
+`|cx_a-cx_b| + |cy_a-cy_b|`, `cw` and `ch` are the width and height of the box
+enclosing both boxes, `sw = ow / (ow + |w_a-w_b|)`, `sh = oh / (oh + |h_a-h_b|)`,
+and `ow` and `oh` are the width and height of their intersection. With oriented boxes,
+`ow` and `oh` come from the intersection polygon's bounds and `cw` and `ch` from the
+enclosing axis-aligned box. Boxes that do not overlap never match, and
+`min_similarity` must be at least 1/3.
 
 `Appearance` compares the track's [appearance memory](#appearancememory) with the detection's
 embedding, both scaled to length 1: `max(0, clamp(dot(a, b), -1, 1))`. A pair must be strictly
@@ -347,9 +384,10 @@ those measures; it cannot be used alone.
 
 Given as `Match(prefer=[tracky.Direction()])`. It only lowers the value of pairs that
 `min_similarity` already allows. Any angle above 0
-lowers a pair, and a larger angle lowers it more: each counts `max(similarity -
-per_radian * angle, similarity / 1000)`, where `angle`, 0 to pi, is between the way the
-track was heading and the way to the detection. With an angle of 0 it changes nothing.
+lowers a pair, and a larger angle lowers it more: each counts
+`max(similarity-per_radian * angle, similarity / 1000)`, where `angle`, 0 to pi, is
+between the way the track was heading and the way to the detection. With an angle of 0 it
+changes nothing.
 A track matched only once has no direction, and neither does one that moved less than
 `min_shift`; they count as if the angle were 0.
 
@@ -367,7 +405,7 @@ switches against 3,125 with the default, and no more in any single test setting.
 
 Given as `Match(prefer=[tracky.Confidence()])`. It never allows a pair that
 `min_similarity` refuses. Each allowed pair's value gains
-`weight * (1 - abs(track_score - det_score))`, where `track_score` is the score of the
+`weight * (1-abs(track_score-det_score))`, where `track_score` is the score of the
 track's latest matched detection and `det_score` is the detection's score. A perfect score
 match gains `weight`; a difference of 1 gains 0. From Hybrid-SORT's confidence cue (TCM,
 Yang et al., AAAI 2024).
@@ -380,7 +418,7 @@ Yang et al., AAAI 2024).
 
 Given as `Match(prefer=[tracky.Shape()])`. It never changes which pairs are allowed. Each
 allowed pair's value gains `weight * exp(-(dw + dh))`, where
-`dw = abs(track_width - det_width) / max(track_width, det_width)` and `dh` is the same for
+`dw = abs(track_width-det_width) / max(track_width, det_width)` and `dh` is the same for
 heights; either is 0 when the larger size is not above 0. The value lies between `exp(-2)`
 and 1 and is 1 for boxes of the same width and height. It uses the stage's track box:
 the predicted box, or the last-seen box with `IoU(track_box="last_seen")`. From
@@ -399,7 +437,7 @@ position variance; with `AverageVelocity` or `Stationary`, creating the config r
 the squared diagonal Mahalanobis distance in `(cx, cy, w, h)`:
 
 ```text
-d2 = sum over k in (cx, cy, w, h) of (track_k - det_k)^2 / (p_k + r * size_k^2)
+d2 = sum over k in (cx, cy, w, h) of (track_k-det_k)^2 / (p_k + r * size_k^2)
 ```
 
 `p_k` is the predicted position variance of coordinate `k`, `r` is the filter's
@@ -423,7 +461,7 @@ Given as `Config(appearance=tracky.AppearanceMemory(keep=0.9))`. Used by stages 
 |---|---|---|---|
 | `keep` | 0 to 1 | 0.9 | weight of the old memory against a new embedding; the paper's value for BoT-SORT |
 | `by_score` | `True`, `False` | `False` | if `True`, a strong detection's score sets the weight: the old memory keeps all of it at the strong level and `keep` at score 1. Deep OC-SORT uses this with `keep=0.95` |
-| `refresh_s` | seconds, finite and 0 or more | 1.0 | how long a stored appearance stays fresh for selective ReID: a strong detection overlapping one non-lost track is embedded again when `now - last_embedded > refresh_s`; 0 embeds every selected frame. Saved in config schema 4 |
+| `refresh_s` | seconds, finite and 0 or more | 1.0 | how long a stored appearance stays fresh for selective ReID: a strong detection overlapping one non-lost track is embedded again when `now-last_embedded > refresh_s`, and 0 embeds every selected frame; see [Which boxes it embeds](reid.md#which-boxes-it-embeds). Saved in config schema 4 |
 
 ### `AppearanceFloor`
 
@@ -431,10 +469,10 @@ Given as `Match(prefer=[tracky.AppearanceFloor()])`. It never changes which pair
 
 | Field | Range | Default | Effect |
 |---|---|---|---|
-| `max_distance` | 0 to 2 | 0.25 | a pair counts for appearance if its cosine distance `1 - c` is below this |
+| `max_distance` | 0 to 2 | 0.25 | a pair counts for appearance if its cosine distance `1-c` is below this |
 | `min_iou` | 0 to below 1 | 0.5 | and if its similarity before fading is above this |
 
-A pair that qualifies counts at least `1 - (1 - c) / 2`, so a very similar appearance can make
+A pair that qualifies counts at least `1-(1-c) / 2`, so a very similar appearance can make
 a modest overlap win. Both values are BoT-SORT's (its Eqs. 12 and 13). When fading is on,
 `min_iou` is compared with the similarity before fading, and the floor still raises the faded
 value; the minimum similarity still decides which pairs are allowed.
@@ -479,16 +517,14 @@ the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 `image_size`.
 
 Border re-entry runs only when `reentry_unseen_s` is above 0 and `image_size` is known.
-Each frame it estimates the camera pan speed in box heights per second: from the camera
-translation divided by the median matched box height and the frame time when `camera=`
-is given, or from the median `(vx / h, vy / h)` of matched tracks with more than one hit
-(0 with fewer than 3 such tracks). The speed is smoothed by an EMA with time constant
-`reentry_pan_tau_s`. A lost track whose box crosses the `reentry_margin` border is flagged
-away when the smoothed speed is at least `reentry_min_pan`; it then keeps bit 8
-(`"reentry"`) and, while within `max_unseen_s`, bit 4 (`"lost"`) in stage filters. The
-`away` flags and the smoothed pan are saved in tracker state. Without `image_size`,
+A lost track whose box crosses the `reentry_margin` border while the camera pans at least
+`reentry_min_pan` box heights per second is flagged away. Stages with `tracks=("reentry",)`
+can match it; while the track is within `max_unseen_s`, stages that take `"lost"` tracks
+can also match it. The pan speed is smoothed with time constant `reentry_pan_tau_s`, and
+the away state and smoothed pan speed are saved in tracker state. Without `image_size`,
 `Tracker` does not raise: border re-entry stays off and `Tracker.explain()` notes
-`border re-entry: off (pass image_size to enable)`.
+`border re-entry: off (pass image_size to enable)`. [Decision 0010](decisions/0010-tracky-preset-v2.md)
+has the exact pan estimate and filter rule.
 
 `new_track_max_iou` is Track-Aware Initialization from TrackTrack. When it is below 1,
 unmatched strong detections that would start a track (those above the new-track level)
@@ -524,8 +560,8 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 | `detection_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | detected boxes are trusted less, so output is smoother and reacts more slowly |
 | `start_position_noise` | box sizes, 0.000001 to 1,000,000 | 0.05 | a new track is less sure of where it is |
 | `start_velocity_noise` | box sizes per second, 0 to 1,000,000 | 1.0 | a new track is less sure of its speed, so it takes it from the first matches more readily |
-| `noise_by_score` | `True`, `False` | `False` | if `True`, each matched detection's measurement variance is multiplied by `max(noise_score_scale * (1 - score), noise_score_floor)` (NSA Kalman, from GIAOTracker and StrongSORT) |
-| `noise_score_scale` | above 0 and finite | 2.5 | multiplier of `1 - score` when `noise_by_score=True`; ours |
+| `noise_by_score` | `True`, `False` | `False` | if `True`, each matched detection's measurement variance is multiplied by `max(noise_score_scale * (1-score), noise_score_floor)` (NSA Kalman, from GIAOTracker and StrongSORT) |
+| `noise_score_scale` | above 0 and finite | 2.5 | multiplier of `1-score` when `noise_by_score=True`; ours |
 | `noise_score_floor` | above 0 and finite | 0.25 | lowest multiplier of the measurement variance when `noise_by_score=True`; ours. The floor keeps detections with score 1 from getting no smoothing |
 | `freeze_lost_size` | `True`, `False` | `False` | if `True`, a track missed on the previous frame keeps its width and height velocities at 0 while lost, so its box stops resizing |
 
@@ -534,7 +570,7 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 With `freeze_lost_size=False` nothing extra runs per frame.
 
 `replay_gaps` is `True` or `False` (the default). When a track is found again
-after missed frames, its speed may have drifted far from what the object did.
+after missed frames, its speed may have drifted far from the object's true motion.
 With `replay_gaps`, the filter goes back to the last detection and is corrected
 along a straight line to the new one, one step per missed frame. This helps the
 prediction after an object was hidden. It assumes the object moved in a straight
@@ -554,7 +590,8 @@ It has no settings.
 
 ### `Tracker` options
 
-These change input and output, not tracking, so they are not saved in a config.
+These are `Tracker` options, not `Config` fields. They are stored in tracker state, not in
+a saved config; `fps` and `image_size` still affect timing and lifecycle behavior.
 
 | Option | Range | Default | Effect |
 |---|---|---|---|
@@ -564,10 +601,14 @@ These change input and output, not tracking, so they are not saved in a config.
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
 | `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort`; border re-entry (`reentry_unseen_s` above 0) stays off without it and is noted by `explain()` |
 
-`update(dets, ..., embeddings=None, image=None, embedder=None)` takes either
-`embeddings`, one row per detection (see [Appearance](reid.md#matching-rules)), or `image` and
-`embedder` (see [Selective ReID](reid.md#let-tracky-call-your-model)). `tracky(reid=True)` needs one of the
-two. Do not write to input arrays until `update` returns.
+`update(dets=None, timestamp=None, *, boxes=None, scores=None, class_ids=None, camera=None,
+embeddings=None, image=None, embedder=None)` accepts either `dets` or `boxes` with `scores`
+and `class_ids`. Pass either `fps` to `Tracker` or `timestamp` to every `update`, never both
+and never neither; a missing or conflicting time base raises `ValueError`. It takes either
+`embeddings`, one row per detection (see [Appearance](reid.md#matching-rules)), or `image`
+and `embedder` (see [Selective ReID](reid.md#let-tracky-call-your-model)).
+`Tracker("tracky", reid=True)` needs one of those two. Do not write to input arrays until
+`update` returns.
 
 ## Different settings for each class
 
@@ -616,6 +657,9 @@ their classes are stored sorted. `class_groups` requires `same_class=True`; with
 The file name must end in `.toml` or `.json`.
 
 ```python
+import tracky
+
+config = tracky.presets.bytetrack()
 config.save("tracker.toml")
 same = tracky.Config.load("tracker.toml")
 print(same == config)
@@ -625,20 +669,22 @@ print(same == config)
 True
 ```
 
-`to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict: a missing or
-unknown field is an error.
+`to_dict` and `Config.from_dict` do the same with a dictionary. Loading the current
+schema is strict: a missing or unknown field raises `ConfigError`.
 
-Files from older versions still load. tracky fills the fields they lack with these values and saves
-them in the current format, schema 4. A file with a newer schema raises `ConfigError`.
+Files from older versions still load. tracky fills missing fields with the values below
+and saves them in the current format, schema 4. A file with a newer schema raises
+`ConfigError`. Schema 4 did not change its number when the S2 fields were added, so a
+schema 4 file written before those fields existed also uses these defaults.
 
 | Missing in | Field | Loads as |
 |---|---|---|
 | Schema 3 and older | `appearance.refresh_s` | 1.0 |
 | Schema 2 and older | `geometry` | `"axis_aligned"` |
 | Schema 1 | `per_class`, `class_groups` | empty |
-| Early schema 4 and older | `noise_by_score`, `noise_score_scale`, `noise_score_floor` | `False`, 2.5, 0.25 |
-| Early schema 4 and older | `freeze_lost_size` | `False` |
-| Early schema 4 and older | `reentry_unseen_s`, `reentry_margin`, `reentry_min_pan`, `reentry_pan_tau_s` | 0.0, 0.0, 0.35, 3.0 |
+| Schema 4 files without the S2 fields | `noise_by_score`, `noise_score_scale`, `noise_score_floor` | `False`, 2.5, 0.25 |
+| Schema 4 files without the S2 fields | `freeze_lost_size` | `False` |
+| Schema 4 files without the S2 fields | `reentry_unseen_s`, `reentry_margin`, `reentry_min_pan`, `reentry_pan_tau_s` | 0.0, 0.0, 0.35, 3.0 |
 
 ## Tracker state format
 
@@ -652,9 +698,9 @@ The file is little-endian without padding, and has these parts in order:
 | Magic `TRKYSTAT` | 8 bytes |
 | Format version, currently 2 | `u32` |
 | Length of the metadata | `u32` |
-| Metadata: config, preset name, options and stats | UTF-8 JSON |
+| Metadata: config, preset name, preset options and tracker options (`fps`, `invalid`, `on_bad_time`, `include`, `image_size`) | UTF-8 JSON |
 | Length of the state | `u32` |
-| Tracks, time, camera history and re-entry flags | bytes |
+| Native state: tracks and their histories and flags, stats, time, frame counter, kept camera matrix and smoothed pan speed | bytes |
 | CRC-32 of the metadata and the state | `u32` |
 
 A damaged, shortened or extended file raises `ValueError`, and so does another format version,
@@ -667,7 +713,8 @@ restore an upright-box state into a tracker for rotated boxes.
 `tracky.calibrate(sample, *, invalid="raise"|"drop")` suggests `ScoreLevels` from an
 unlabeled sample of detector scores. `sample` can be one `[N]` score array, one `[N, 6]`
 detection array (column 4 is the score), or any iterable of those, one per frame; empty
-frames are skipped.
+frames are skipped. Oriented `[N, 7]` detection arrays are not accepted; pass the score
+column or a `[N, 6]` array instead.
 
 `levels` has `0 <= weak <= strong <= new_track <= 1`. It splits the scores with Otsu's
 method over a 100-bin histogram of 0 to 1 (the mean of tied best split bins), rounds to

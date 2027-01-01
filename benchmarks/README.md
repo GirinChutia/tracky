@@ -60,7 +60,7 @@ prints how many times faster tracky is than the fastest other tracker, for your 
 
 ### Draw the plot
 
-This command needs no videos. It redraws the plot in `docs/benchmark.md` from the published results:
+This command does not need videos. It redraws the plot in `docs/benchmark.md` from the published results:
 
 ```sh
 .bench-envs/tracky/bin/python -m benchmarks.render_figures docs/benchmarks/results.json --out-dir docs/assets
@@ -219,9 +219,9 @@ python -m benchmarks.compare \
 ```
 
 If no competitor package is installed, the benchmark runs only the 11 tracky presets and
-prints a note showing how to install one or add it with `--env`. Use `--trackers` to
-run a subset, for example
-`--trackers tracky-tracktrack,tracky-tracky,boxmot-botsort`.
+prints a note showing how to install one or add it with `--env`. To run a subset, pass
+`--trackers` with a comma-separated list such as
+`tracky-tracktrack,tracky-tracky,boxmot-botsort`.
 
 ### Modes and trackers
 
@@ -284,30 +284,29 @@ python -m benchmarks compare old.json new.json --threshold 0.10
 
 ## What is measured
 
-- The time of one `update(dets, timestamp, camera)` call, from `time.perf_counter_ns`.
+- The time of one `update(dets, timestamp, camera)` call, measured with `time.perf_counter_ns`.
 - Scenes are generated before timing. Each repeat starts a new tracker.
-- The first 30 frames of each repeat are warm-up and are not counted (`--warmup`).
+- The first 30 frames of each repeat are warm-up frames and are excluded from timing (`--warmup`).
 - Garbage collection is off while timing.
 - Numeric libraries are limited to one thread before NumPy loads.
 - Each call gets its own copy of the detections. The copy is not timed.
-- Adapters take turns within each repeat, and the one that starts rotates.
+- Adapters take turns within each repeat, and the starting adapter rotates.
 
 ## Read the results
 
-`crowded-200` has 200 objects but far fewer detections per frame,
-because occlusion hides some and makes others easier to miss.
+`crowded-200` has 200 objects, though occlusion hides many of them and produces far fewer detections per frame.
 
 | Column | Meaning |
 |---|---|
 | dets | Mean detections per frame in the scene |
-| median | Middle time over all timed frames of all repeats |
+| median | Median time over all timed frames of all repeats |
 | p99 | 99th percentile. Flagged when a repeat has fewer than 200 timed frames |
 | mean | Average, which outliers pull up |
-| spread | (highest - lowest repeat median) / median. High spread means a noisy machine |
+| spread | `(highest - lowest repeat median) / median`. High spread indicates a noisy machine |
 
 The `noop` adapter shows the cost of the harness itself. Times close to it say
-little, and its spread is high because of timer resolution. `greedy-iou` is an example that gives the harness work to do. It is not a
-tracker to compare against.
+little, and its spread is high because of timer resolution. `greedy-iou` exercises the
+harness with real matching work and is not a baseline for tracker comparisons.
 
 The `tracky-...` adapters are tracky's presets at their default
 settings, fed with each frame's timestamp. Only `tracky-botsort` takes the camera
@@ -351,8 +350,12 @@ uv pip install --python .venv-eval --no-deps \
 .venv-eval/bin/python -m benchmarks.accuracy score MOT17/train results --detector SDP
 ```
 
-Results are in [`docs/accuracy.md`](../docs/accuracy.md). Do not tune defaults on
-MOT17: its license is non-commercial, and tuning on it would stop it being a test.
+Results from the earlier MOT17 public-detection and camera-motion study are in
+[`docs/accuracy.md`](../docs/accuracy.md); the current four-dataset YOLOX-X benchmark is in
+[`docs/benchmark.md`](../docs/benchmark.md). MOT17 is licensed for non-commercial use, so do not
+commit or ship its data. Because `tracky`'s current default settings were evaluated using the four
+public datasets (as disclosed in `docs/benchmark.md`), confirming generalization requires separate
+holdout videos.
 
 `benchmarks.camera_accuracy` tracks `botsort`, `bytetrack`, `ocsort` and `tracky` with
 `CameraMotion()` on every frame. It reads the MOT17 images, with Pillow (`pip install

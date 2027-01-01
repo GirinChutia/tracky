@@ -2,18 +2,19 @@
 
 <!-- BENCH-XREF: YOLOX-X and CameraMotion headline numbers synced with README.md and docs/accuracy.md -->
 
-Work paused on 2026-12-30. This page lists what is done, what we learned and what is next. The full roadmap is in
-[`PLAN.md`](PLAN.md), the reasons for each design in [`decisions/`](decisions/).
+The package is at `0.1.0` (not yet published on PyPI), with the 2027-01-01 four-dataset YOLOX-X
+benchmark synced. This page lists what is done, what we learned, and what is next. The full roadmap
+is in [`PLAN.md`](PLAN.md), and the reasons for each design are in [`decisions/`](decisions/).
 
-**Priorities:** 1. build the package, 2. research and add new techniques.
+Priorities are building the package first, then researching and adding new techniques.
 
-**Summary:** tracky has eleven trackers for upright and rotated boxes, camera motion,
-appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
-HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
-shared YOLOX-X detections without camera motion, we compared 25 trackers (11 tracky
-presets and 14 from three other packages) by HOTA. The `tracky` preset is first on MOT17 (68.15) and
-DanceTrack (61.50), second on SportsMOT (81.75) and third on MOT20 (73.79). The settings were
-chosen on the same datasets. Nothing is published on PyPI yet.
+`tracky` provides 11 trackers for axis-aligned and oriented boxes, camera motion compensation,
+appearance matching, and appearance-only re-identification (ReID), all on one Rust engine. It also
+includes HOTA, CLEAR MOT, and IDF1 evaluation, a sequence cache, a config tuner, and a debug trace.
+On shared YOLOX-X detections without camera motion, we compared 25 trackers (11 `tracky` presets and
+14 from three other packages) by HOTA. The `tracky` preset is first on MOT17 (68.15) and DanceTrack
+(61.50), second on SportsMOT (81.75), and third on MOT20 (73.79). Those default settings were
+chosen using the same four datasets.
 
 ## Done
 
@@ -132,8 +133,9 @@ Median time of one update on an Apple M5, one thread, at default settings, on ba
 
 ### Accuracy
 
-MOT17 training videos with the detections that come with them, every tracker at default settings with camera
-motion on and no appearance. These are the ten best of the 20 trackers we ran, by HOTA with SDP. These scores are not comparable with published ones.
+The following table lists the top 10 of 20 trackers from the earlier MOT17 public-detection
+study (SDP and FRCNN, camera motion on, no appearance, v1 `tracky` preset), ranked by SDP HOTA.
+These training-split scores are not comparable with published test-split results.
 
 | Tracker | HOTA, SDP | ID switches, SDP | HOTA, FRCNN | ID switches, FRCNN |
 |---|---:|---:|---:|---:|
@@ -204,8 +206,8 @@ datasets, so confirmation on unseen videos is still needed.
     `tracky run video.mp4 --model yolo26n.pt --save out.mp4`, with `--tracker` taking a
     preset name or a `.toml` or `.json` config file, as an optional install
 14. [ ] Line counting, zones, time in a zone, and speed from a calibrated view
-15. [ ] Clean up finished videos: fill gaps and smooth tracks. Report it apart from live scores
-16. [ ] Carry keypoints and masks along with each track
+15. [ ] Post-process finished videos by filling gaps and smoothing tracks, reported separately from live scores
+16. [ ] Attach keypoints and masks to each track
 17. [x] Export to CSV, MOT and COCO formats
 18. [ ] Presets by use case (traffic, sports, drone), each tested on real data first
 19. [ ] GStreamer element in Python for 1.24 and newer, as an optional extra. A prototype gave the same
@@ -213,13 +215,13 @@ datasets, so confirmation on unseen videos is still needed.
 20. [ ] `sfsort` in crowds: its limit for new tracks can rise above the detector's scores, so it starts few
     tracks (29.55 HOTA on MOT20). Decide on a cap without choosing it on MOT20
 
-### Benchmark & publication protocol (agreed)
+### Benchmark and publication protocol (agreed)
 
 Follow the same evaluation protocol as peer-reviewed MOT papers (ByteTrack, OC-SORT, BoT-SORT, Hybrid-SORT, BoostTrack++, TrackTrack), BoxMOT, and Roboflow `trackers`:
 
-- **Datasets and splits:** MOT17 (`ablation`), MOT20 (`ablation`), DanceTrack (`val`, 25 sequences), SportsMOT (`val`, 45 sequences).
-- **Columns:** `HOTA` (primary), `DetA`, `AssA`, `MOTA`, `IDF1`, `IDSW`, plus **both** paper-style `FPS` (Hz) and engineering-grade **median + p99 `ms/frame`** (stating hardware, thread count, and per-stage breakdown: detector / `CameraMotion` / ReID / tracker).
-- **Fairness & reproducibility:** Strictly online (any offline interpolation reported separately); bit-identical precomputed detections and embeddings shared across all packages via `tracky.cache`; separate **default** and **`tracky.tune`-tuned** tables; single CLI (`benchmarks/compare.py`) anyone can rerun.
+- Datasets and splits: MOT17 (`ablation`), MOT20 (`ablation`), DanceTrack (`val`, 25 sequences), and SportsMOT (`val`, 45 sequences).
+- Columns: `HOTA` (primary), `DetA`, `AssA`, `MOTA`, `IDF1`, and `IDSW`, plus both paper-style `FPS` (Hz) and median and p99 `ms/frame` (stating hardware, thread count, and per-stage breakdown for detector, `CameraMotion`, ReID, and tracker).
+- Fairness and reproducibility: strictly online (any offline interpolation reported separately), shared precomputed detections and embeddings across packages via `tracky.cache`, separate default and `tracky.tune`-tuned tables, and one CLI (`benchmarks/compare.py`) anyone can rerun.
 
 ### Deferred: Google Colab / GPU run (do later when compute units are free)
 
@@ -230,9 +232,9 @@ Follow the same evaluation protocol as peer-reviewed MOT papers (ByteTrack, OC-S
 
 ## Planned
 
-**Research, when the package work allows it:**
+Research items, when package work allows:
 - Learn how often the detector misses objects, and fade trust in lost tracks accordingly
-- One probability instead of several hand-set limits: is the track still there, and how likely is this overlap?
+- Replace several hand-set thresholds with a single probability for track survival and overlap likelihood
 - Trust a detection less when two tracks could have taken it
 - One setting for all frame rates, tested from 5 to 60 frames per second
 

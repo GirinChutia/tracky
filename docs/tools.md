@@ -1,6 +1,6 @@
 # Tools
 
-These modules work with the tracks: they save, score, tune and explain them.
+These modules calibrate, save, score, tune and explain tracks.
 
 | I want to | Module |
 |---|---|
@@ -8,6 +8,7 @@ These modules work with the tracks: they save, score, tune and explain them.
 | [Score tracks against labels](#score-tracks-trackyeval) | `tracky.eval` |
 | [Save detections and replay them](#cache-sequences-trackycache) | `tracky.cache` |
 | [Search for better settings](#tune-settings-trackytune) | `tracky.tune` |
+| [Calibrate score levels](#calibrate-score-levels-trackycalibrate) | `tracky.calibrate` |
 | [Find out why an ID changed](#find-the-cause-of-id-switches-trackydebug) | `tracky.debug` |
 
 To draw tracks or process a whole video, see [Command line](command-line.md).
@@ -28,13 +29,15 @@ from tracky.tune import FloatRange, IntRange, apply_overrides, tune
 
 ## Score tracks: `tracky.eval`
 
-`tracky.eval.evaluate(gt, pred)` scores one sequence. `gt` and `pred` hold one
-`(ids, boxes)` pair per frame; a `pred` frame may also be a `Tracks` object returned by
-`Tracker.update()`. Axis-aligned boxes are `[N, 4]` (`x1, y1, x2, y2`) and
-oriented boxes are `[N, 5]` (`cx, cy, w, h, angle`), selected with
-`geometry="oriented"`. `iou_threshold` (default `0.5`) is the minimum IoU for
-CLEAR MOT and IDF1 matches. HOTA always uses its own 19 thresholds,
-`0.05, 0.10, ..., 0.95`.
+`tracky.eval.evaluate(gt, pred, *, geometry="axis_aligned", iou_threshold=0.5)`
+scores one sequence. `gt` and `pred` hold one `(ids, boxes)` pair per frame; a
+`pred` frame may also be a `Tracks` object returned by `Tracker.update()`.
+Axis-aligned boxes are `[N, 4]` (`x1, y1, x2, y2`) and oriented boxes are
+`[N, 5]` (`cx, cy, w, h, angle`), selected with `geometry="oriented"`.
+`iou_threshold` (default `0.5`) is the minimum IoU for CLEAR MOT and IDF1
+matches; HOTA always uses its own 19 thresholds `0.05, 0.10, ..., 0.95`.
+Malformed frames, ids, boxes, a bad threshold or different frame counts raise
+`ValueError`.
 
 ```python
 # 12 frames of one object moving right, a two-frame gap, and one false positive.
@@ -71,9 +74,11 @@ print(result.tp, result.fp, result.fn, result.idsw)
 | ID | `idf1`, `idp`, `idr` |
 | Counts | `gt_dets`, `pred_dets`, `gt_ids`, `pred_ids` |
 
-`evaluate_sequences` combines several sequences as TrackEval's combined summary
-does: it sums the counts and weights HOTA association and localization by
-each sequence's HOTA true positives.
+`evaluate_sequences(sequences, *, geometry="axis_aligned", iou_threshold=0.5)`
+combines several `(gt, pred)` pairs as TrackEval's combined summary does: it
+sums the counts and weights HOTA association and localization by each
+sequence's HOTA true positives. Each sequence must have matching ground-truth
+and prediction frame counts, or `ValueError` is raised.
 
 ```python
 combined = tracky.eval.evaluate_sequences([(gt, pred), (gt, pred)])
@@ -84,11 +89,13 @@ print(combined.tp, combined.gt_dets)
 18 24
 ```
 
-`evaluate_mot(gt_path, pred_path)` reads MOTChallenge text files directly.
-Each row is `frame,id,x,y,w,h,conf,...`, with 1-based frames and `[x, y, w, h]`
-boxes. For ground truth in the 8-column MOT format, it applies TrackEval's pedestrian
-preprocessing: it ignores zero-marked and non-pedestrian rows and removes
-tracker boxes matched to distractor classes.
+`evaluate_mot(gt_path, pred_path, *, iou_threshold=0.5)` reads MOTChallenge text
+files directly. Each row is `frame,id,x,y,w,h,conf,...`, with 1-based frames
+and `[x, y, w, h]` boxes. For ground truth in the 8-column MOT format, it
+applies TrackEval's pedestrian preprocessing: it ignores zero-marked and
+non-pedestrian rows and removes tracker boxes matched to distractor classes. A
+missing file raises `FileNotFoundError`; malformed rows or a bad threshold
+raise `ValueError`.
 
 ```python
 Path("gt.txt").write_text(
@@ -110,9 +117,11 @@ print(from_files.hota)
 ## Cache sequences: `tracky.cache`
 
 `CacheWriter` collects frames, and `writer.save(path)` writes them to one NumPy
-`.npz` file and returns a `SequenceCache`. `load_cache(path)` reads it back.
-The file holds plain numeric arrays and strict JSON metadata. `load_cache`
-always reads it with `allow_pickle=False` and checks every array, shape and offset.
+`.npz` file and returns a `SequenceCache`. `load_cache(path)` reads it back. The
+file holds plain numeric arrays and strict JSON metadata. `load_cache` always
+reads it with `allow_pickle=False` and checks every array, shape and offset. A
+missing file raises `FileNotFoundError`; a corrupt file, bad metadata or an
+unsupported format version raises `ValueError`.
 
 ```python
 writer = CacheWriter(fps=30, image_size=(640, 480), metadata={"video": "clip"})
@@ -131,21 +140,18 @@ print(len(replayed), len(loaded[5].detections))
 12 0
 ```
 
-- On a `CacheWriter(geometry=..., fps=..., image_size=..., metadata=...)`, call
-  `append(detections, timestamp=..., camera=..., embeddings=..., gt_ids=...,
-  gt_boxes=...)` once for each frame.
-- Supply timestamps, embeddings and ground truth for every frame of a sequence
-  or for none (an empty frame may omit embeddings). A camera matrix is optional
-  for each frame.
-- `loaded[i]`, or a loop over `loaded`, gives a `CachedFrame` with `detections`,
-  `timestamp`, `camera`, `embeddings`, `gt_ids` and `gt_boxes`.
-- `loaded.replay(tracker)` calls `tracker.update` for every frame, passing
-  timestamps, camera matrices and embeddings when present.
-  `loaded.ground_truth()` returns `(ids, boxes)` pairs ready for
-  `tracky.eval.evaluate`.
-- `save_cache(cache, path)` does the same as `cache.save(path)`, and
-  `SequenceCache.load(path)` the same as `load_cache(path)`. Saving with
-  `compressed=True` uses `np.savez_compressed`.
+| Member | Behavior |
+|---|---|
+| `CacheWriter(geometry="axis_aligned", fps=None, image_size=None, metadata=None)` | Collects frames for one sequence. `geometry` selects `[N, 6]` or `[N, 7]` detections; `metadata` must be JSON-serializable |
+| `append(detections, *, timestamp=None, camera=None, embeddings=None, gt_ids=None, gt_boxes=None)` | Adds one frame. Timestamps, embeddings and ground truth are all-or-none across the sequence; a camera matrix is optional for each frame, and an empty frame may omit embeddings. A bad shape, dtype or value raises `ValueError` |
+| `writer.save(path, compressed=False)` or `save_cache(cache, path, compressed=False)` | Writes the `.npz` file; `compressed=True` uses `np.savez_compressed` |
+| `load_cache(path)` or `SequenceCache.load(path)` | Reads and validates a cache; missing files raise `FileNotFoundError`, invalid files raise `ValueError` |
+| `cache[i]`, iteration, `len(cache)` | Gives `CachedFrame` objects with `detections`, `timestamp`, `camera`, `embeddings`, `gt_ids` and `gt_boxes`; negative indices work and an out-of-range index raises `IndexError` |
+| `cache.replay(tracker)` | Calls `tracker.update` for every frame, passing cached timestamps, camera matrices and embeddings when present. Without cached timestamps it passes `timestamp=None`, so the tracker must have its own `fps`; a cache's stored `fps` is ignored, so create the tracker with that value. Passing cached timestamps to a tracker created with `fps` raises `ValueError` |
+| `cache.ground_truth()` | Returns `(ids, boxes)` pairs ready for `tracky.eval.evaluate`; raises `ValueError` when the cache has no ground truth |
+| Properties | `geometry`, `fps`, `image_size`, `embedding_dim`, `has_timestamps`, `has_cameras`, `has_embeddings`, `has_gt`, `metadata`, `tags` |
+
+`replay` runs the ordinary `Tracker.update` path once per cached frame; the cache file stores one raw NumPy array per field and loads without pickle.
 
 ## Export tracks: `tracky.export`
 
@@ -153,16 +159,14 @@ print(len(replayed), len(loaded[5].detections))
 overwrite=False)` writes one frame per `append(tracks, time=...)` call, in order,
 including frames with no tracks. The first frame is number 1 in all three
 formats. Every track the tracker returned is written, including tentative and
-lost tracks. `names` maps class IDs to names, or lists the names in order from class ID 0.
-`time` is in seconds. Pass it on every frame or on none; the values must be
-finite and increasing.
+lost tracks. `names` maps class IDs to names, or lists the names in order from
+class ID 0.
 
-`format` is `"csv"`, `"mot"` or `"coco"`; `None` picks it from the suffix
-`.csv`, `.txt` or `.json`. The writer writes to a temporary file beside `path`
-and renames it on `close()`, or when a `with` block ends normally. Leaving the
-block because of an exception, or calling `discard()`, leaves no output. The
-writer refuses to replace an existing file unless `overwrite=True`. A refused
-`append` changes nothing, and error messages give the frame number.
+| Action | Behavior |
+|---|---|
+| Construction | `format` is `"csv"`, `"mot"` or `"coco"`; `None` picks it from the suffix `.csv`, `.txt` or `.json`. COCO requires `image_size`. An existing `path` raises `FileExistsError` unless `overwrite=True`; a directory path raises `IsADirectoryError`; bad arguments or an unknown suffix raise `ValueError` |
+| `append(tracks, *, time=None)` | Writes the next frame. `time` is in seconds, given on every frame or on none, finite and strictly increasing. A refused append changes nothing and error messages give the frame number. Raises `ValueError` for a bad frame, box, time, geometry or a closed writer; MOT refuses rotated boxes |
+| `close()` and `discard()` | `close` finishes the file and renames the temporary file to `path`; `discard` deletes the temporary file without writing `path`. A `with` block closes on normal exit and discards when an exception leaves the block. `close` raises `FileExistsError` if `path` appeared while writing with `overwrite=False`, and `OSError` for file errors |
 
 | Format | Suffix | Boxes | What it writes |
 |---|---|---|---|
@@ -172,13 +176,20 @@ writer refuses to replace an existing file unless `overwrite=True`. A refused
 
 The writer writes each box number as the shortest float32 decimal that reads back as
 the same float32 value, without scientific notation in CSV or MOT. COCO output is
-strict UTF-8 JSON with no `NaN` or `Infinity`.
+strict UTF-8 JSON with no `NaN` or `Infinity`. CSV and MOT write each frame during
+`append`; COCO keeps the image and annotation records in memory until `close`.
 
 ```python
+from pathlib import Path
+
+import tracky
+from tracky.export import TrackWriter
+
 with TrackWriter("tracks.csv", names={0: "person"}) as writer:
     replay = tracky.Tracker("bytetrack", fps=30)
-    for frame_index, det in enumerate(dets):
-        writer.append(replay.update(det), time=frame_index / 30)
+    for frame in range(3):
+        det = [[100 + 5 * frame, 50, 140 + 5 * frame, 130, 0.9, 0]]
+        writer.append(replay.update(det), time=frame / 30)
 print(Path("tracks.csv").read_text(encoding="utf-8").splitlines()[0])
 ```
 
@@ -195,23 +206,49 @@ tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt 
 ## Tune settings: `tracky.tune`
 
 `tune(base, sequences, space, ...)` searches config fields. `base` is a `Config`
-or a preset name, with preset options as extra keywords. `sequences` is one
-`SequenceCache` or a list of them; each needs ground truth and a time source
-(timestamps or `fps`). Each entry in `space` is a list of values, a `Choice`, an
+or a preset name; extra keywords pass preset options. `sequences` takes one
+`SequenceCache` or a list, and each needs ground truth and a time source: either
+timestamps or `fps`. In `space`, each entry is a list of values, a `Choice`, an
 `IntRange`, or a `FloatRange`.
 
 With only discrete entries and no `trials`, `tune` evaluates the whole grid in
 deterministic order. With `trials=N`, it draws `N` random candidates using `seed`, so a run can be
 repeated. A `FloatRange` requires `trials`. Invalid candidates are skipped and
-still count toward `N`; if none is valid, `tune` raises `ValueError`.
+still count toward `N`; if none is valid, `tune` raises `ValueError`. Each trial is
+timed with `time.perf_counter` while replaying every frame through `Tracker` and
+scored with `tracky.eval.evaluate_sequences` against each cache's ground truth.
+Without an explicit `fps`, cached timestamps are used when present; otherwise the
+cache's stored `fps` is used.
 
 Field paths are dotted, with `[index]` for lists: `scores.strong`,
 `stages[0].min_similarity`, `stages[0].similarity[0].buffer`,
 `motion.position_noise`, `appearance.keep`, `per_class.2.max_unseen_s` or
 `per_class[2].max_unseen_s`. `apply_overrides(config, params)` applies the same
-paths directly and returns a new validated `Config`.
+paths directly and returns a new validated `Config`; an unknown or invalid path
+raises `ConfigError`. Each trial replays and evaluates every frame, so tuning time
+scales with the number of trials times the total frame count.
 
 ```python
+# Rebuild the sample cache so this section runs on its own.
+import numpy as np
+import tracky
+from tracky.cache import CacheWriter
+from tracky.tune import FloatRange, IntRange, apply_overrides, tune
+
+gt = []
+dets = []
+for f in range(12):
+    box = [60.0 + 4.0 * f, 100.0, 100.0 + 4.0 * f, 180.0]
+    gt.append((np.array([1], dtype=np.int64), np.array([box], dtype=np.float32)))
+    rows = [[*box, 0.9, 0]] if f not in (5, 6) else []
+    if f == 9:
+        rows.append([500.0, 400.0, 540.0, 480.0, 0.8, 0])
+    dets.append(np.array(rows, dtype=np.float32).reshape(-1, 6))
+writer = CacheWriter(fps=30, image_size=(640, 480), metadata={"video": "clip"})
+for frame_index, det in enumerate(dets):
+    writer.append(det, gt_ids=gt[frame_index][0], gt_boxes=gt[frame_index][1])
+loaded = writer.save("tune-clip.npz")
+
 base = tracky.Config(
     stages=[tracky.Match(dets="any", similarity=tracky.IoU(), min_similarity=0.99)],
     scores=tracky.ScoreLevels(strong=0.5, weak=0.1, new_track=0.5, new_track_per_tenfold=-0.1),
@@ -238,16 +275,22 @@ print(tracky.Config.load("best.json") == tuned.config)
 True
 ```
 
-`TuneResult` holds `best` (a `Trial`), `trials` (every valid trial in search
-order), `pareto` (the trials that no other trial beats on both the metric and speed,
-fastest first),
-`metric`, `.config` (the best `Config`) and `.save(path)`. Each `Trial` has
-`params`, `config`, `metrics` (an `EvalResult`), `ms_per_frame` and `objective`.
-`metric` is one of `"hota"`, `"mota"`, `"idf1"`, `"deta"` or `"assa"`, default
-`"hota"`. `max_ms_per_frame` limits `best` to trials within that time per frame.
+`TuneResult` has these fields:
 
-`tuned.save(path)` writes the best config to a TOML or JSON file, as
-`Config.save` does, so `Config.load(path)` returns a config equal to it.
+| Field | Meaning |
+|---|---|
+| `best` | the selected `Trial`, within `max_ms_per_frame` when a budget is given |
+| `trials` | every valid `Trial` in search order |
+| `pareto` | the non-dominated trials, sorted by ascending `ms_per_frame` |
+| `metric` | the metric name that was maximized |
+| `config` | `best.config`, the best `Config` |
+| `save(path)` | writes the best config as a `.toml` or `.json` file that `Config.load(path)` returns equal to `config` |
+
+Each `Trial` has `params`, `config`, `metrics` (an `EvalResult`), `ms_per_frame` and
+`objective`. `metric` is one of `"hota"`, `"mota"`, `"idf1"`, `"deta"` or `"assa"`,
+default `"hota"`. `max_ms_per_frame` must be finite and at least 0; it limits `best`
+to trials within that time per frame and raises `ValueError` when no trial meets the
+budget.
 
 ```python
 sampled = tune(
@@ -276,14 +319,39 @@ print(changed.scores.strong, changed.stages[0].min_similarity)
 0.7 0.3
 ```
 
+## Calibrate score levels: `tracky.calibrate`
+
+`tracky.calibrate(sample, *, invalid="raise")` suggests `ScoreLevels` from an
+unlabeled sample of detector scores. `sample` is one `[N]` score array, one
+`[N, 6]` detection array (column 4 is the score), or an iterable of those, one per
+frame; empty frames are skipped. Oriented `[N, 7]` arrays are not accepted; pass
+the score column or a `[N, 6]` array. Bad shapes or non-numeric values raise
+`ValueError`. A score outside 0 to 1 or non-finite raises `ValueError` with
+`invalid="raise"` and is ignored with `invalid="drop"`; an unknown `invalid` value
+raises `ConfigError`, and a sample with no valid scores raises `ValueError`.
+[Calibration details](config.md#calibration-details) has the exact thresholds and
+clamping.
+
 ## Find the cause of ID switches: `tracky.debug`
 
-`trace(config_or_preset, sequence, ground_truth=None, ...)` replays a sequence
-through a tracker that returns tentative, confirmed and lost tracks, and records
-every event. `sequence` is a `SequenceCache` or an iterable of detection frames.
-If you omit `ground_truth`, `trace` uses the ground truth in the cache, if it has
-any. The trace is built from the returned tracks in
-Python and NumPy, so the normal `Tracker.update()` path is unchanged.
+`trace(config_or_preset, sequence, *, ground_truth=None, iou_threshold=0.5,
+fps=None, image_size=None, invalid="raise", on_bad_time="raise",
+**preset_options)` replays a sequence through a tracker that returns tentative,
+confirmed and lost tracks, and records every event. `sequence` is a
+`SequenceCache` or an iterable of detection frames. If you omit `ground_truth`,
+`trace` uses the ground truth in the cache when it has any. When `ground_truth` is
+given it must have one entry per frame, or `ValueError` is raised. The trace is
+built from the returned tracks in Python and NumPy, so the normal
+`Tracker.update()` path is unchanged.
+
+Timing follows this priority: an explicit `fps` wins and ignores cached
+timestamps; otherwise a cache with timestamps passes them to the tracker;
+otherwise the cache's stored `fps` is used; otherwise the trace uses one second per
+frame. `iou_threshold` is the minimum IoU for CLEAR MOT matching, 0 to 1. A cache's
+`image_size` is used when `image_size` is omitted. Bad options or malformed input
+raise `ConfigError` or `ValueError`. Tracing builds Python event objects for every
+frame, runs slower than plain `Tracker.update`, and keeps one `FrameTrace` per frame
+in memory.
 
 ```python
 traced = trace("bytetrack", loaded, max_unseen_s=0.02)
@@ -310,15 +378,14 @@ RemoveEvent(frame=5, track_id=1, last_state='confirmed', last_unseen_s=0.0, reas
 IdSwitch(frame=7, gt_id=1, old_track_id=1, new_track_id=2, reason='track_removed_before_reappear', gap_frames=2, old_track_state='removed', new_track_state='started', old_iou=0.512413148920286, new_iou=1.0, det_score=0.8999999761581421)
 ```
 
-- `Trace` has `frames` (a `FrameTrace` per frame), `switches` (every `IdSwitch`
-  in frame order), and the totals `total_matches`, `total_misses`, `total_starts`,
-  `total_recoveries` and `total_removals`.
-- `Trace.summary(max_switches=10)` returns a short report.
-  `Trace.switches_by_reason()` counts switches per reason, in a fixed order.
-- `Trace.to_dict()` returns plain dicts, lists, numbers, strings and booleans.
-  `Trace.to_json()` is `json.dumps(trace.to_dict(), allow_nan=False)`.
-- Each `FrameTrace` has `frame`, `timestamp`, `matches`, `misses`, `removals` and
-  `switches`.
+| Member | Fields and behavior |
+|---|---|
+| `Trace` | `frames` (one `FrameTrace` per frame), `switches` (every `IdSwitch` in frame order), `total_matches`, `total_misses`, `total_starts`, `total_recoveries`, `total_removals` |
+| `Trace.summary(max_switches=10)` | Returns a short report of counts and concrete switches |
+| `Trace.switches_by_reason()` | Counts switches per reason in a fixed order |
+| `Trace.to_dict()` | Returns plain dicts, lists, numbers, strings and booleans |
+| `Trace.to_json()` | Returns `json.dumps(trace.to_dict(), allow_nan=False)` |
+| `FrameTrace` | `frame`, `timestamp`, `matches`, `misses`, `removals`, `switches` |
 
 The event records are:
 
