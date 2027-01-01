@@ -3,8 +3,12 @@
 # The tests deliberately pass wrong types and dynamic options.
 # ruff: noqa: ANN401
 
+import subprocess
+import sys
+import textwrap
 import threading
 from concurrent.futures import Future
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -35,6 +39,21 @@ FIELDS = (
 
 PAN = [[1, 0, -20], [0, 1, 5]]
 ZOOM = [[1.02, 0, 1], [0, 1.02, -1]]
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run_script(source: str, timeout: float = 5.0) -> subprocess.CompletedProcess[str]:
+    """Run a pool scenario with a timeout, so a deadlock fails the test instead of hanging."""
+    completed = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(source)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    return completed
 
 
 def same(left: Tracks, right: Tracks) -> None:
@@ -337,3 +356,177 @@ def test_context_manager_and_as_completed() -> None:
         ordered = [pool.submit("b", dets) for dets in frames]
         for f, future in enumerate(ordered):
             same(future.result(), expected[f])
+
+
+def test_same_stream_next_frame_waits_for_completion_callback() -> None:
+    gate = threading.Event()
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Slow(Tracker):
+        def update(self, *args: Any, **kwargs: Any) -> Tracks:
+            assert gate.wait(timeout=5.0)
+            return super().update(*args, **kwargs)
+
+    good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    with StreamPool(workers=2) as pool:
+        pool.add("a", Slow("sort", fps=30))
+        first = pool.submit("a", good)
+
+        def done(_: Future[Tracks]) -> None:
+            entered.set()
+            assert release.wait(timeout=5.0)
+
+        first.add_done_callback(done)
+        second = pool.submit("a", good)
+        gate.set()
+        try:
+            assert entered.wait(timeout=2.0)
+            assert not second.done()
+        finally:
+            release.set()
+        assert first.result(timeout=2.0).ids.tolist() == []
+        assert second.result(timeout=2.0).ids.tolist() == [1]
+
+
+def test_busy_stream_does_not_monopolize_a_worker() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+        order = []
+
+        class Blocked(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                order.append("A")
+                return super().update(*a, **kw)
+
+        class Other(Tracker):
+            def update(self, *a, **kw):
+                order.append("B")
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=1)
+        try:
+            p.add("a", Blocked("sort", fps=30))
+            p.add("b", Other("sort", fps=30))
+            futures = [p.submit("a", []), p.submit("b", [])]
+            futures.extend(p.submit("a", []) for _ in range(5))
+            gate.set()
+            for future in futures:
+                future.result(timeout=5.0)
+        finally:
+            p.close()
+
+        assert order == ["A", "B", "A", "A", "A", "A", "A"], order
+        """
+    )
+
+
+def test_new_stream_waits_at_most_one_more_frame() -> None:
+    order: list[str] = []
+    second_started = threading.Event()
+    release_second = threading.Event()
+
+    class Controlled(Tracker):
+        def update(self, *args: Any, **kwargs: Any) -> Tracks:
+            order.append("A")
+            if len(order) == 2:
+                second_started.set()
+                assert release_second.wait(timeout=5.0)
+            return super().update(*args, **kwargs)
+
+    class Other(Tracker):
+        def update(self, *args: Any, **kwargs: Any) -> Tracks:
+            order.append("B")
+            return super().update(*args, **kwargs)
+
+    box = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    pool = StreamPool(workers=1, fps=30)
+    try:
+        pool.add("a", Controlled("sort", fps=30))
+        pool.add("b", Other("sort", fps=30))
+        a_futures = [pool.submit("a", box) for _ in range(5)]
+        assert second_started.wait(timeout=2.0)
+        b_future = pool.submit("b", box)
+        release_second.set()
+        for future in (*a_futures, b_future):
+            future.result(timeout=5.0)
+    finally:
+        release_second.set()
+        pool.close()
+    assert order == ["A", "A", "B", "A", "A", "A"]
+
+
+def test_close_wait_false_finishes_queued_frames_for_all_streams() -> None:
+    gate = threading.Event()
+
+    class Slow(Tracker):
+        def update(self, *args: Any, **kwargs: Any) -> Tracks:
+            assert gate.wait(timeout=5.0)
+            return super().update(*args, **kwargs)
+
+    box = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    pool = StreamPool(workers=2, fps=30)
+    try:
+        for name in ("a", "b", "c"):
+            pool.add(name, Slow("sort", fps=30, confirm_hits=1))
+        futures = [pool.submit(name, box) for name in ("a", "b", "c") for _ in range(5)]
+        pool.close(wait=False)
+        gate.set()
+        for future in futures:
+            assert future.result(timeout=5.0).ids.tolist() == [1]
+        with pytest.raises(RuntimeError, match="closed"):
+            pool.submit("a", box)
+    finally:
+        gate.set()
+        pool.close()
+
+
+def test_queued_frames_finish_at_interpreter_exit_without_close() -> None:
+    completed = run_script(
+        """
+        import atexit
+        from threading import Event
+
+        total = 12
+        done = []
+
+        def report():
+            print(f"completed={len(done)}", flush=True)
+
+        atexit.register(report)
+
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool("bytetrack", workers=2, fps=30, confirm_hits=1)
+        p.add("a")
+        futures = [p.submit("a", [[0, 0, 10, 10, 0.9, 0]]) for _ in range(total)]
+        for future in futures:
+            future.add_done_callback(lambda _: done.append(1))
+
+        def release():
+            gate.set()
+
+        atexit.register(release)
+        """
+    )
+    assert "completed=12" in completed.stdout, completed.stdout + completed.stderr
+
+
+def test_dropped_pool_starts_no_worker_threads() -> None:
+    before = {t.ident for t in threading.enumerate() if t.name.startswith("tracky-pool")}
+    pools = [StreamPool("bytetrack", workers=2) for _ in range(5)]
+    del pools
+    after = {t.ident for t in threading.enumerate() if t.name.startswith("tracky-pool")}
+    assert after == before

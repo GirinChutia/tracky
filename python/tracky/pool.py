@@ -123,6 +123,7 @@ class StreamPool:
         self._condition = Condition()
         self._closed = False
         self._streams: dict[str, _Stream] = {}
+        self._pending_tasks = 0
         self._executor = ThreadPoolExecutor(max_workers=count, thread_name_prefix="tracky-pool")
 
     @property
@@ -282,26 +283,49 @@ class StreamPool:
             stream.queue.append((args, kwargs, future))
             if not stream.draining:
                 stream.draining = True
-                self._executor.submit(self._drain, stream)
+                self._pending_tasks += 1
+                try:
+                    self._executor.submit(self._drain, stream)
+                except BaseException:
+                    self._pending_tasks -= 1
+                    raise
         return future
 
     def _drain(self, stream: _Stream) -> None:
-        """Track queued frames of one stream one by one, in FIFO order."""
+        """Track frames of a stream, handing off when another stream waits."""
+        with self._condition:
+            self._pending_tasks -= 1
+            if not stream.queue:
+                stream.draining = False
+                self._condition.notify_all()
+                return
+            args, kwargs, future = stream.queue.popleft()
         while True:
+            if future.set_running_or_notify_cancel():
+                try:
+                    result = stream.tracker.update(*args, **kwargs)
+                except BaseException as error:
+                    future.set_exception(error)
+                else:
+                    future.set_result(result)
             with self._condition:
                 if not stream.queue:
                     stream.draining = False
                     self._condition.notify_all()
                     return
-                args, kwargs, future = stream.queue.popleft()
-            if not future.set_running_or_notify_cancel():
-                continue
+                if self._pending_tasks == 0:
+                    args, kwargs, future = stream.queue.popleft()
+                    continue
+                self._pending_tasks += 1
             try:
-                result = stream.tracker.update(*args, **kwargs)
-            except BaseException as error:
-                future.set_exception(error)
-            else:
-                future.set_result(result)
+                self._executor.submit(self._drain, stream)
+                return
+            except RuntimeError:
+                # The executor is shutting down; finish this stream in this task.
+                with self._condition:
+                    self._pending_tasks -= 1
+                    args, kwargs, future = stream.queue.popleft()
+                continue
 
     def update(
         self,
