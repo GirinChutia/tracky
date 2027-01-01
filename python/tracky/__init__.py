@@ -1,4 +1,4 @@
-"""Fast, configurable object tracking for Python.
+"""Ultra-fast multi-object tracking, written in Rust with a Python API.
 
 ``Tracker("bytetrack", fps=30).update(dets)`` with ``dets`` as ``[N, 6]``:
 x1, y1, x2, y2, score, class.

@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/assets/banner.png" alt="tracky" width="320">
 
-  <p><strong>Object tracking for Python and Rust, in microseconds.</strong><br />
-  Give it the boxes from any detector. It gives every object an ID that stays the same from frame to frame.</p>
+  <p><strong>Ultra-fast multi-object tracking</strong><br />
+  Written in Rust, with a Python API. Works with any detector.</p>
 
   <p>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/ci.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CI&labelColor=0f172a" alt="CI"></a>
@@ -23,7 +23,7 @@
 </p>
 
 - Tracks 30 objects in about 3 µs per frame on an Apple M5
-- Works with any detector, and with the same default settings on every video
+- Uses the same default settings on every video
 - Has one Python dependency, NumPy
 
 [Install](#install) · [Example](#track-objects-in-a-video) · [Results](#results) · [Reproduce the results](#reproduce-the-results) · [Features](#features)

@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "tracky"
 dynamic = ["version"]
-description = "Fast, configurable object tracking for Python"
+description = "Ultra-fast multi-object tracking, written in Rust with a Python API"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
