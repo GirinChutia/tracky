@@ -186,10 +186,22 @@ fn reentry_spec(image_size: Option<(f64, f64)>) -> Spec {
     s
 }
 
+/// The scene's x offset: the camera pans one way for 60 frames and then back.
+fn scene_x(frame: usize) -> f64 {
+    let turned = frame.saturating_sub(60);
+    10.0 * turned as f64 - 10.0 * (frame - turned) as f64
+}
+
+/// The camera matrix of the pan in [`scene_x`].
+fn pan(frame: usize) -> Matrix {
+    let shift = scene_x(frame) - scene_x(frame.saturating_sub(1));
+    Matrix::new([1.0, 0.0, shift, 0.0, 1.0, 0.0])
+}
+
 fn reentry_rows(frame: usize) -> Vec<[f32; 6]> {
     let mut rows: Vec<[f32; 6]> = (0..3)
         .map(|k| {
-            let x = 1400.0 + 150.0 * k as f32 - 10.0 * frame as f32;
+            let x = 1400.0 + 150.0 * k as f32 + scene_x(frame) as f32;
             det(
                 x,
                 300.0 + 100.0 * k as f32,
@@ -217,7 +229,12 @@ fn reentry_keeps_a_border_lost_track_and_matches_it_after_max_unseen() {
     for frame in 0..=60 {
         let rows = reentry_rows(frame);
         let out = engine
-            .update(&flat(&rows), frame as f64 * 0.1, None, None)
+            .update(
+                &flat(&rows),
+                frame as f64 * 0.1,
+                Some(pan(frame).input()),
+                None,
+            )
             .unwrap();
         let id4 = out.ids.iter().position(|&id| id == 4);
         assert!(id4.is_some(), "frame {frame}: the away track was removed");
@@ -230,8 +247,21 @@ fn reentry_keeps_a_border_lost_track_and_matches_it_after_max_unseen() {
             assert_eq!(out.det_index[at], -1);
         }
     }
+    for frame in 61..100 {
+        let rows = reentry_rows(frame);
+        engine
+            .update(
+                &flat(&rows),
+                frame as f64 * 0.1,
+                Some(pan(frame).input()),
+                None,
+            )
+            .unwrap();
+    }
     let rows = reentry_rows(100);
-    let out = engine.update(&flat(&rows), 10.0, None, None).unwrap();
+    let out = engine
+        .update(&flat(&rows), 10.0, Some(pan(100).input()), None)
+        .unwrap();
     let id4 = out
         .ids
         .iter()
@@ -253,7 +283,12 @@ fn reentry_is_off_without_an_image_size() {
     for frame in 0..60 {
         let rows = reentry_rows(frame);
         let out = engine
-            .update(&flat(&rows), frame as f64 * 0.1, None, None)
+            .update(
+                &flat(&rows),
+                frame as f64 * 0.1,
+                Some(pan(frame).input()),
+                None,
+            )
             .unwrap();
         if frame >= 40 {
             assert!(
@@ -264,6 +299,27 @@ fn reentry_is_off_without_an_image_size() {
     }
     // The plan still builds: only the re-entry behavior is inactive.
     assert!(Plan::new(&spec).is_ok());
+}
+
+#[test]
+fn reentry_is_off_without_a_camera_matrix() {
+    // The same boxes as the pan, but nothing says that the camera moved: three people
+    // walking the same way past a fixed camera look exactly like this.
+    let spec = reentry_spec(Some((2000.0, 2000.0)));
+    let mut engine = with_options(
+        &spec,
+        Options {
+            include: states::LOST,
+            ..Options::default()
+        },
+    );
+    for frame in 0..60 {
+        let rows = reentry_rows(frame);
+        let out = engine
+            .update(&flat(&rows), frame as f64 * 0.1, None, None)
+            .unwrap();
+        assert!(frame < 40 || !out.ids.contains(&4), "frame {frame}");
+    }
 }
 
 #[test]
@@ -307,7 +363,7 @@ fn reentry_works_for_oriented_boxes() {
     let rows = |frame: usize| -> Vec<[f32; 7]> {
         let mut rows: Vec<[f32; 7]> = (0..3)
             .map(|k| {
-                let cx = 1400.0 + 150.0 * k as f32 - 10.0 * frame as f32;
+                let cx = 1400.0 + 150.0 * k as f32 + scene_x(frame) as f32;
                 [cx, 350.0 + 100.0 * k as f32, 40.0, 100.0, 0.3, 0.9, 0.0]
             })
             .collect();
@@ -319,7 +375,7 @@ fn reentry_works_for_oriented_boxes() {
     for frame in 0..=60 {
         let input = oriented(&rows(frame));
         let out = engine
-            .update(&input, frame as f64 * 0.1, None, None)
+            .update(&input, frame as f64 * 0.1, Some(pan(frame).input()), None)
             .unwrap();
         if frame >= 20 {
             assert!(
@@ -328,8 +384,16 @@ fn reentry_works_for_oriented_boxes() {
             );
         }
     }
+    for frame in 61..100 {
+        let input = oriented(&rows(frame));
+        engine
+            .update(&input, frame as f64 * 0.1, Some(pan(frame).input()), None)
+            .unwrap();
+    }
     let input = oriented(&rows(100));
-    let out = engine.update(&input, 10.0, None, None).unwrap();
+    let out = engine
+        .update(&input, 10.0, Some(pan(100).input()), None)
+        .unwrap();
     let id4 = out
         .ids
         .iter()

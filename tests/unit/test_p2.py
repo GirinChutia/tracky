@@ -23,6 +23,8 @@ from tracky._explain import explain
 from tracky.tracker import _engine_arguments
 
 IMAGE_SIZE = (2000.0, 2000.0)
+# The camera turns right, so the scene moves 10 pixels to the left in each frame.
+PAN = np.array([[1.0, 0.0, -10.0], [0.0, 1.0, 0.0]])
 
 
 def dets(rows: list[list[float]]) -> np.ndarray:
@@ -78,7 +80,7 @@ def reentry_config() -> Config:
     )
 
 
-def reentry_rows(frame: int, *, oriented: bool = False, camera: bool = False) -> np.ndarray:
+def reentry_rows(frame: int, *, oriented: bool = False, camera: bool = True) -> np.ndarray:
     """Three panning anchors and a border track lost at frame 20, back at frame 100."""
     rows: list[list[float]] = []
     for k in range(3):
@@ -110,12 +112,13 @@ def reentry_rows(frame: int, *, oriented: bool = False, camera: bool = False) ->
 def test_reentry_keeps_a_border_track_past_max_unseen_and_matches_it() -> None:
     tracker = Tracker(reentry_config(), include=("lost",), image_size=IMAGE_SIZE)
     for frame in range(61):
-        out = tracker.update(reentry_rows(frame), frame * 0.1)
+        out = tracker.update(reentry_rows(frame), frame * 0.1, camera=PAN)
         row = out.ids.tolist().index(4)
         if frame >= 20:
             assert out.states[row] == 2
             assert out.det_index[row] == -1
-    out = tracker.update(reentry_rows(100), 10.0)
+    for frame in range(61, 101):
+        out = tracker.update(reentry_rows(frame), frame * 0.1, camera=PAN)
     row = out.ids.tolist().index(4)
     assert out.det_index[row] == 3
     assert out.states[row] == 1
@@ -128,24 +131,25 @@ def test_reentry_stays_off_without_image_size_and_explains_it() -> None:
     # The same border loss is forgotten after max_unseen_s without an image size.
     plain = Tracker(reentry_config(), include=("lost",))
     for frame in range(61):
-        out = plain.update(reentry_rows(frame), frame * 0.1)
+        out = plain.update(reentry_rows(frame), frame * 0.1, camera=PAN)
         if frame >= 40:
             assert 4 not in out.ids.tolist()
     # With an image size the note is gone.
     sized = Tracker("tracky", image_size=IMAGE_SIZE)
     assert "border re-entry: off" not in sized.explain()
+    assert "border re-entry: acts only with camera= in update" in sized.explain()
 
 
 def test_reentry_reconfigure_and_state_round_trip() -> None:
     tracker = Tracker(reentry_config(), include=("lost",), image_size=IMAGE_SIZE)
     for frame in range(30):
-        tracker.update(reentry_rows(frame), frame * 0.1)
+        tracker.update(reentry_rows(frame), frame * 0.1, camera=PAN)
     saved = tracker.to_state()
     restored = Tracker.from_state(saved)
     assert restored.to_state() == saved
     for frame in range(30, 105):
-        left = tracker.update(reentry_rows(frame), frame * 0.1)
-        right = restored.update(reentry_rows(frame), frame * 0.1)
+        left = tracker.update(reentry_rows(frame), frame * 0.1, camera=PAN)
+        right = restored.update(reentry_rows(frame), frame * 0.1, camera=PAN)
         assert left.ids.tolist() == right.ids.tolist(), frame
         assert left.boxes.tobytes() == right.boxes.tobytes(), frame
         assert left.states.tolist() == right.states.tolist(), frame
@@ -166,7 +170,7 @@ def test_reentry_reconfigure_and_state_round_trip() -> None:
     assert tracker.config.lifecycle.reentry_unseen_s == 0.0
     tracker.reconfigure("tracky", image_size=IMAGE_SIZE)
     assert tracker.config.lifecycle.reentry_unseen_s == 8.0
-    tracker.update(reentry_rows(105), 10.5)
+    tracker.update(reentry_rows(105), 10.5, camera=PAN)
 
 
 @pytest.mark.parametrize("geometry", ["axis_aligned", "oriented"])
@@ -177,7 +181,7 @@ def test_rust_and_reference_agree_with_all_three_features(geometry: str, camera:
     include = ("tentative", "lost")
     tracker = Tracker(config, include=include, image_size=IMAGE_SIZE)
     reference = reference_for(config, include=include)
-    matrix = np.array([[1.0, 0.0, -10.0], [0.0, 1.0, 0.0]]) if camera else None
+    matrix = PAN if camera else None
     for frame in range(120):
         time = frame * 0.1
         rows = reentry_rows(frame, oriented=oriented, camera=camera)
@@ -189,8 +193,9 @@ def test_rust_and_reference_agree_with_all_three_features(geometry: str, camera:
         if got.ids.size:
             np.testing.assert_allclose(got.boxes, want[1], atol=0.5, rtol=1e-4)
         if frame == 100:
-            row = got.ids.tolist().index(4)
-            assert got.det_index[row] == 3, (geometry, camera)
+            # Without the matrix nothing says the camera pans, so the track is long gone.
+            found = got.ids[got.det_index == 3].tolist()
+            assert (found == [4]) is camera, (geometry, camera)
 
 
 def test_reference_forwards_all_three_features() -> None:
@@ -199,8 +204,8 @@ def test_reference_forwards_all_three_features() -> None:
     reference = reference_for(config)
     for frame in range(45):
         rows = reentry_rows(frame)
-        got = tracker.update(rows, frame * 0.1)
-        want = reference.update(rows, frame * 0.1)
+        got = tracker.update(rows, frame * 0.1, camera=PAN)
+        want = reference.update(rows, frame * 0.1, PAN)
         assert got.ids.tolist() == want[0].tolist(), frame
         assert got.states.tolist() == want[5].tolist(), frame
     assert reference.pan > 0.35
@@ -290,13 +295,15 @@ def test_reentry_margin_counts_as_the_border() -> None:
         for frame in range(61):
             rows: list[list[float]] = []
             for k in range(3):
-                cx = 500.0 + 100.0 * k - 10.0 * frame
-                rows.append([cx - 20.0, 300.0 + 100.0 * k, cx + 20.0, 400.0 + 100.0 * k, 0.9, 0.0])
+                cx, y = 500.0 + 100.0 * k, 100.0 * k + 10.0 * frame
+                rows.append([cx - 20.0, y, cx + 20.0, y + 100.0, 0.9, 0.0])
             # A box at x1=95 is inside the image (not away at margin 0) but inside
             # the 10% border of a 1000 px image (x1 < 100), so it is away only then.
             if frame < 20:
                 rows.append([95.0, 100.0, 135.0, 200.0, 0.9, 0.0])
-            out = tracker.update(dets(rows), frame * 0.1)
+            # The camera tilts, so the lost box keeps its distance to the left side.
+            tilt = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 10.0]])
+            out = tracker.update(dets(rows), frame * 0.1, camera=tilt)
             if frame == 60:
                 return 4 in out.ids.tolist()
         return False
@@ -312,7 +319,7 @@ def test_reentry_works_with_per_class_override() -> None:
     )
     tracker = Tracker(config, include=("lost",), image_size=IMAGE_SIZE)
     for frame in range(101):
-        out = tracker.update(reentry_rows(frame), frame * 0.1)
+        out = tracker.update(reentry_rows(frame), frame * 0.1, camera=PAN)
     row = out.ids.tolist().index(4)
     assert out.det_index[row] == 3
     assert tracker.config.per_class[0][1] == ClassOverride(max_unseen_s=2.0)
@@ -328,8 +335,8 @@ def test_reentry_margin_works_for_oriented_reference_parity() -> None:
     for frame in range(30):
         time = frame * 0.1
         rows = reentry_rows(frame, oriented=True)
-        got = tracker.update(rows, time)
-        want = reference.update(rows, time)
+        got = tracker.update(rows, time, camera=PAN)
+        want = reference.update(rows, time, PAN)
         assert got.ids.tolist() == want[0].tolist(), frame
         assert got.det_index.tolist() == want[4].tolist(), frame
 

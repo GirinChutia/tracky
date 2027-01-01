@@ -30,4 +30,4 @@ Start with the [quickstart](quickstart.md) for detector input, track output, and
 ## For contributors
 
 - [Contributing](../CONTRIBUTING.md): build steps, checks, and rules
-- [Provenance](../PROVENANCE.md): the paper behind each algorithm
+- [Presets](presets.md): the paper behind each preset, and the differences

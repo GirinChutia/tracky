@@ -674,8 +674,11 @@ class Tracker:
         if self._image_size is not None:
             options["image_size"] = ", ".join(map(repr, self._image_size))
         text = explain(self._config, self._preset, options)
-        if self._config.lifecycle.reentry_unseen_s > 0 and self._image_size is None:
-            text += "\n\nborder re-entry: off (pass image_size to enable)"
+        if self._config.lifecycle.reentry_unseen_s > 0:
+            if self._image_size is None:
+                text += "\n\nborder re-entry: off (pass image_size to enable)"
+            else:
+                text += "\n\nborder re-entry: acts only with camera= in update"
         return text
 
     def reconfigure(  # noqa: PLR0912, PLR0915

@@ -3,6 +3,7 @@
 //! the buffers have grown.
 
 use crate::candidates::Candidates;
+use crate::pairs::lower_to_best;
 
 /// Chunk width of [`dot`] and of the sums of squares. Eight independent sums fill
 /// two 4-wide vector registers, and let the compiler vectorise without reordering
@@ -404,6 +405,8 @@ pub struct BonusScratch {
     det_best: Vec<Best>,
     /// The cosines of one track against every detection.
     row: Vec<f32>,
+    /// Largest bonus of each detection over its candidate pairs.
+    det_top: Vec<f32>,
 }
 
 /// The appearance floor: a candidate pair whose cosine distance is below
@@ -417,8 +420,9 @@ pub struct Floor {
     pub min_iou: f32,
 }
 
-/// The appearance bonus of Deep OC-SORT: a candidate pair grows by
-/// `(weight + (zt + zd) / 2) * max(c, 0)`.
+/// The appearance bonus of Deep OC-SORT, `(weight + (zt + zd) / 2) * max(c, 0)`. A
+/// candidate pair is lowered by what it lacks to the largest bonus of its track or
+/// detection, see [`add_bonus`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bonus {
     /// The constant part, 0 to 10.
@@ -495,8 +499,14 @@ pub fn floor_raises(
     }
 }
 
-/// Raise the value of each candidate pair with a vector on both sides by the
-/// bonus. The cosines of all pairs of the stage decide `zt` and `zd`, so this
+/// Lower the value of each candidate pair with a vector on both sides by what its
+/// bonus lacks to the largest bonus among the candidate pairs of its track and of its
+/// detection, down to a floor above 0. The pair that looks best on both sides keeps its
+/// value, and looks that do not tell the pairs apart change nothing.
+///
+/// A pair without a vector on a side says nothing about looks and keeps its value.
+///
+/// The cosines of all pairs of the stage decide `zt` and `zd`, so this
 /// reads every pair, but keeps the cosine only of each candidate. `c` is pruned
 /// already, so its pairs are the allowed ones. Row `i` of `c` is track `i`.
 pub fn add_bonus(
@@ -513,6 +523,7 @@ pub fn add_bonus(
         track_best,
         det_best,
         row,
+        det_top,
     } = scratch;
     cos.clear();
     cos.resize(c.gain.len(), f32::NAN);
@@ -555,10 +566,13 @@ pub fn add_bonus(
             }
             let col = c.col[k] as usize;
             let share = f32::midpoint(track_gap, det_best[col].gap(bonus.boost));
-            c.gain[k] += (bonus.weight + share) * value.max(0.0);
+            // From here on `cos` holds the bonus of the pair.
+            cos[k] = (bonus.weight + share) * value.max(0.0);
         }
         start = end;
     }
+
+    lower_to_best(cos, det_top, c);
 }
 
 /// The two largest cosines of a row or column, not counting `NaN`, and how many there were.
@@ -791,10 +805,43 @@ mod tests {
             &mut scratch,
             &mut c,
         );
-        // Gaps are 1, capped at 0.5: (0.75 + 0.5) * 1 = 1.25 for the pairs of cosine 1.
-        assert!((c.gain[0] - 1.75).abs() < 1e-6);
-        assert!((c.gain[3] - 1.75).abs() < 1e-6);
-        assert!((c.gain[1] - 0.5).abs() < 1e-6);
+        // Gaps are 1, capped at 0.5: the bonus is (0.75 + 0.5) * 1 = 1.25 for the pairs of
+        // cosine 1, which keep their value, and 0 for the others, which drop to the floor.
+        assert_eq!(c.gain, [0.5, 0.0005, 0.0005, 0.5]);
+    }
+
+    #[test]
+    fn bonus_changes_nothing_when_all_looks_are_the_same() {
+        let same = vectors(2, &[Some(&[1.0, 0.0]), Some(&[1.0, 0.0])]);
+        let mut c = full_table([[0.9, 0.35], [0.35, 0.1]]);
+        let bonus = Bonus {
+            weight: 0.75,
+            boost: 0.5,
+        };
+        add_bonus(&same, &same, bonus, &mut BonusScratch::default(), &mut c);
+        assert_eq!(c.gain, [0.9, 0.35, 0.35, 0.1]);
+    }
+
+    /// Two tracks that compete for one detection: each track has one pair, so only the
+    /// detection's side can tell them apart.
+    #[test]
+    fn bonus_prefers_the_better_look_among_tracks_of_one_detection() {
+        let tracks = vectors(2, &[Some(&[0.6, 0.8]), Some(&[1.0, 0.0])]);
+        let dets = vectors(2, &[Some(&[1.0, 0.0])]);
+        let mut c = Candidates::default();
+        c.reset(1);
+        for _ in 0..2 {
+            c.col.push(0);
+            c.gain.push(0.5);
+            c.finish_row();
+        }
+        let bonus = Bonus {
+            weight: 0.75,
+            boost: 0.5,
+        };
+        add_bonus(&tracks, &dets, bonus, &mut BonusScratch::default(), &mut c);
+        assert!(c.gain[0] < 0.5 && c.gain[0] > 0.0);
+        assert_eq!(c.gain[1], 0.5);
     }
 
     #[test]
@@ -892,21 +939,31 @@ mod tests {
         let det_gap: Vec<f32> = (0..nd)
             .map(|j| gap((0..nt).filter_map(|i| cos[i][j]).collect()))
             .collect();
-        let mut out = Vec::new();
+        // `(row, col, value, bonus)` of every candidate.
+        let mut pairs = Vec::new();
         for row in 0..c.rows() {
             for k in c.row_start[row] as usize..c.row_start[row + 1] as usize {
                 let col = c.col[k] as usize;
-                let gain = c.gain[k];
-                out.push(match cos[row][col] {
-                    Some(value) => {
-                        let share = f32::midpoint(track_gap[row], det_gap[col]);
-                        gain + (bonus.weight + share) * value.max(0.0)
-                    }
-                    None => gain,
+                let extra = cos[row][col].map(|value| {
+                    let share = f32::midpoint(track_gap[row], det_gap[col]);
+                    (bonus.weight + share) * value.max(0.0)
                 });
+                pairs.push((row, col, c.gain[k], extra));
             }
         }
-        out
+        pairs
+            .iter()
+            .map(|&(row, col, gain, extra)| {
+                extra.map_or(gain, |extra| {
+                    let top = pairs
+                        .iter()
+                        .filter(|p| p.0 == row || p.1 == col)
+                        .filter_map(|p| p.3)
+                        .fold(0.0, f32::max);
+                    (gain - (top - extra)).max(gain / 1000.0)
+                })
+            })
+            .collect()
     }
 
     #[test]
@@ -993,7 +1050,11 @@ mod tests {
             &mut c,
         );
         assert_eq!(scratch.cos.len(), 3);
-        assert!(c.gain.iter().all(|g| g.is_finite() && *g >= 0.5));
+        assert!(
+            c.gain
+                .iter()
+                .all(|g| g.is_finite() && *g > 0.0 && *g <= 0.5)
+        );
     }
 
     #[test]

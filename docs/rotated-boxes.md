@@ -1,5 +1,9 @@
 # Rotated boxes
 
+<p align="center">
+  <img src="assets/clips/harbor.webp" width="560" alt="Cargo boats in a harbor seen from directly above. Each boat has a rotated box and an ID, and a moving boat leaves a trail.">
+</p>
+
 Some detectors give oriented bounding boxes (OBBs) with an angle, for example for ships, parcels, or
 vehicles seen from above. All 11 presets can track them. Make the tracker with
 `geometry="oriented"`:
@@ -44,6 +48,8 @@ nothing.
 
 ## What rotated boxes do not support
 
+- `sfsort` compares `w` and `h` as given. If a detector swaps them and turns the angle by 90 degrees, a
+  track can get a new ID. Use another preset for such a detector.
 - You cannot change the geometry of a tracker with `reconfigure()`. Make a new tracker.
 - MOT text files cannot hold rotated boxes. [Export](tools.md#export-tracks-trackyexport) to CSV or
   COCO.

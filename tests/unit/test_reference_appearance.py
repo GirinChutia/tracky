@@ -219,32 +219,34 @@ def test_floor_counts_at_least_one_minus_half_the_distance() -> None:
 def test_bonus_with_two_clear_pairs() -> None:
     # Cosines: track 1 with det 1 is 1, track 2 with det 2 is 1, the others 0.
     # Each track and detection has a gap of 1, capped at boost 0.5, so the bonus is
-    # (0.75 + (0.5 + 0.5) / 2) * 1 = 1.25 for the two pairs of cosine 1. Cosine 0 adds 0.
+    # (0.75 + (0.5 + 0.5) / 2) * 1 = 1.25 for the two pairs of cosine 1, which keep their
+    # value. The pairs of cosine 0 lack 1.25 and drop to the floor, 1/1000 of their value.
     engine = make(None, stages=[])
     engine.vectors = [unit([1.0, 0.0]), unit([0.0, 1.0])]
     engine.tracks = [track_with([1.0, 0.0]), track_with([0.0, 1.0])]
     similarity = np.full((2, 2), 0.5)
     bonus = [(APPEARANCE_BONUS, 0.75, 0.5, 0.0)]
     values = engine.adjusted([0, 1], np.zeros((2, 6)), [0, 1], similarity, bonus)
-    assert np.allclose(values, [[1.75, 0.5], [0.5, 1.75]])
+    assert np.allclose(values, [[0.5, 0.0005], [0.0005, 0.5]])
 
 
 def test_a_single_candidate_stands_out_by_boost() -> None:
     # Track 0 has cosine 0 with the only detection, track 1 has cosine 1. Track 0 has one
     # candidate, so its gap is boost 0.5. Track 1 has the same gap. The detection has
-    # cosines 0 and 1, a gap of 1 capped at 0.5. Pair (1, 0): (0 + (0.5 + 0.5) / 2) * 1 = 0.5.
+    # cosines 0 and 1, a gap of 1 capped at 0.5. Pair (1, 0) has (0 + (0.5 + 0.5) / 2) * 1 = 0.5,
+    # which pair (0, 0) lacks.
     engine = make(None, stages=[])
     engine.vectors = [unit([1.0, 0.0])]
     engine.tracks = [track_with([0.0, 1.0]), track_with([1.0, 0.0])]
     values = engine.adjusted(
         [0, 1], np.zeros((2, 6)), [0], np.full((2, 1), 0.5), [(APPEARANCE_BONUS, 0.0, 0.5, 0.0)]
     )
-    assert np.allclose(values, [[0.5], [1.0]])
+    assert np.allclose(values, [[0.0005], [0.5]])
 
 
 def test_direction_comes_after_the_bonus() -> None:
     # One observation means no direction, so the direction leaves the bonus value alone:
-    # bonus (0.75 + (0.5 + 0.5) / 2) * 1 = 1.25 on top of similarity 0.5.
+    # the only pair lacks nothing, so it keeps its similarity 0.5.
     engine = make(None, stages=[])
     engine.vectors = [unit([1.0, 0.0])]
     engine.tracks = [track_with([1.0, 0.0], observed=True)]
@@ -255,7 +257,7 @@ def test_direction_comes_after_the_bonus() -> None:
         np.array([[0.5]]),
         [(APPEARANCE_BONUS, 0.75, 0.5, 0.0), (DIRECTION, 0.2, 3, 1.0)],
     )
-    assert values[0, 0] == pytest.approx(0.5 + 1.25)
+    assert values[0, 0] == pytest.approx(0.5)
 
 
 def test_appearance_product_is_clamped_cosine_and_skips_missing_vectors() -> None:

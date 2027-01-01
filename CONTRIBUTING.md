@@ -4,7 +4,8 @@
 
 - Work from papers and specifications. Do not open, copy, or translate source code from
   other trackers, whatever its license.
-- Record each algorithm in [`PROVENANCE.md`](PROVENANCE.md).
+- Cite the paper of each algorithm, and list every difference from it, in
+  [`docs/presets.md`](docs/presets.md) or [`docs/config.md`](docs/config.md).
 - Coding agents follow the same rules. We run a code-similarity scan before each
   release and rewrite anything it flags.
 - Never commit or ship benchmark data: no videos, images, labels, boxes, or tracks. Scores and
@@ -20,7 +21,7 @@
 3. Changes to `core`, `engine`, or `camera` include before-and-after benchmarks,
    with no slowdown beyond noise.
 4. New options have validation, a default, documentation, and a test.
-5. New algorithms have a `PROVENANCE.md` entry and a reference version in
+5. New algorithms cite their paper in the docs and have a reference version in
    `tests/reference/`.
 6. Nothing falls back silently. If something requested cannot run, raise a clear
    error.
@@ -56,8 +57,7 @@ the virtual environment first, or set `PYO3_PYTHON`.
 3. Run the similarity scan. Extract the source of other trackers into one folder per
    project, outside this repository and without reading it, then run
    `python tools/similarity.py FOLDER`. Look only at our lines that it lists.
-   Rewrite anything that is more than a standard formula or boilerplate, and record
-   the result in `PROVENANCE.md`.
+   Rewrite anything that is more than a standard formula or boilerplate.
 4. Merge to `main`, and start the Release workflow by hand on `main` to build and
    check everything without publishing.
 5. Push the tag `vVERSION`. The same workflow then publishes to PyPI and creates the

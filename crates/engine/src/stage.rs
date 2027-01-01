@@ -12,8 +12,8 @@ use tracky_core::filter::Noise;
 use tracky_core::oriented::{OrientedOverlapScratch, oriented_iou_candidates};
 use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::pairs::{
-    DirectionScratch, add_confidence, add_direction, add_direction_oriented, add_mahalanobis,
-    add_mahalanobis_oriented, add_shape, add_shape_oriented, bbsi, bbsi_oriented,
+    CueScratch, DirectionScratch, add_confidence, add_direction, add_direction_oriented,
+    add_mahalanobis, add_mahalanobis_oriented, add_shape, add_shape_oriented, bbsi, bbsi_oriented,
     multiply_height_overlap,
 };
 use tracky_core::tracks::{TrackState, Tracks};
@@ -92,6 +92,7 @@ pub(crate) struct Matcher {
     oriented_overlap: OrientedOverlapScratch,
     candidates: Candidates,
     direction: DirectionScratch,
+    cue: CueScratch,
     /// Vectors of the stage's tracks and detections, copied in its order.
     track_vectors: Vectors,
     det_vectors: Vectors,
@@ -658,10 +659,17 @@ impl Matcher {
                     track_oriented.expect("oriented track boxes"),
                     det_oriented.expect("oriented detection boxes"),
                     shape.weight,
+                    &mut self.cue,
                     &mut self.candidates,
                 );
             } else {
-                add_shape(track_boxes, det_boxes, shape.weight, &mut self.candidates);
+                add_shape(
+                    track_boxes,
+                    det_boxes,
+                    shape.weight,
+                    &mut self.cue,
+                    &mut self.candidates,
+                );
             }
         }
         if let Some(mahalanobis) = stage.mahalanobis {
@@ -673,6 +681,7 @@ impl Matcher {
                     det_oriented.expect("oriented detection boxes"),
                     sides.noise.r,
                     mahalanobis.weight,
+                    &mut self.cue,
                     &mut self.candidates,
                 );
             } else {
@@ -683,6 +692,7 @@ impl Matcher {
                     det_boxes,
                     sides.noise.r,
                     mahalanobis.weight,
+                    &mut self.cue,
                     &mut self.candidates,
                 );
             }

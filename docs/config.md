@@ -404,10 +404,10 @@ switches against 3,125 with the default, and no more in any single test setting.
 ### `Confidence`
 
 Given as `Match(prefer=[tracky.Confidence()])`. It never allows a pair that
-`min_similarity` refuses. Each allowed pair's value gains
-`weight * (1-abs(track_score-det_score))`, where `track_score` is the score of the
-track's latest matched detection and `det_score` is the detection's score. A perfect score
-match gains `weight`; a difference of 1 gains 0. From Hybrid-SORT's confidence cue (TCM,
+`min_similarity` refuses. Each allowed pair's value is lowered by
+`weight * abs(track_score-det_score)`, but never below a thousandth of it, where `track_score` is the score of the
+track's latest matched detection and `det_score` is the detection's score. Equal scores
+change nothing. From Hybrid-SORT's confidence cue (TCM,
 Yang et al., AAAI 2024).
 
 | Field | Unit and range | Default | A higher value means |
@@ -417,23 +417,25 @@ Yang et al., AAAI 2024).
 ### `Shape`
 
 Given as `Match(prefer=[tracky.Shape()])`. It never changes which pairs are allowed. Each
-allowed pair's value gains `weight * exp(-(dw + dh))`, where
+allowed pair has a cue of `weight * exp(-(dw + dh))`, where
 `dw = abs(track_width-det_width) / max(track_width, det_width)` and `dh` is the same for
-heights; either is 0 when the larger size is not above 0. The value lies between `exp(-2)`
-and 1 and is 1 for boxes of the same width and height. It uses the stage's track box:
+heights; either is 0 when the larger size is not above 0. The pair's value is
+lowered by what its cue lacks to the largest cue among the allowed pairs of its track and of its
+detection, but never below a thousandth of it. It uses the stage's track box:
 the predicted box, or the last-seen box with `IoU(track_box="last_seen")`. From
 BoostTrack++'s shape similarity cue.
 
 | Field | Unit and range | Default | A higher value means |
 |---|---|---|---|
-| `weight` | similarity, 0 to 10 | 0.25 | identical boxes add more; 0 turns it off |
+| `weight` | similarity, 0 to 10 | 0.25 | the size of the boxes counts for more; 0 turns it off |
 
 ### `Mahalanobis`
 
 Given as `Match(prefer=[tracky.Mahalanobis()])`. It never changes which pairs are allowed.
 It needs [`ConstantVelocity`](#constantvelocity) motion, which keeps each coordinate's
 position variance; with `AverageVelocity` or `Stationary`, creating the config raises
-`ConfigError`. Each allowed pair's value gains `weight * exp(-d2 / 9.4877)`, where `d2` is
+`ConfigError`. Each allowed pair has a cue of `weight * exp(-d2 / 9.4877)`, which lowers the pair as
+in [`Shape`](#shape), where `d2` is
 the squared diagonal Mahalanobis distance in `(cx, cy, w, h)`:
 
 ```text
@@ -450,7 +452,7 @@ still decides which pairs may match.
 
 | Field | Unit and range | Default | A higher value means |
 |---|---|---|---|
-| `weight` | similarity, 0 to 10 | 0.25 | a detection near the predicted box adds more; 0 turns it off |
+| `weight` | similarity, 0 to 10 | 0.25 | the distance to the predicted box counts for more; 0 turns it off |
 
 ### `AppearanceMemory`
 
@@ -486,11 +488,16 @@ Given as `Match(prefer=[tracky.AppearanceBonus()])`. It never changes which pair
 | `weight` | 0 to 10 | 0.75 | the constant part of the bonus |
 | `boost` | 0 to 2 | 0.5 | the largest gap in appearance that counts |
 
-A pair grows by `(weight + (zt + zd) / 2) * max(c, 0)`. `zt` is the gap between the track's best and
+Each pair has a bonus of `(weight + (zt + zd) / 2) * max(c, 0)`, where `c` is the cosine. `zt` is the gap between the track's best and
 second best cosine over the detections, at most `boost`: how clearly one detection stands out for the track. `zt`
-raises every pair of the track, not only the best one. `zd` is the same for the detection over
+counts for every pair of the track, not only the best one. `zd` is the same for the detection over
 the tracks. Both values are Deep OC-SORT's (section 3.4, for its MOT benchmark settings). The `max(c, 0)`
-is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an allowed pair.
+is ours: Deep OC-SORT's Eq. 6 has no `max`.
+
+A pair's value is lowered by what its bonus lacks to the largest bonus among the allowed pairs of its
+track and of its detection, but never below a thousandth of it. Looks that do not tell the pairs apart
+change nothing, and two weak pairs cannot beat a strong one by collecting two bonuses. A pair without
+an embedding keeps its value.
 
 ### `Lifecycle`
 
@@ -504,10 +511,15 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 | `edge_unseen_s` | seconds, 0 or more | 1.0 | used instead of `max_unseen_s` for a track lost near the edge |
 | `fade_s` | seconds, 0 or more | 0.0 (off) | a lost track's spatial similarities are multiplied by `exp(-unseen / fade_s)`, where `unseen` is the time since its last match; `Appearance` stages do not fade; needs `max_unseen_s` above 0 |
 | `fade_to` | 0 to 1 | 0.5 | the lowest factor of that multiplication; 1 turns fading off. Only with `fade_s` above 0; the `tracky` preset refuses another value when `fade_s=0`. See [`tracky`](presets.md#tracky) |
-| `reentry_unseen_s` | seconds, finite and 0 or more | 0.0 (off) | a lost track flagged away at a border during a camera pan expires after this instead of `max_unseen_s` / `edge_unseen_s`; 0 turns border re-entry off. Needs `image_size` to act |
+| `reentry_unseen_s` | seconds, finite and 0 or more | 0.0 (off) | a lost track flagged away at a border during a camera pan expires after this instead of `max_unseen_s` / `edge_unseen_s`; 0 turns border re-entry off. Needs `image_size`, and `camera=` in `update`, to act |
 | `reentry_margin` | fraction of the image, at least 0 and below 0.5 | 0.0 | width of the border a lost box must cross to be flagged away; 0 means the box edge crosses outside the image |
 | `reentry_min_pan` | box heights per second, finite and 0 or more | 0.35 | camera pan speed above which a border loss is flagged away |
 | `reentry_pan_tau_s` | seconds, finite and above 0 | 3.0 | time constant of the pan speed's exponential moving average (EMA) |
+
+The time limits also apply across a gap between two calls, for example when a stream stalls. A lost
+track that would have been removed by empty frames during the gap is removed before the next frame is
+matched. A track that missed no frame is removed if the gap is longer than its limit, than 1 second,
+and than 10 times the average time between its matches, so a slow camera keeps its tracks.
 
 The edge settings help when a new object takes the ID of one that just left the
 picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge
@@ -516,7 +528,9 @@ left or right side, or of the height from the top or bottom. An object hidden ne
 the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 `image_size`.
 
-Border re-entry runs only when `reentry_unseen_s` is above 0 and `image_size` is known.
+Border re-entry runs only when `reentry_unseen_s` is above 0, `image_size` is known and `update` gets
+`camera=`. Boxes alone cannot tell a pan from objects that all move the same way past a fixed camera.
+The pan is the shift of the image centre, so a zoom or a roll about the centre does not count.
 A lost track whose box crosses the `reentry_margin` border while the camera pans at least
 `reentry_min_pan` box heights per second is flagged away. Stages with `tracks=("reentry",)`
 can match it; while the track is within `max_unseen_s`, stages that take `"lost"` tracks

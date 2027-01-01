@@ -18,6 +18,15 @@ use crate::stage::{Matcher, Sides};
 /// Absorbs the rounding of frame times in `f64`, in seconds.
 const TIME_MARGIN: f64 = 1e-6;
 
+/// A confirmed or tentative track was matched in the previous frame, so it has missed
+/// nothing, however long ago that was. It still expires if the time since then is over its
+/// limit, over this many seconds, and over [`STALL_INTERVALS`] times its usual interval.
+/// A camera that is slow by design, such as one frame every few seconds, stays below that.
+const STALL_S: f64 = 1.0;
+
+/// See [`STALL_S`].
+const STALL_INTERVALS: f64 = 10.0;
+
 /// A model that turns detection boxes into appearance embeddings, called only for the
 /// detections a frame needs.
 pub trait Embedder {
@@ -141,8 +150,6 @@ pub struct Engine {
     /// Time since the previous tracked frame, in seconds.
     last_dt: f32,
     /// Scratch buffers of the pan speed estimate, reused every frame.
-    pan_vx: Vec<f32>,
-    pan_vy: Vec<f32>,
     pan_h: Vec<f32>,
     dets: Detections,
     matcher: Matcher,
@@ -383,8 +390,6 @@ impl Engine {
             stats: Stats::default(),
             pan: 0.0,
             last_dt: 0.0,
-            pan_vx: Vec::new(),
-            pan_vy: Vec::new(),
             pan_h: Vec::new(),
             dets: Detections::default(),
             matcher: Matcher::default(),
@@ -923,6 +928,7 @@ impl Engine {
             self.tracks
                 .set_appearance_width(self.selective.det_vectors.dim);
         }
+        self.remove_expired(time);
         self.predict(time, camera);
         self.time = Some(time);
         self.split_detections();
@@ -1524,7 +1530,6 @@ impl Engine {
     }
 
     /// Update the camera pan speed and flag lost border tracks as away.
-    #[allow(clippy::too_many_lines)] // The camera and box-only paths are read side by side.
     fn update_reentry(&mut self, _time: f64, camera: Option<Affine>) {
         let Some(reentry) = self.plan.reentry else {
             return;
@@ -1542,29 +1547,15 @@ impl Engine {
             }
             if dt > 0.0 && !self.pan_h.is_empty() {
                 let median = upper_median(&mut self.pan_h);
-                let tx = camera.tx as f32;
-                let ty = camera.ty as f32;
-                tx.hypot(ty) / (median * dt)
+                let (dx, dy) = reentry.shift(&camera);
+                dx.hypot(dy) / (median * dt)
             } else {
                 0.0
             }
         } else {
-            self.pan_vx.clear();
-            self.pan_vy.clear();
-            for row in 0..self.tracks.len() {
-                if self.tracks.det_index()[row] >= 0 && self.tracks.hits()[row] > 1 {
-                    let height = self.tracks.h().pos[row];
-                    self.pan_vx.push(self.tracks.cx().vel[row] / height);
-                    self.pan_vy.push(self.tracks.cy().vel[row] / height);
-                }
-            }
-            if self.pan_vx.len() < 3 {
-                0.0
-            } else {
-                let vx = upper_median(&mut self.pan_vx);
-                let vy = upper_median(&mut self.pan_vy);
-                vx.hypot(vy)
-            }
+            // The velocities of the tracks cannot replace the matrix: people who walk the
+            // same way past a fixed camera look just like a pan.
+            0.0
         };
         let dt = dt.min(1.0);
         let f = (-dt / reentry.tau_s).exp();
@@ -1638,46 +1629,45 @@ impl Engine {
 
     /// Remove unmatched tentative tracks and tracks unseen for too long.
     fn remove_unseen(&mut self, time: f64) {
-        let reentry_unseen = self.plan.reentry.map_or(0.0, |reentry| reentry.unseen_s);
-        if self.plan.per_class.is_none() {
-            let max_unseen = self.plan.lifecycle.max_unseen_s;
-            let edge = self.plan.edge;
-            self.tracks.retain(|t, row| {
-                t.det_index()[row] >= 0
-                    || (t.state()[row] == TrackState::Lost && {
-                        let max = if t.away()[row] != 0 {
-                            reentry_unseen
-                        } else {
-                            match edge {
-                                Some(edge) if edge.near(t.observation(row, 0).bbox) => {
-                                    edge.unseen_s
-                                }
-                                _ => max_unseen,
-                            }
-                        };
-                        max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
-                    })
-            });
-            return;
-        }
         let plan = &self.plan;
         self.tracks.retain(|t, row| {
             t.det_index()[row] >= 0
                 || (t.state()[row] == TrackState::Lost && {
-                    let class = t.class_id()[row];
-                    let max = if t.away()[row] != 0 {
-                        reentry_unseen
-                    } else {
-                        match plan.edge {
-                            Some(edge) if edge.near(t.observation(row, 0).bbox) => {
-                                plan.edge_unseen_for(class)
-                            }
-                            _ => plan.max_unseen_for(class),
-                        }
-                    };
+                    let max = unseen_limit(plan, t, row);
                     max > 0.0 && time - t.last_seen()[row] <= max + TIME_MARGIN
                 })
         });
+    }
+
+    /// Remove the tracks whose time ran out between the previous frame and this one, before
+    /// anything can match them. Without this, the first frame after a gap would revive a
+    /// track of any age, while empty frames during the gap would have removed it. At a
+    /// steady frame rate this removes nothing: [`Self::remove_unseen`] comes first.
+    fn remove_expired(&mut self, time: f64) {
+        let Some(previous) = self.time else {
+            return;
+        };
+        let plan = &self.plan;
+        let expired = |t: &Tracks, row: usize| {
+            let unseen = time - t.last_seen()[row];
+            let max = unseen_limit(plan, t, row);
+            if unseen <= max + TIME_MARGIN {
+                return false;
+            }
+            let usual = usual_interval(t, row);
+            if t.state()[row] == TrackState::Lost {
+                // An empty frame one usual interval before this one would have removed it.
+                // A lost track missed a frame, so an interval is at most the time since then.
+                let lost = previous - t.last_seen()[row];
+                let usual = usual.map_or(lost, |usual| usual.min(lost));
+                return unseen - usual > max + TIME_MARGIN;
+            }
+            // It missed no frame, so only a stall of the stream ends it.
+            usual.is_some_and(|usual| unseen > STALL_S && unseen > STALL_INTERVALS * usual)
+        };
+        if (0..self.tracks.len()).any(|row| expired(&self.tracks, row)) {
+            self.tracks.retain(|t, row| !expired(t, row));
+        }
     }
 
     fn start_tracks(&mut self, time: f64) {
@@ -1914,6 +1904,24 @@ impl Engine {
         out.unseen_s
             .extend(shown.map(|i| (time - t.last_seen()[i]) as f32));
     }
+}
+
+/// Seconds the track in `row` may stay unseen once it is lost.
+fn unseen_limit(plan: &Plan, t: &Tracks, row: usize) -> f64 {
+    if t.away()[row] != 0 {
+        return plan.reentry.map_or(0.0, |reentry| reentry.unseen_s);
+    }
+    let class = t.class_id()[row];
+    match plan.edge {
+        Some(edge) if edge.near(t.observation(row, 0).bbox) => plan.edge_unseen_for(class),
+        _ => plan.max_unseen_for(class),
+    }
+}
+
+/// Mean seconds between the matches of a track. None with one match.
+fn usual_interval(t: &Tracks, row: usize) -> Option<f64> {
+    let hits = t.hits()[row];
+    (hits > 1).then(|| (t.last_seen()[row] - t.start_time()[row]) / f64::from(hits - 1))
 }
 
 /// The upper middle value of `values`, which is reordered.

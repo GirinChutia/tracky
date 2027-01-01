@@ -78,6 +78,8 @@ MIN_SIZE = 0.01  # pixels
 MAX_COORDINATE = 1e6  # pixels
 MAX_CLASS = 2**24
 TIME_MARGIN = 1e-6  # seconds, absorbs rounding of frame times
+STALL_S = 1.0  # seconds; a shorter gap never ends a track that missed no frame
+STALL_INTERVALS = 10.0  # nor does one below this many of the track's usual intervals
 MAX_REPLAY_STEPS = 1000
 DIRECTION_FLOOR = 1000  # a pair's value after a direction is at least its similarity over this
 SMALLEST_POSITIVE = float(np.nextafter(np.float32(0), np.float32(1)))  # as the engine's floor
@@ -233,6 +235,11 @@ def direction_angle(
         if math.hypot(*(direction / size)) < float(np.float32(min_shift)):
             return 0.0
     return angle(track_direction, pair_direction)
+
+
+def lowered(value: float, penalty: float) -> float:
+    """``value`` less ``penalty``, but always above 0, so an allowed pair stays allowed."""
+    return max(value - penalty, value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -617,6 +624,7 @@ class ReferenceEngine:
         self.vectors: list[FloatArray | None] = []  # unit vector of each input row, this frame
         self.confirm_hits = confirm_hits
         self.max_unseen_s = max_unseen_s
+        self.current_allowed: NDArray[np.bool_] | None = None  # of the stage; None is all
         self.new_track_max_iou = float(np.float32(new_track_max_iou))
         self.track_aware = self.new_track_max_iou < 1.0 or any(
             fields.get("new_track_max_iou", 1.0) < 1.0 for fields in self.per_class.values()
@@ -783,6 +791,7 @@ class ReferenceEngine:
         self.invalid_boxes += valid.count(False)
         self.kept = None
         self.vectors = [] if vectors is None else vectors
+        self.tracks = [track for track in self.tracks if not self.expired(track, time)]
         # Tracks have no time before the first frame, so they have nothing to move then.
         if motion is not None:
             self.move_camera(motion)
@@ -1257,6 +1266,7 @@ class ReferenceEngine:
                         )
             # The largest sum of adjusted values over allowed pairs.
             self.current_terms = terms
+            self.current_allowed = allowed
             values = self.adjusted(tracks, rows, dets, similarity, prefer, before=before)
             for a, b in best_matching(np.where(allowed, values, 0.0)):
                 matches[tracks[a]] = dets[b]
@@ -1408,6 +1418,7 @@ class ReferenceEngine:
         confidence, shape and Mahalanobis cues. Each step works on the value the step
         before left. The floor's test reads ``before``, the similarity before fading (the
         same as ``similarity`` without fading); the value it raises is the faded one.
+        The bonus compares a pair with the others of ``current_allowed``.
         """
         if before is None:
             before = similarity
@@ -1437,9 +1448,7 @@ class ReferenceEngine:
                         )
                     else:
                         turn = direction_angle(observations, rows[i, :4], int(steps), min_shift)
-                    value = values[a, b]
-                    floor = max(value / DIRECTION_FLOOR, SMALLEST_POSITIVE)
-                    values[a, b] = max(value - per_radian * turn, floor)
+                    values[a, b] = lowered(values[a, b], per_radian * turn)
         if CONFIDENCE in kinds:
             weight, _, _ = kinds[CONFIDENCE]
             values = self.confidence(tracks, rows, dets, values, weight)
@@ -1451,6 +1460,23 @@ class ReferenceEngine:
             values = self.mahalanobis(tracks, rows, dets, values, weight)
         return values
 
+    def lower_to_best(
+        self, values: FloatArray, cue: FloatArray, known: NDArray[np.bool_] | None = None
+    ) -> FloatArray:
+        """Lower each allowed pair by what its cue lacks to the best alternative.
+
+        The alternatives are the allowed pairs of the same track and of the same detection.
+        Pairs that are not ``known`` have no cue: they keep their value and do not count.
+        """
+        counted = np.ones(values.shape, bool) if known is None else known
+        if self.current_allowed is not None:
+            counted = counted & self.current_allowed
+        out = values.copy()
+        for a, b in zip(*np.nonzero(counted), strict=True):
+            top = np.max(np.append(cue[a][counted[a]], cue[:, b][counted[:, b]]))
+            out[a, b] = lowered(values[a, b], top - cue[a, b])
+        return out
+
     def shape(
         self,
         tracks: list[int],
@@ -1459,7 +1485,7 @@ class ReferenceEngine:
         values: FloatArray,
         weight: float,
     ) -> FloatArray:
-        """Add BoostTrack++'s shape cue to every pair, rounded to float32 as the engine does."""
+        """Lower every pair by BoostTrack++'s shape cue, rounded to float32 as the engine does."""
         if self.oriented:
             predicted = np.array([self.tracks[t].box5() for t in tracks], dtype=np.float64).reshape(
                 -1, 5
@@ -1478,7 +1504,7 @@ class ReferenceEngine:
             )
             boxes = last_seen if measure == IOU_LAST_SEEN else predicted
             detections = rows[dets, :5]
-            out = values.copy()
+            cue = np.zeros_like(values)
             for a in range(len(tracks)):
                 track_angle = boxes[a][4]
                 track_width, track_height = boxes[a][2], boxes[a][3]
@@ -1490,8 +1516,8 @@ class ReferenceEngine:
                     largest_h = max(track_height, det_height)
                     dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
                     dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
-                    out[a, b] = values[a, b] + weight * math.exp(-(dw + dh))
-            return out.astype(np.float32).astype(np.float64)
+                    cue[a, b] = weight * math.exp(-(dw + dh))
+            return self.lower_to_best(values, cue).astype(np.float32).astype(np.float64)
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         last_seen = np.array([self.tracks[t].observations[0].box for t in tracks]).reshape(-1, 4)
         measure = next(
@@ -1504,7 +1530,7 @@ class ReferenceEngine:
         )
         boxes = last_seen if measure == IOU_LAST_SEEN else predicted
         detections = rows[dets, :4]
-        out = values.copy()
+        cue = np.zeros_like(values)
         for a in range(len(tracks)):
             track_width = boxes[a, 2] - boxes[a, 0]
             track_height = boxes[a, 3] - boxes[a, 1]
@@ -1515,8 +1541,8 @@ class ReferenceEngine:
                 largest_h = max(track_height, det_height)
                 dw = abs(track_width - det_width) / largest_w if largest_w > 0.0 else 0.0
                 dh = abs(track_height - det_height) / largest_h if largest_h > 0.0 else 0.0
-                out[a, b] = values[a, b] + weight * math.exp(-(dw + dh))
-        return out.astype(np.float32).astype(np.float64)
+                cue[a, b] = weight * math.exp(-(dw + dh))
+        return self.lower_to_best(values, cue).astype(np.float32).astype(np.float64)
 
     def mahalanobis(
         self,
@@ -1532,7 +1558,7 @@ class ReferenceEngine:
                 -1, 5
             )
             detections = rows[dets, :5]
-            out = values.copy()
+            cue = np.zeros_like(values)
             for a, t in enumerate(tracks):
                 track = self.tracks[t]
                 t_box = predicted[a]
@@ -1558,11 +1584,11 @@ class ReferenceEngine:
                         if variance[k] > 0.0:
                             diff = t_box[k] - d_box[k]
                             d2 += diff * diff / variance[k]
-                    out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
-            return out.astype(np.float32).astype(np.float64)
+                    cue[a, b] = weight * math.exp(-d2 / 9.4877)
+            return self.lower_to_best(values, cue).astype(np.float32).astype(np.float64)
         predicted = np.array([self.tracks[t].box() for t in tracks]).reshape(-1, 4)
         detections = rows[dets, :4]
-        out = values.copy()
+        cue = np.zeros_like(values)
         for a, t in enumerate(tracks):
             track = self.tracks[t]
             t_box = centre_size(predicted[a])
@@ -1575,8 +1601,8 @@ class ReferenceEngine:
                     if variance[k] > 0.0:
                         diff = t_box[k] - d_box[k]
                         d2 += diff * diff / variance[k]
-                out[a, b] = values[a, b] + weight * math.exp(-d2 / 9.4877)
-        return out.astype(np.float32).astype(np.float64)
+                cue[a, b] = weight * math.exp(-d2 / 9.4877)
+        return self.lower_to_best(values, cue).astype(np.float32).astype(np.float64)
 
     def confidence(
         self,
@@ -1586,20 +1612,23 @@ class ReferenceEngine:
         values: FloatArray,
         weight: float,
     ) -> FloatArray:
-        """Add Hybrid-SORT's confidence cue to every pair."""
+        """Lower every pair by Hybrid-SORT's confidence cue, the difference of the scores."""
         out = values.copy()
         for a, t in enumerate(tracks):
             track_score = self.tracks[t].score
             for b, i in enumerate(dets):
-                out[a, b] = values[a, b] + weight * (
-                    1.0 - abs(track_score - self.score_of(rows[i]))
+                out[a, b] = lowered(
+                    values[a, b], weight * abs(track_score - self.score_of(rows[i]))
                 )
         return out
 
     def bonus(
         self, tracks: list[int], dets: list[int], values: FloatArray, weight: float, boost: float
     ) -> FloatArray:
-        """Add the appearance bonus to every pair that has a cosine.
+        """Lower every pair by what its appearance bonus lacks to the best alternative.
+
+        The alternatives are the allowed pairs of the same track and of the same detection.
+        A pair without a cosine keeps its value.
 
         The cosines of all pairs of the stage decide how clearly each track and each
         detection stands out: the gap between its best and second best cosine, at most
@@ -1612,8 +1641,22 @@ class ReferenceEngine:
                 if value is not None:
                     cos[a, b] = value
         known = ~np.isnan(cos)
+        stand_out_track, stand_out_det = self.stand_out(cos, values, boost)
+        bonus = np.zeros_like(values)
+        for ta, db in zip(*np.nonzero(known), strict=True):
+            share = weight + (stand_out_track[ta] + stand_out_det[db]) / 2
+            bonus[ta, db] = share * max(cos[ta, db], 0.0)
+        out = self.lower_to_best(values, bonus, known)
+        self.fired["bonus: lowered a pair"] += int((out < values).sum())
+        return out
+
+    def stand_out(
+        self, cos: FloatArray, _values: FloatArray, boost: float
+    ) -> tuple[FloatArray, FloatArray]:
+        """How clearly each track and each detection has one best cosine, over every pair."""
 
         def gap(scores: FloatArray) -> float:
+            scores = scores[~np.isnan(scores)]
             if scores.size == 0:
                 return 0.0
             if scores.size == 1:
@@ -1621,15 +1664,7 @@ class ReferenceEngine:
             best, second = np.sort(scores)[-1], np.sort(scores)[-2]
             return min(boost, float(best - second))
 
-        stand_out_track = np.array([gap(cos[a][known[a]]) for a in range(len(tracks))])
-        stand_out_det = np.array([gap(cos[known[:, b], b]) for b in range(len(dets))])
-        out = values.copy()
-        for ta, db in zip(*np.nonzero(known), strict=True):
-            share = (weight + (stand_out_track[ta] + stand_out_det[db]) / 2) * max(cos[ta, db], 0.0)
-            if share > 0:
-                self.fired["bonus: added to a pair"] += 1
-            out[ta, db] = values[ta, db] + share
-        return out
+        return np.array([gap(row) for row in cos]), np.array([gap(column) for column in cos.T])
 
     def r_scale_for_score(self, score: float) -> float:
         """The measurement variance multiplier of a detection, from its score."""
@@ -1815,29 +1850,18 @@ class ReferenceEngine:
             if dt > np.float32(0.0) and heights:
                 heights.sort()
                 median = heights[len(heights) // 2]
-                tx = np.float32(camera[0, 2])
-                ty = np.float32(camera[1, 2])
-                speed = np.float32(np.float32(np.hypot(tx, ty)) / np.float32(median * dt))
+                # The shift of the image centre: a zoom or roll about it is not a pan.
+                assert self.image_size is not None
+                middle = np.array(self.image_size) / 2
+                shift = (camera[:2, :2] - np.eye(2)) @ middle + camera[:2, 2]
+                speed = np.float32(
+                    np.float32(np.hypot(np.float32(shift[0]), np.float32(shift[1])))
+                    / np.float32(median * dt)
+                )
             else:
                 speed = np.float32(0.0)
         else:
-            vx_index, vy_index = (5, 6) if self.oriented else (4, 5)
-            vx = [
-                np.float32(np.float32(track.x[vx_index]) / np.float32(track.x[3]))
-                for t, track in enumerate(self.tracks)
-                if t in matched and track.hits > 1
-            ]
-            vy = [
-                np.float32(np.float32(track.x[vy_index]) / np.float32(track.x[3]))
-                for t, track in enumerate(self.tracks)
-                if t in matched and track.hits > 1
-            ]
-            if len(vx) < 3:
-                speed = np.float32(0.0)
-            else:
-                vx.sort()
-                vy.sort()
-                speed = np.float32(np.hypot(vx[len(vx) // 2], vy[len(vy) // 2]))
+            speed = np.float32(0.0)  # only the matrix tells a pan from moving objects
         clamped = np.float32(min(dt, np.float32(1.0)))
         f = np.float32(np.exp(np.float32(-clamped) / np.float32(self.reentry_pan_tau_s)))
         self.pan = float(
@@ -1895,6 +1919,22 @@ class ReferenceEngine:
         if self.edge_margin > 0 and self.near_edge(track):
             return self.edge_unseen_for(track.class_id)
         return self.max_unseen_for(track.class_id)
+
+    def expired(self, track: Track, time: float) -> bool:
+        """Whether the track's time ran out before the frame at ``time``."""
+        unseen = time - track.last_seen
+        if unseen <= self.unseen_limit(track) + TIME_MARGIN:
+            return False
+        usual = math.inf
+        if track.hits > 1:
+            usual = (track.last_seen - track.start_time) / (track.hits - 1)
+        if track.state == LOST:
+            # An empty frame one usual interval before this one would have removed it.
+            assert self.time is not None
+            usual = min(usual, self.time - track.last_seen)
+            return unseen - usual > self.unseen_limit(track) + TIME_MARGIN
+        # It missed no frame, so only a stall of the stream ends it.
+        return unseen > STALL_S and unseen > STALL_INTERVALS * usual
 
     def near_edge(self, track: Track) -> bool:
         """Whether the centre of ``o[0]`` is in the outer margin of the image."""

@@ -3,6 +3,7 @@
 use tracky_core::appearance;
 use tracky_core::filter::Noise;
 use tracky_core::pairs;
+use tracky_core::tracks::Affine;
 
 use crate::error::Error;
 
@@ -150,7 +151,8 @@ pub struct AppearanceFloor {
     pub min_iou: f32,
 }
 
-/// Pairs of appearance that stands out grow by a bonus, as in Deep OC-SORT.
+/// Pairs of appearance that stands out have a bonus, as in Deep OC-SORT. A pair is lowered
+/// by what it lacks to the largest bonus among the pairs of its track and its detection.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AppearanceBonus {
     /// The constant part, 0 to 10.
@@ -253,7 +255,7 @@ pub struct Stage {
 /// Prefer a detection whose box has a similar width and height ratio to the track's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
-    /// Added when the two boxes have the same width and height; 0 to 10.
+    /// The cue of two boxes with the same width and height; 0 to 10.
     pub weight: f32,
 }
 
@@ -261,14 +263,14 @@ pub struct Shape {
 /// position uncertainty.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mahalanobis {
-    /// Added when the detection is exactly at the predicted box; 0 to 10.
+    /// The cue of a detection exactly at the predicted box; 0 to 10.
     pub weight: f32,
 }
 
 /// Prefer a detection whose score is close to the track's latest matched detection.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Confidence {
-    /// Added when the two scores are equal; 0 to 1.
+    /// How much a score difference of 1 lowers a pair; 0 to 1.
     pub weight: f32,
 }
 
@@ -343,6 +345,7 @@ pub struct Lifecycle {
     pub fade_to: f32,
     /// Seconds a lost track carried out of view by the camera stays unseen.
     /// Finite and 0 or more; 0 turns border re-entry off.
+    /// It also needs `image_size`, and a camera matrix in `Engine::update`.
     pub reentry_unseen_s: f64,
     /// Fraction of the image width and height that counts as the border,
     /// in `[0, 0.5)`.
@@ -530,6 +533,16 @@ pub(crate) struct Reentry {
 }
 
 impl Reentry {
+    /// How far `camera` moves the centre of the image, in pixels. Its translation is the
+    /// shift of the top left corner, which is large for a zoom or a roll about the centre
+    /// although the camera does not pan.
+    pub(crate) fn shift(&self, camera: &Affine) -> (f32, f32) {
+        let (x, y) = (0.5 * self.width, 0.5 * self.height);
+        let dx = (camera.a - 1.0) * x + camera.b * y + camera.tx;
+        let dy = camera.c * x + (camera.d - 1.0) * y + camera.ty;
+        (dx as f32, dy as f32)
+    }
+
     /// Whether the box `[x1, y1, x2, y2]` crosses the outer border of the image.
     pub(crate) fn outside(&self, bbox: [f32; 4]) -> bool {
         let [x1, y1, x2, y2] = bbox.map(f64::from);
@@ -545,7 +558,6 @@ pub(crate) struct Edge {
     width: f64,
     height: f64,
     margin: f64,
-    pub(crate) unseen_s: f64,
 }
 
 impl Edge {
@@ -1101,7 +1113,6 @@ fn compile_edge(life: Lifecycle, image_size: Option<(f64, f64)>) -> Result<Optio
         width,
         height,
         margin: life.edge_margin,
-        unseen_s: life.edge_unseen_s,
     }))
 }
 
