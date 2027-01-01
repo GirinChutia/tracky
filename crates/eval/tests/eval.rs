@@ -550,6 +550,33 @@ fn evaluate_mot_filters_mot_ground_truth_columns() {
 }
 
 #[test]
+fn rejects_boxes_with_non_finite_geometry() {
+    let huge = Frame::axis_aligned([axis(1, 0.0, 0.0, 1e200, 1e200)]);
+    assert!(matches!(
+        evaluate(
+            std::slice::from_ref(&huge),
+            std::slice::from_ref(&huge),
+            config()
+        ),
+        Err(Error::Invalid(message)) if message.contains("frame 0")
+    ));
+    let wide = Frame::axis_aligned([axis(1, -1e308, 0.0, 1e308, 10.0)]);
+    assert!(matches!(
+        evaluate(&[wide], &[Frame::new()], config()),
+        Err(Error::Invalid(message)) if message.contains("frame 0")
+    ));
+    let tall_oriented = Frame::oriented([(1, [0.0, 0.0, 1e200, 1e200, 0.0])]);
+    assert!(matches!(
+        evaluate(
+            &[tall_oriented],
+            &[Frame::oriented([(1, [0.0, 0.0, 1.0, 1.0, 0.0])])],
+            EvalConfig::default().with_geometry(Geometry::Oriented)
+        ),
+        Err(Error::Invalid(message)) if message.contains("frame 0")
+    ));
+}
+
+#[test]
 fn rejects_bad_inputs() {
     let frame = Frame::axis_aligned([axis(1, 0.0, 0.0, 10.0, 10.0)]);
     // Different frame counts.

@@ -578,6 +578,18 @@ def test_evaluate_snapshots_reused_longlong_ids() -> None:
     assert te.evaluate(expected, frames()) == te.evaluate(expected, expected)
 
 
+def test_evaluate_rejects_boxes_with_non_finite_geometry() -> None:
+    frames = [([1], [[0.0, 0.0, 1e200, 1e200]])]
+    with pytest.raises(ValueError, match="frame 0"):
+        te.evaluate(frames, frames)
+    with pytest.raises(ValueError, match="frame 0"):
+        te.evaluate(
+            [([1], [[0.0, 0.0, 1e200, 1e200, 0.0]])],
+            [([1], [[0.0, 0.0, 1.0, 1.0, 0.0]])],
+            geometry="oriented",
+        )
+
+
 def test_frame_validation_errors() -> None:
     good = [axis_frame([1], [[0, 0, 10, 10]])]
     with pytest.raises(ValueError, match="same number of frames"):

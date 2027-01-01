@@ -44,6 +44,18 @@ fn solve(matrix: &[f64], rows: usize, cols: usize, maximize: bool) -> Vec<(usize
     if rows == 0 || cols == 0 {
         return Vec::new();
     }
+    // The shortest-augmenting-path loop needs finite costs. Replace a non-finite
+    // weight with zero so a malformed matrix cannot stall it.
+    let sanitized: Vec<f64>;
+    let matrix = if matrix.iter().any(|value| !value.is_finite()) {
+        sanitized = matrix
+            .iter()
+            .map(|&value| if value.is_finite() { value } else { 0.0 })
+            .collect();
+        sanitized.as_slice()
+    } else {
+        matrix
+    };
     // The shortest-augmenting-path form matches every row to a distinct column, so
     // the smaller side is the row side. Transposing keeps the caller's indexing.
     let transposed = rows > cols;
@@ -70,6 +82,7 @@ fn solve(matrix: &[f64], rows: usize, cols: usize, maximize: bool) -> Vec<(usize
         let mut j0 = 0usize;
         let mut minv = vec![f64::INFINITY; m + 1];
         let mut used = vec![false; m + 1];
+        let mut found = false;
         loop {
             used[j0] = true;
             let i0 = p[j0];
@@ -89,6 +102,9 @@ fn solve(matrix: &[f64], rows: usize, cols: usize, maximize: bool) -> Vec<(usize
                     j1 = j;
                 }
             }
+            if j1 == 0 {
+                break;
+            }
             for j in 0..=m {
                 if used[j] {
                     u[p[j]] += delta;
@@ -99,8 +115,12 @@ fn solve(matrix: &[f64], rows: usize, cols: usize, maximize: bool) -> Vec<(usize
             }
             j0 = j1;
             if p[j0] == 0 {
+                found = true;
                 break;
             }
+        }
+        if !found {
+            continue;
         }
         loop {
             let j1 = way[j0];
@@ -226,6 +246,16 @@ mod tests {
         let pairs = linear_sum_assignment(&cost, 2, 2);
         assert_eq!(pairs, vec![(0, 1), (1, 0)]);
         assert!((total(&cost, 2, &pairs) - 2.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn non_finite_weights_terminate() {
+        let nan = [f64::NAN; 4];
+        assert_eq!(linear_sum_assignment(&nan, 2, 2).len(), 2);
+        let mixed = [f64::NAN, 1.0, f64::INFINITY, f64::NEG_INFINITY];
+        assert_eq!(linear_sum_assignment_max(&mixed, 2, 2).len(), 2);
+        let single = [f64::NAN];
+        assert_eq!(linear_sum_assignment(&single, 1, 1), vec![(0, 0)]);
     }
 
     #[test]

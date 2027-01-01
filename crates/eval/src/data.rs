@@ -132,13 +132,14 @@ fn validate_frame(
     }
     for (index, box_) in frame.boxes.iter().enumerate() {
         validate_box_values(name, number, box_, geometry)?;
-        match geometry {
+        let (width, height) = match geometry {
             Geometry::AxisAligned => {
                 if box_[2] < box_[0] || box_[3] < box_[1] {
                     return Err(Error::Invalid(format!(
                         "{name} frame {number} box {index} has x2 < x1 or y2 < y1"
                     )));
                 }
+                (box_[2] - box_[0], box_[3] - box_[1])
             }
             Geometry::Oriented => {
                 if box_[2] < 0.0 || box_[3] < 0.0 {
@@ -146,7 +147,14 @@ fn validate_frame(
                         "{name} frame {number} box {index} has negative width or height"
                     )));
                 }
+                (box_[2], box_[3])
             }
+        };
+        let area = width * height;
+        if !width.is_finite() || !height.is_finite() || !area.is_finite() {
+            return Err(Error::Invalid(format!(
+                "{name} frame {number} box {index} must have finite width, height and area"
+            )));
         }
     }
     Ok(())
