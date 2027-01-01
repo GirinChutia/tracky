@@ -131,6 +131,32 @@ def test_empty_frames(empty: Any) -> None:
     assert len(tracker().update(boxes=[], scores=[])) == 0
 
 
+def test_detection_layouts_give_the_same_tracks() -> None:
+    base = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
+    odd = np.ndarray(base.shape, dtype=np.float32, buffer=bytearray(128), strides=(33, 5))
+    odd[:] = base
+    misaligned = np.ndarray(
+        base.shape, dtype=np.float32, buffer=bytearray(base.nbytes + 8), offset=1
+    )
+    misaligned[:] = base
+    reversed_rows = base[::-1].copy()[::-1]
+    assert not odd.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_rows.strides[0] < 0
+    expected = Tracker("bytetrack", fps=30, confirm_hits=1).update(base)
+    for form in (np.asfortranarray(base), reversed_rows, odd, misaligned):
+        out = Tracker("bytetrack", fps=30, confirm_hits=1).update(form)
+        for name in ("ids", "boxes", "scores", "class_ids", "det_index", "states"):
+            np.testing.assert_array_equal(getattr(out, name), getattr(expected, name))
+
+
+def test_zero_size_detections_with_odd_strides_are_empty() -> None:
+    empty = np.ndarray((0, 6), dtype=np.float32, buffer=bytearray(16), strides=(25, 5))
+    subject = Tracker("bytetrack", fps=30, confirm_hits=1)
+    assert len(subject.update(empty)) == 0
+    assert subject.stats.frames == 1
+
+
 def test_separate_arrays() -> None:
     subject = tracker()
     tracks = subject.update(boxes=[BOX, [0, 0, 10, 10]], scores=[0.9, 0.8])

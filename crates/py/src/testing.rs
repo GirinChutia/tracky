@@ -19,6 +19,7 @@ use tracky_core::overlap::{Gating, OverlapScratch, iou_candidates};
 use tracky_core::tracks::Tracks;
 use tracky_engine::{Spec, presets};
 
+use crate::array::safe_array;
 use crate::engine::PyEngine;
 
 fn require(ok: bool, message: &str) -> PyResult<()> {
@@ -29,8 +30,9 @@ fn require(ok: bool, message: &str) -> PyResult<()> {
     }
 }
 
-fn boxes(array: &PyReadonlyArray2<'_, f32>) -> PyResult<Boxes> {
+fn boxes(array: PyReadonlyArray2<'_, f32>) -> PyResult<Boxes> {
     require(array.shape()[1] == 4, "boxes must have shape [N, 4]")?;
+    let array = safe_array(array)?;
     let mut out = Boxes::default();
     for row in array.as_array().rows() {
         let b = [row[0], row[1], row[2], row[3]];
@@ -78,7 +80,7 @@ pub fn _testing_overlap<'py>(
         "sorted" => Gating::Sorted,
         _ => return Err(PyValueError::new_err("unknown gating")),
     };
-    let (tracks, dets) = (boxes(&tracks)?, boxes(&dets)?);
+    let (tracks, dets) = (boxes(tracks)?, boxes(dets)?);
     let mut out = Candidates::default();
     iou_candidates(
         tracks.as_ref(),
@@ -105,6 +107,9 @@ pub fn _testing_assign<'py>(
     gain: PyReadonlyArray1<'py, f32>,
     cols: usize,
 ) -> PyResult<Bound<'py, PyArray2<u32>>> {
+    let row_start = safe_array(row_start)?;
+    let col = safe_array(col)?;
+    let gain = safe_array(gain)?;
     let c = Candidates {
         row_start: row_start.as_array().to_vec(),
         col: col.as_array().to_vec(),
@@ -151,7 +156,7 @@ pub fn _testing_filter<'py>(
     matched: PyReadonlyArray2<'py, u8>,
     r_scale: PyReadonlyArray2<'py, f32>,
 ) -> PyResult<Bound<'py, PyArray4<f32>>> {
-    let initial = boxes(&initial)?;
+    let initial = boxes(initial)?;
     let n = initial.x1.len();
     let steps = dt.len();
     require(n > 0, "at least one track is needed")?;
@@ -162,7 +167,8 @@ pub fn _testing_filter<'py>(
             && r_scale.shape() == [steps, n],
         "measured must be [S, N, 4], matched and r_scale [S, N]",
     )?;
-    let noise = noise.as_array();
+    let noise_array = safe_array(noise)?;
+    let noise = noise_array.as_array();
     let noise = Noise {
         q_pos: noise[0],
         q_vel: noise[1],
@@ -170,8 +176,12 @@ pub fn _testing_filter<'py>(
         var_pos: noise[3],
         var_vel: noise[4],
     };
-    let (measured, matched) = (measured.as_array(), matched.as_array());
-    let (dt, r_scale) = (dt.as_array(), r_scale.as_array());
+    let measured_array = safe_array(measured)?;
+    let matched_array = safe_array(matched)?;
+    let dt_array = safe_array(dt)?;
+    let r_scale_array = safe_array(r_scale)?;
+    let (measured, matched) = (measured_array.as_array(), matched_array.as_array());
+    let (dt, r_scale) = (dt_array.as_array(), r_scale_array.as_array());
     require(
         dt.iter().all(|&d| d >= 0.0 && d.is_finite()),
         "dt must be >= 0",
@@ -238,6 +248,7 @@ pub fn _testing_shrink<'py>(
         [h, w, c] => (h, w, c),
         _ => return Err(PyValueError::new_err("image must be [H, W] or [H, W, 3]")),
     };
+    let image = safe_array(image)?;
     let data: Vec<u8> = image.as_array().iter().copied().collect();
     let mut out = Plane::default();
     let mut column = Vec::new();
@@ -257,7 +268,7 @@ pub fn _testing_downsample<'py>(
     py: Python<'py>,
     plane: PyReadonlyArray2<'py, f32>,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    let src = plane_from(&plane)?;
+    let src = plane_from(plane)?;
     let mut out = Plane::default();
     let mut row = Vec::new();
     downsample(&src, &mut out, &mut row);
@@ -272,7 +283,7 @@ pub fn _testing_corner_scores<'py>(
     plane: PyReadonlyArray2<'py, f32>,
     border: usize,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    let mut src = plane_from(&plane)?;
+    let mut src = plane_from(plane)?;
     gradients(&mut src);
     let (h, w) = (src.height(), src.width());
     let scores = Corners::default().scores(&src, border).to_vec();
@@ -289,6 +300,7 @@ pub fn _testing_least_squares<'py>(
     pairs: PyReadonlyArray2<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     require(pairs.shape()[1] == 4, "pairs must have shape [N, 4]")?;
+    let pairs = safe_array(pairs)?;
     let rows: Vec<[f64; 4]> = pairs
         .as_array()
         .rows()
@@ -299,8 +311,9 @@ pub fn _testing_least_squares<'py>(
     Ok(Array1::from(vec![model.a, model.b, model.tx, model.ty]).into_pyarray(py))
 }
 
-fn plane_from(array: &PyReadonlyArray2<'_, f32>) -> PyResult<Plane> {
+fn plane_from(array: PyReadonlyArray2<'_, f32>) -> PyResult<Plane> {
     let (h, w) = (array.shape()[0], array.shape()[1]);
+    let array = safe_array(array)?;
     let values: Vec<f32> = array.as_array().iter().copied().collect();
     require(h >= 1 && w >= 1, "plane must not be empty")?;
     Ok(Plane::from_values(w, h, values))

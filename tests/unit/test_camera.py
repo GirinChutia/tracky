@@ -115,6 +115,23 @@ def test_any_array_of_numbers_gives_the_same_motion() -> None:
         np.testing.assert_array_equal(other, boxes[0])
 
 
+def test_camera_layouts_with_other_strides_and_alignment_give_the_same_motion() -> None:
+    matrix = np.array(PAN, dtype=np.float64)
+    odd = np.ndarray((2, 3), dtype=np.float64, buffer=bytearray(64), strides=(27, 9))
+    odd[:] = matrix
+    misaligned = np.ndarray((2, 3), dtype=np.float64, buffer=bytearray(matrix.nbytes + 8), offset=1)
+    misaligned[:] = matrix
+    reversed_rows = matrix[::-1].copy()[::-1]
+    assert not odd.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_rows.strides[0] < 0
+    expected = lost_tracker().update(NOTHING, 0.1, camera=matrix).boxes
+    for form in (np.asfortranarray(matrix), reversed_rows, odd, misaligned):
+        np.testing.assert_array_equal(
+            lost_tracker().update(NOTHING, 0.1, camera=form).boxes, expected
+        )
+
+
 def test_a_skipped_frame_keeps_its_matrix_for_the_next_frame() -> None:
     options = {"include": ("lost",), "on_bad_time": "skip", "confirm_hits": 1}
     kept, once = Tracker("bytetrack", **options), Tracker("bytetrack", **options)

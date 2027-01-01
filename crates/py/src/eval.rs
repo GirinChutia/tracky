@@ -7,6 +7,8 @@ use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use tracky_eval::{Error, EvalConfig, Frame, Geometry, evaluate, evaluate_mot, evaluate_sequences};
 
+use crate::array::safe_array;
+
 fn py_error(error: Error) -> PyErr {
     match error {
         Error::Invalid(message) => PyValueError::new_err(message),
@@ -41,6 +43,8 @@ fn frames_from_arrays(
                 boxes.shape()[1]
             )));
         }
+        let ids = safe_array(ids)?;
+        let boxes = safe_array(boxes)?;
         let id_values = ids.as_slice()?;
         let box_values = boxes.as_array();
         if box_values.nrows() != id_values.len() {

@@ -176,6 +176,33 @@ def run(
     return matrix, camera.ok
 
 
+def test_camera_accepts_misaligned_boxes_and_native_image_layouts() -> None:
+    first = natural(9, 120, 160)
+    second = first.copy()
+    boxes = np.array([[10.0, 10.0, 40.0, 60.0], [70.0, 20.0, 120.0, 100.0]])
+    expected, expected_ok = run(first, second, boxes, boxes)
+    misaligned = np.ndarray(
+        boxes.shape, dtype=np.float64, buffer=bytearray(boxes.nbytes + 8), offset=1
+    )
+    misaligned[:] = boxes
+    assert not misaligned.flags.aligned
+    found, ok = run(first, second, misaligned, boxes)
+    assert ok == expected_ok
+    np.testing.assert_array_equal(found, expected)
+
+    reversed_first = first[::-1].copy()[::-1]
+    odd_first = np.ndarray(
+        (120, 160, 3),
+        dtype=np.uint8,
+        buffer=bytearray(120 * 481),
+        strides=(481, 3, 1),
+    )
+    odd_first[:] = first
+    for image in (np.asfortranarray(first), reversed_first, odd_first):
+        native = _core._CameraMotion(640)
+        assert np.array_equal(native.update(image, boxes)[0], IDENTITY)
+
+
 def test_equal_images_give_identity() -> None:
     image = natural(1, 360, 640)
     camera = CameraMotion()

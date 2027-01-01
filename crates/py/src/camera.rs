@@ -10,6 +10,8 @@ use pyo3::prelude::*;
 use tracky_camera::camera::{MAX_SIZE, MIN_SIZE};
 use tracky_camera::{CameraMotion, Error, Image};
 
+use crate::array::safe_array;
+
 /// Why the camera could not be entered.
 enum Busy {
     /// Another thread is inside it.
@@ -87,12 +89,10 @@ impl PyCameraMotion {
                 boxes.shape()
             )));
         }
-        let data = image
-            .as_slice()
-            .map_err(|_| PyValueError::new_err("image must be C-contiguous"))?;
-        let boxes = boxes
-            .as_slice()
-            .map_err(|_| PyValueError::new_err("boxes must be C-contiguous"))?;
+        let image = safe_array(image)?;
+        let boxes = safe_array(boxes)?;
+        let data = image.as_slice()?;
+        let boxes = boxes.as_slice()?;
         // The image and the boxes are read here, with the interpreter lock held, and
         // shrunk or copied. The caller may reuse its memory after this. The rest is
         // pure Rust on copies, so the interpreter lock is released for it. The lock

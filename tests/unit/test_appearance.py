@@ -282,6 +282,36 @@ def test_embeddings_changed_by_another_thread_cannot_reach_a_memory() -> None:
         thread.join()
 
 
+def test_embedding_layouts_keep_the_same_memories() -> None:
+    base = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    odd = np.ndarray(base.shape, dtype=np.float32, buffer=bytearray(128), strides=(13, 5))
+    odd[:] = base
+    misaligned = np.ndarray(
+        base.shape, dtype=np.float32, buffer=bytearray(base.nbytes + 8), offset=1
+    )
+    misaligned[:] = base
+    reversed_rows = base[::-1].copy()[::-1]
+    assert not odd.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_rows.strides[0] < 0
+    frame = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
+    for form in (base, np.asfortranarray(base), reversed_rows, odd, misaligned):
+        subject = Tracker("botsort", appearance=True, confirm_hits=1)
+        subject._engine.update(frame, 0.0, None, form)  # type: ignore[attr-defined]
+        assert [vector.tolist() for _, vector in subject._engine._memory()] == [  # type: ignore[attr-defined]
+            [1.0, 0.0],
+            [0.0, 1.0],
+        ]
+
+
+def test_zero_size_embeddings_with_odd_strides_are_accepted() -> None:
+    subject = Tracker("deepocsort")
+    empty_dets = np.zeros((0, 6), dtype=np.float32)
+    empty_embeddings = np.ndarray((0, 4), dtype=np.float32, buffer=bytearray(16), strides=(25, 5))
+    subject._engine.update(empty_dets, 0.0, None, empty_embeddings)  # type: ignore[attr-defined]
+    assert subject.stats.frames == 1
+
+
 @pytest.mark.parametrize(
     ("embeddings", "message"),
     [

@@ -468,7 +468,7 @@ impl PyCustomFactor<'_, '_> {
             ))
         })?;
         let array = array.readonly();
-        let shape = array.shape();
+        let shape = array.shape().to_vec();
         if shape.len() != 1 || shape[0] != out.len() {
             return Err(PyValueError::new_err(format!(
                 "stages[{stage}] custom callback must return a 1D array of length {}, got shape \
@@ -476,13 +476,8 @@ impl PyCustomFactor<'_, '_> {
                 out.len()
             )));
         }
-        if let Ok(slice) = array.as_slice() {
-            out.copy_from_slice(slice);
-        } else {
-            for (slot, value) in out.iter_mut().zip(array.as_array().iter()) {
-                *slot = *value;
-            }
-        }
+        let array = safe_array(array)?;
+        out.copy_from_slice(array.as_slice()?);
         Ok(())
     }
 }
@@ -986,16 +981,7 @@ impl PyEngine {
                 "dets must have shape [N, 6] or [N, 7], got {shape:?}"
             )));
         }
-        // The engine reads rows in order from aligned memory. NumPy makes such
-        // a copy of anything else. A Fortran-ordered array is "contiguous" but
-        // not in row order.
-        let copy;
-        let dets = if dets.is_c_contiguous() && dets.data().is_aligned() {
-            dets
-        } else {
-            copy = dets.call_method0("copy")?;
-            copy.cast::<PyArrayDyn<f32>>()?.readonly()
-        };
+        let dets = safe_array(dets)?;
 
         let mut stream = self.lock()?;
         let Stream {
@@ -1036,35 +1022,29 @@ impl PyEngine {
         let size = tracks + dets_count;
         // The shape is checked by the engine, after the time, so a frame with a bad
         // time reports the time. Any memory layout is read in order.
-        let (shape, values) = match &camera {
+        let has_camera = camera.is_some();
+        let (shape, values) = match camera {
             None => (Vec::new(), Vec::new()),
             Some(matrix) => {
                 let shape = matrix.shape().to_vec();
                 let values = if shape == [2, 3] {
-                    matrix.as_array().iter().copied().collect()
+                    let matrix = safe_array(matrix)?;
+                    matrix.as_slice()?.to_vec()
                 } else {
                     Vec::new()
                 };
                 (shape, values)
             }
         };
-        let input = camera.is_some().then_some(CameraInput {
+        let input = has_camera.then_some(CameraInput {
             shape: &shape,
             values: &values,
         });
-        // Same as the detections: rows in order, in aligned memory.
-        let copied;
-        let embeddings = match &embeddings {
-            Some(array) if !(array.is_c_contiguous() && array.data().is_aligned()) => {
-                copied = array
-                    .call_method0("copy")?
-                    .cast::<PyArrayDyn<f32>>()?
-                    .readonly();
-                Some(&copied)
-            }
-            other => other.as_ref(),
+        let embeddings = match embeddings {
+            Some(array) => Some(safe_array(array)?),
+            None => None,
         };
-        let embedding_input = match embeddings {
+        let embedding_input = match &embeddings {
             None => None,
             Some(array) => {
                 let shape = array.shape();
@@ -1141,13 +1121,7 @@ impl PyEngine {
                 "dets must have shape [N, 6] or [N, 7], got {shape:?}"
             )));
         }
-        let copy;
-        let dets = if dets.is_c_contiguous() && dets.data().is_aligned() {
-            dets
-        } else {
-            copy = dets.call_method0("copy")?;
-            copy.cast::<PyArrayDyn<f32>>()?.readonly()
-        };
+        let dets = safe_array(dets)?;
         let Some((image, embedder)) = image.zip(embedder) else {
             return Err(PyValueError::new_err(
                 "update_with_embedder needs both image and embedder",
@@ -1184,19 +1158,21 @@ impl PyEngine {
                 ));
             }
         };
-        let (shape, values) = match &camera {
+        let has_camera = camera.is_some();
+        let (shape, values) = match camera {
             None => (Vec::new(), Vec::new()),
             Some(matrix) => {
                 let shape = matrix.shape().to_vec();
                 let values = if shape == [2, 3] {
-                    matrix.as_array().iter().copied().collect()
+                    let matrix = safe_array(matrix)?;
+                    matrix.as_slice()?.to_vec()
                 } else {
                     Vec::new()
                 };
                 (shape, values)
             }
         };
-        let input = camera.is_some().then_some(CameraInput {
+        let input = has_camera.then_some(CameraInput {
             shape: &shape,
             values: &values,
         });

@@ -24,7 +24,7 @@ import numpy.typing as npt
 import pytest
 
 from reference.reid import crops as reference_crops
-from tracky import reid
+from tracky import _core, reid
 
 ROOT = Path(__file__).resolve().parents[2]
 HAS_ONNXRUNTIME = importlib.util.find_spec("onnxruntime") is not None
@@ -175,6 +175,35 @@ def test_inputs_of_any_layout_and_number_type_give_the_same_crops() -> None:
     np.testing.assert_array_equal(reid.crops(image, boxes.astype(np.float32), (10, 6)), expected)
     np.testing.assert_array_equal(reid.crops(image, boxes.tolist(), (10, 6)), expected)
     assert reid.crops(image, boxes.astype(np.int64), (10, 6)).shape == (2, 10, 6, 3)
+
+
+def test_native_crops_accept_fortran_negative_and_odd_layouts() -> None:
+    rng = np.random.default_rng(10)
+    image = random_image(rng, 12, 16)
+    boxes = np.array([[2.0, 1.0, 12.0, 10.0], [-2.0, 1.0, 6.0, 9.0]])
+    expected = _core._crops(image, boxes, 6, 4)
+    reversed_image = image[::-1].copy()[::-1]
+    odd_image = np.ndarray(
+        (12, 16, 3), dtype=np.uint8, buffer=bytearray(12 * 49), strides=(49, 3, 1)
+    )
+    odd_image[:] = image
+    odd_boxes = np.ndarray(boxes.shape, dtype=np.float64, buffer=bytearray(128), strides=(37, 9))
+    odd_boxes[:] = boxes
+    misaligned = np.ndarray(
+        boxes.shape, dtype=np.float64, buffer=bytearray(boxes.nbytes + 8), offset=1
+    )
+    misaligned[:] = boxes
+    assert not odd_boxes.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_image.strides[0] < 0
+    for given_image, given_boxes in [
+        (np.asfortranarray(image), boxes),
+        (reversed_image, boxes),
+        (odd_image, boxes),
+        (image, odd_boxes),
+        (image, misaligned),
+    ]:
+        np.testing.assert_array_equal(_core._crops(given_image, given_boxes, 6, 4), expected)
 
 
 @pytest.mark.parametrize(

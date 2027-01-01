@@ -207,6 +207,28 @@ def test_embedder_result_in_fortran_order_keeps_its_rows() -> None:
         ]
 
 
+def test_embedder_results_with_other_layouts_keep_their_rows() -> None:
+    base = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+    odd = np.ndarray(base.shape, dtype=np.float32, buffer=bytearray(128), strides=(15, 5))
+    odd[:] = base
+    misaligned = np.ndarray(
+        base.shape, dtype=np.float32, buffer=bytearray(base.nbytes + 8), offset=1
+    )
+    misaligned[:] = base
+    reversed_rows = base[::-1].copy()[::-1]
+    assert not odd.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_rows.strides[0] < 0
+    frame = dets(box(0.0), box(100.0))
+    for result in (odd, misaligned, reversed_rows):
+        subject = Tracker("botsort", fps=30, appearance=True, confirm_hits=1)
+        subject.update(frame, image=IMAGE, embedder=lambda image, boxes: result)
+        assert [vector.tolist() for _, vector in subject._engine._memory()] == [  # type: ignore[attr-defined]
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+
+
 def test_uncrowded_fresh_track_skips_embedding_until_refresh() -> None:
     subject = Tracker("botsort", appearance=True, appearance_refresh_s=1.0)
     recorder = Recorder()

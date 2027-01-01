@@ -40,9 +40,7 @@ where
 /// # Errors
 ///
 /// A Python error from `NumPy` while making the copy.
-pub fn safe_array<'py, T, D>(
-    array: PyReadonlyArray<'py, T, D>,
-) -> PyResult<PyReadonlyArray<'py, T, D>>
+pub fn safe_array<T, D>(array: PyReadonlyArray<'_, T, D>) -> PyResult<PyReadonlyArray<'_, T, D>>
 where
     T: Element,
     D: Dimension,

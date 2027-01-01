@@ -27,6 +27,8 @@ mod _core {
     use numpy::{PyArray1, PyReadonlyArray1, PyUntypedArrayMethods};
     use pyo3::prelude::*;
 
+    use crate::array::safe_array;
+
     #[pymodule_export]
     use crate::camera::PyCameraMotion;
     #[pymodule_export]
@@ -55,13 +57,10 @@ mod _core {
     fn _copy_array<'py>(
         py: Python<'py>,
         array: PyReadonlyArray1<'py, f32>,
-    ) -> Bound<'py, PyArray1<f32>> {
-        let values: Vec<f32> = match array.as_slice() {
-            Ok(slice) => slice.to_vec(),
-            // Strided input, such as `a[::2]`.
-            Err(_) => array.as_array().iter().copied().collect(),
-        };
+    ) -> PyResult<Bound<'py, PyArray1<f32>>> {
+        let array = safe_array(array)?;
+        let values = array.as_slice()?.to_vec();
         debug_assert_eq!(values.len(), array.len());
-        PyArray1::from_vec(py, values)
+        Ok(PyArray1::from_vec(py, values))
     }
 }

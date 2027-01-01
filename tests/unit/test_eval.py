@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import tracky
-from tracky import Tracks
+from tracky import Tracks, _core
 from tracky import eval as te
 
 
@@ -224,6 +224,43 @@ def test_empty_frames_do_not_change_metrics() -> None:
     with_gap_gt = [gt[0], axis_frame([], []), gt[1]]
     with_gap_pred = [pred[0], axis_frame([], []), pred[1]]
     assert te.evaluate(gt, pred) == te.evaluate(with_gap_gt, with_gap_pred)
+
+
+def test_native_eval_accepts_fortran_negative_odd_and_zero_layouts() -> None:
+    ids = np.array([1], dtype=np.int64)
+    boxes = np.array([[0.0, 0.0, 10.0, 10.0]], dtype=np.float64)
+    expected = _core._eval([ids], [boxes], [ids], [boxes], "axis_aligned", 0.5)
+    odd_ids = np.ndarray((1,), dtype=np.int64, buffer=bytearray(32), strides=(13,))
+    odd_ids[:] = ids
+    odd_boxes = np.ndarray(boxes.shape, dtype=np.float64, buffer=bytearray(64), strides=(27, 9))
+    odd_boxes[:] = boxes
+    misaligned_ids = np.ndarray((1,), dtype=np.int64, buffer=bytearray(ids.nbytes + 8), offset=1)
+    misaligned_ids[:] = ids
+    misaligned_boxes = np.ndarray(
+        boxes.shape, dtype=np.float64, buffer=bytearray(boxes.nbytes + 8), offset=1
+    )
+    misaligned_boxes[:] = boxes
+    reversed_ids = ids[::-1].copy()[::-1]
+    reversed_boxes = boxes[::-1].copy()[::-1]
+    assert not odd_boxes.flags.aligned
+    assert not misaligned_boxes.flags.aligned
+    assert not misaligned_ids.flags.aligned
+    assert reversed_boxes.strides[0] < 0
+    assert reversed_ids.strides[0] < 0
+    for given_ids, given_boxes in [
+        (np.asfortranarray(ids), np.asfortranarray(boxes)),
+        (reversed_ids, reversed_boxes),
+        (odd_ids, odd_boxes),
+        (misaligned_ids, misaligned_boxes),
+    ]:
+        assert (
+            _core._eval([given_ids], [given_boxes], [given_ids], [given_boxes], "axis_aligned", 0.5)
+            == expected
+        )
+    empty_ids = np.zeros((0,), dtype=np.int64)
+    empty_boxes = np.ndarray((0, 4), dtype=np.float64, buffer=bytearray(32), strides=(27, 9))
+    empty = _core._eval([empty_ids], [empty_boxes], [empty_ids], [empty_boxes], "axis_aligned", 0.5)
+    assert empty[1][0] == 0
 
 
 def test_empty_sequence() -> None:

@@ -7,6 +7,8 @@ use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 use tracky_reid::{Error, Image, crops_into};
 
+use crate::array::safe_array;
+
 /// Copies `source` into a new vector, failing with `MemoryError` when there is no room.
 fn copy_checked<T: Copy>(source: &[T]) -> PyResult<Vec<T>> {
     let mut copy = Vec::new();
@@ -50,16 +52,10 @@ pub fn _crops<'py>(
             boxes.shape()
         )));
     }
-    let data = copy_checked(
-        image
-            .as_slice()
-            .map_err(|_| PyValueError::new_err("image must be C-contiguous"))?,
-    )?;
-    let coords = copy_checked(
-        boxes
-            .as_slice()
-            .map_err(|_| PyValueError::new_err("boxes must be C-contiguous"))?,
-    )?;
+    let image = safe_array(image)?;
+    let boxes = safe_array(boxes)?;
+    let data = copy_checked(image.as_slice()?)?;
+    let coords = copy_checked(boxes.as_slice()?)?;
     let count = boxes.shape()[0];
     let total = count
         .checked_mul(height)

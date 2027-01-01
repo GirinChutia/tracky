@@ -196,6 +196,24 @@ def test_custom_combines_with_appearance() -> None:
     assert calls == 1
 
 
+def test_custom_results_with_other_layouts_are_read_in_order() -> None:
+    values = np.array([1.0, 1.0], dtype=np.float32)
+    odd = np.ndarray((2,), dtype=np.float32, buffer=bytearray(16), strides=(5,))
+    odd[:] = values
+    misaligned = np.ndarray((2,), dtype=np.float32, buffer=bytearray(values.nbytes + 8), offset=1)
+    misaligned[:] = values
+    reversed_values = values[::-1].copy()[::-1]
+    assert not odd.flags.aligned
+    assert not misaligned.flags.aligned
+    assert reversed_values.strides[0] < 0
+    frame = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
+    for result in (np.asfortranarray(values), reversed_values, odd, misaligned):
+        tracker = Tracker(config(IoU() * Custom(lambda tracks, dets, pairs: result)), fps=30)
+        tracker.update(frame)
+        out = tracker.update(frame)
+        assert out.ids.tolist() == [1, 2]
+
+
 def test_reconfigure_switches_custom_callbacks_and_plain_stages() -> None:
     first_calls = 0
     second_calls = 0
