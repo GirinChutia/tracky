@@ -141,10 +141,10 @@ These are tracky's results on four public datasets, with its default settings:
 
 | Dataset | Shows | HOTA ↑ | IDF1 ↑ | ID switches ↓ | Typical time ↓ | Slow frames ↓ |
 |---|---|---:|---:|---:|---:|---:|
-| MOT17 | People walking in streets | 66.16 | 78.01 | 220 | 3.8 µs | 8.9 µs |
-| SportsMOT | Basketball, volleyball and football players | 80.93 | 83.79 | 520 | 3.0 µs | 4.9 µs |
-| MOT20 | Dense crowds | 71.54 | 86.43 | 831 | 25.3 µs | 37.1 µs |
-| DanceTrack | Dancers in similar clothes | 56.45 | 56.71 | 1,785 | 2.2 µs | 4.6 µs |
+| MOT17 | People walking in streets | 68.15 | 80.14 | 172 | 2.9 µs | 6.7 µs |
+| SportsMOT | Basketball, volleyball and football players | 81.75 | 84.11 | 507 | 2.6 µs | 4.4 µs |
+| MOT20 | Dense crowds | 73.79 | 88.68 | 603 | 19.0 µs | 28.9 µs |
+| DanceTrack | Dancers in similar clothes | 61.50 | 62.07 | 1,235 | 2.1 µs | 4.5 µs |
 
 ↑ higher is better, ↓ lower is better.
 
@@ -157,6 +157,8 @@ These are tracky's results on four public datasets, with its default settings:
 | Slow frames | 99% of frames take less time than this |
 
 The boxes come from a YOLOX-X detector, and [TrackEval](https://github.com/JonathonLuiten/TrackEval) calculated the scores. The times are for tracky only, without the detector, on one thread of an Apple M5. We chose the default settings using these same datasets, so scores on other videos can be lower.
+
+We ran 25 trackers on the same boxes. tracky has the highest HOTA on MOT17 and DanceTrack. On SportsMOT, BoxMOT's HybridSORT scores higher, and on MOT20, BoxMOT's BoT-SORT and OccluBoost do. On MOT17 and SportsMOT, the difference is too small to say which tracker is more accurate.
 
 See **[Detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md)** for the method, its limits, and the results of trackers from other packages on the same boxes.
 

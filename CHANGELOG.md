@@ -22,6 +22,9 @@ changes are listed here.
 - Corrected the MOT17 results with YOLOX-X boxes, which were too low for every tracker. See
   `docs/benchmark.md`.
 - MOT17 and MOT20 now use the same ablation split as BoxMOT.
+- Corrected the benchmark again: the detector now gets normalized images, as in its training, and MOT20
+  is scored with its own rules. Most scores rose for every package. The `tracky` preset is first on MOT17
+  and DanceTrack, second on SportsMOT and third on MOT20; before, it was first on all four.
 - Fixed in tracking:
   - Arrays in column order or with unusual strides or alignment are read correctly everywhere. An
     `embedder` that returned a column-ordered array used to mix up the appearance of objects.

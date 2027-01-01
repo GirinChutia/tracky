@@ -4,8 +4,10 @@ Status: accepted 2026-12-31. Supersedes [0006](0006-tracky-preset.md) for the `t
 preset; the fading rule from 0006 remains available as an option.
 
 **Correction, 2026-12-31:** the MOT17 scores in this record are too low for every tracker, because the
-detections were cut off at the image edge. They are kept because the decision was made with them. See
-[Detailed benchmark results](../benchmark.md#correction-to-earlier-mot17-results).
+detections were cut off at the image edge. On 2027-01-01 we also corrected the
+detector's input, which changed all scores and ranks. This record keeps the old numbers, because the
+decision was made with them. See
+[Detailed benchmark results](../benchmark.md#corrections-to-earlier-results).
 
 ## Background
 

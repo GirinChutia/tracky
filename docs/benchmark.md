@@ -50,121 +50,121 @@ The best value in each column is bold.
 
 | Tracker | MOT17 | SportsMOT | MOT20 | DanceTrack |
 |---|---:|---:|---:|---:|
-| tracky `tracky` | **66.16** | **80.93** | **71.54** | **56.45** |
-| tracky `hybridsort` | 65.57 | 77.56 | 71.32 | 54.32 |
-| Roboflow BoT-SORT | 64.48 | 76.53 | 71.35 | 54.66 |
-| Roboflow C-BIoU | 64.60 | 77.99 | 69.99 | 53.77 |
-| tracky `tracktrack` | 64.72 | 75.66 | 70.57 | 54.67 |
-| tracky `ocsort` | 64.00 | 76.98 | 69.41 | 54.39 |
-| tracky `botsort` | 64.17 | 75.19 | 71.00 | 54.23 |
-| tracky `bytetrack` | 64.00 | 75.16 | 70.87 | 53.96 |
-| BoxMOT BoT-SORT | 64.71 | 72.36 | 71.22 | 54.23 |
-| BoxMOT OC-SORT | 64.54 | 75.16 | 69.86 | 51.33 |
-| Roboflow OC-SORT | 64.28 | 75.45 | 69.62 | 51.25 |
-| tracky `deepocsort` | 62.41 | 76.93 | 68.18 | 53.04 |
-| BoxMOT Deep OC-SORT | 64.12 | 75.34 | 69.64 | 49.52 |
-| supervision ByteTrack | 63.06 | 76.27 | 70.06 | 49.01 |
-| BoxMOT OccluBoost | 65.99 | 69.29 | 71.19 | 51.89 |
-| tracky `cbiou` | 63.69 | 77.63 | 68.44 | 48.38 |
-| BoxMOT BoostTrack | 64.89 | 71.30 | 71.02 | 50.59 |
-| BoxMOT HybridSORT | 58.65 | 80.51 | 61.97 | 54.78 |
-| tracky `sfsort` | 64.54 | 74.96 | 59.22 | 50.15 |
-| BoxMOT ByteTrack | 63.89 | 67.83 | 69.86 | 46.38 |
-| Roboflow ByteTrack | 59.01 | 76.93 | 63.44 | 48.32 |
-| BoxMOT SFSORT | 60.62 | 74.45 | 66.91 | 45.44 |
-| tracky `boosttrack` | 59.26 | 74.42 | 65.49 | 45.43 |
-| tracky `sort` | 59.95 | 70.11 | 65.11 | 44.03 |
-| Roboflow SORT | 52.06 | 73.46 | 62.16 | 41.82 |
+| tracky `tracky` | **68.15** | 81.75 | 73.79 | **61.50** |
+| tracky `hybridsort` | 67.17 | 78.41 | 73.57 | 60.08 |
+| Roboflow BoT-SORT | 67.97 | 77.24 | 73.77 | 58.07 |
+| tracky `tracktrack` | 67.28 | 76.15 | 72.78 | 60.50 |
+| Roboflow C-BIoU | 67.53 | 78.61 | 73.11 | 56.68 |
+| tracky `cbiou` | 67.60 | 79.38 | 72.25 | 55.55 |
+| tracky `botsort` | 67.73 | 75.48 | 73.46 | 57.33 |
+| tracky `bytetrack` | 67.22 | 75.46 | 73.54 | 57.34 |
+| tracky `ocsort` | 66.57 | 76.95 | 72.25 | 57.52 |
+| BoxMOT OC-SORT | 66.47 | 76.49 | 72.34 | 56.60 |
+| supervision ByteTrack | 66.58 | 76.00 | 73.70 | 55.38 |
+| Roboflow OC-SORT | 66.17 | 76.25 | 72.05 | 56.97 |
+| BoxMOT BoT-SORT | 67.48 | 73.29 | **74.03** | 56.57 |
+| tracky `deepocsort` | 66.27 | 76.86 | 71.58 | 56.40 |
+| BoxMOT Deep OC-SORT | 66.25 | 76.49 | 72.77 | 55.06 |
+| BoxMOT HybridSORT | 61.01 | **82.63** | 67.10 | 59.62 |
+| Roboflow ByteTrack | 63.13 | 78.85 | 68.38 | 57.18 |
+| BoxMOT OccluBoost | 68.05 | 70.70 | 73.92 | 54.85 |
+| tracky `boosttrack` | 65.83 | 75.25 | 70.00 | 54.77 |
+| BoxMOT BoostTrack | 66.80 | 72.21 | 73.45 | 52.97 |
+| BoxMOT SFSORT | 62.59 | 75.73 | 69.13 | 51.19 |
+| BoxMOT ByteTrack | 67.68 | 67.89 | 72.77 | 49.74 |
+| Roboflow SORT | 57.77 | 75.76 | 69.26 | 52.80 |
+| tracky `sort` | 61.95 | 71.47 | 67.86 | 49.24 |
+| tracky `sfsort` | 65.67 | 75.57 | 29.55 | 55.55 |
 
 ### IDF1 (higher is better)
 
 | Tracker | MOT17 | SportsMOT | MOT20 | DanceTrack |
 |---|---:|---:|---:|---:|
-| tracky `tracky` | **78.01** | 83.79 | **86.43** | 56.71 |
-| tracky `hybridsort` | 77.42 | 79.70 | 86.11 | 53.16 |
-| Roboflow BoT-SORT | 75.77 | 76.18 | 85.84 | 54.17 |
-| Roboflow C-BIoU | 76.24 | 77.92 | 84.06 | 54.22 |
-| tracky `tracktrack` | 76.03 | 76.72 | 84.76 | 54.34 |
-| tracky `ocsort` | 74.92 | 78.95 | 83.57 | 54.55 |
-| tracky `botsort` | 75.19 | 76.50 | 85.57 | 54.36 |
-| tracky `bytetrack` | 74.86 | 76.44 | 85.31 | 53.80 |
-| BoxMOT BoT-SORT | 75.69 | 74.64 | 85.70 | 54.80 |
-| BoxMOT OC-SORT | 75.86 | 74.60 | 84.59 | 50.16 |
-| Roboflow OC-SORT | 75.56 | 74.99 | 84.15 | 49.44 |
-| tracky `deepocsort` | 73.22 | 78.90 | 81.81 | 52.94 |
-| BoxMOT Deep OC-SORT | 74.87 | 74.79 | 83.65 | 47.37 |
-| supervision ByteTrack | 73.22 | 75.81 | 83.45 | 46.97 |
-| BoxMOT OccluBoost | 77.62 | 70.27 | 85.67 | 52.55 |
-| tracky `cbiou` | 73.97 | 76.96 | 81.90 | 44.38 |
-| BoxMOT BoostTrack | 76.57 | 72.65 | 86.19 | 49.75 |
-| BoxMOT HybridSORT | 65.42 | **83.83** | 71.80 | **57.14** |
-| tracky `sfsort` | 75.91 | 73.64 | 71.22 | 47.50 |
-| BoxMOT ByteTrack | 75.49 | 76.81 | 84.76 | 51.24 |
-| Roboflow ByteTrack | 68.55 | 77.09 | 76.61 | 46.27 |
-| BoxMOT SFSORT | 66.80 | 71.51 | 77.52 | 38.37 |
-| tracky `boosttrack` | 68.59 | 75.49 | 77.62 | 41.81 |
-| tracky `sort` | 65.55 | 68.08 | 74.06 | 36.35 |
-| Roboflow SORT | 56.91 | 71.77 | 72.65 | 35.56 |
+| tracky `tracky` | **80.14** | 84.11 | 88.68 | 62.07 |
+| tracky `hybridsort` | 78.60 | 80.15 | 88.27 | 60.52 |
+| Roboflow BoT-SORT | 79.47 | 76.55 | 88.22 | 58.79 |
+| tracky `tracktrack` | 78.66 | 77.22 | 87.15 | 60.84 |
+| Roboflow C-BIoU | 78.98 | 78.57 | 87.55 | 57.55 |
+| tracky `cbiou` | 78.74 | 78.88 | 86.27 | 54.03 |
+| tracky `botsort` | 79.96 | 76.43 | 88.11 | 58.57 |
+| tracky `bytetrack` | 78.64 | 76.41 | 88.03 | 58.42 |
+| tracky `ocsort` | 77.94 | 78.60 | 86.65 | 58.34 |
+| BoxMOT OC-SORT | 77.91 | 75.71 | 87.06 | 57.11 |
+| supervision ByteTrack | 77.13 | 75.20 | 87.67 | 54.45 |
+| Roboflow OC-SORT | 77.73 | 75.30 | 86.60 | 57.71 |
+| BoxMOT BoT-SORT | 78.68 | 75.29 | 88.55 | 57.70 |
+| tracky `deepocsort` | 77.70 | 78.52 | 85.66 | 57.13 |
+| BoxMOT Deep OC-SORT | 77.64 | 75.67 | 87.31 | 55.02 |
+| BoxMOT HybridSORT | 68.22 | **86.17** | 77.44 | **62.32** |
+| Roboflow ByteTrack | 73.30 | 78.70 | 81.75 | 57.98 |
+| BoxMOT OccluBoost | 80.09 | 72.10 | **88.69** | 56.58 |
+| tracky `boosttrack` | 76.23 | 76.61 | 83.04 | 55.11 |
+| BoxMOT BoostTrack | 78.24 | 73.63 | 88.41 | 53.62 |
+| BoxMOT SFSORT | 69.06 | 72.84 | 79.92 | 45.36 |
+| BoxMOT ByteTrack | 79.17 | 76.91 | 87.94 | 56.17 |
+| Roboflow SORT | 63.56 | 74.19 | 81.90 | 48.10 |
+| tracky `sort` | 67.69 | 69.55 | 77.06 | 42.74 |
+| tracky `sfsort` | 76.98 | 74.15 | 25.72 | 54.44 |
 
 ### ID switches (lower is better)
 
 | Tracker | MOT17 | SportsMOT | MOT20 | DanceTrack |
 |---|---:|---:|---:|---:|
-| tracky `tracky` | **220** | **520** | **831** | 1,785 |
-| tracky `hybridsort` | 227 | 775 | 854 | 1,860 |
-| Roboflow BoT-SORT | 297 | 1,131 | 954 | 2,126 |
-| Roboflow C-BIoU | 269 | 772 | 1,122 | 2,383 |
-| tracky `tracktrack` | 225 | 1,352 | 904 | **1,673** |
-| tracky `ocsort` | 345 | 931 | 1,189 | 2,229 |
-| tracky `botsort` | 266 | 1,560 | 888 | 2,074 |
-| tracky `bytetrack` | 296 | 1,568 | 976 | 2,149 |
-| BoxMOT BoT-SORT | 261 | 960 | 972 | 2,104 |
-| BoxMOT OC-SORT | 254 | 1,172 | 1,019 | 2,463 |
-| Roboflow OC-SORT | 262 | 1,139 | 1,064 | 2,433 |
-| tracky `deepocsort` | 361 | 936 | 1,387 | 2,373 |
-| BoxMOT Deep OC-SORT | 306 | 1,197 | 1,195 | 2,832 |
-| supervision ByteTrack | 499 | 1,383 | 1,589 | 3,175 |
-| BoxMOT OccluBoost | 304 | 1,727 | 975 | 2,317 |
-| tracky `cbiou` | 383 | 760 | 1,624 | 3,392 |
-| BoxMOT BoostTrack | 243 | 1,172 | 926 | 2,100 |
-| BoxMOT HybridSORT | 693 | 709 | 2,209 | 3,459 |
-| tracky `sfsort` | 297 | 2,430 | 986 | 3,126 |
-| BoxMOT ByteTrack | 285 | 964 | 1,048 | 2,368 |
-| Roboflow ByteTrack | 483 | 827 | 2,161 | 3,026 |
-| BoxMOT SFSORT | 567 | 1,546 | 2,123 | 3,625 |
-| tracky `boosttrack` | 570 | 1,236 | 2,485 | 4,249 |
-| tracky `sort` | 779 | 2,231 | 3,590 | 4,050 |
-| Roboflow SORT | 1,046 | 1,236 | 3,200 | 4,703 |
+| tracky `tracky` | **172** | **507** | 603 | **1,235** |
+| tracky `hybridsort` | 203 | 747 | 637 | 1,272 |
+| Roboflow BoT-SORT | 199 | 1,105 | 659 | 1,452 |
+| tracky `tracktrack` | 181 | 1,301 | 685 | 1,255 |
+| Roboflow C-BIoU | 192 | 711 | 750 | 1,535 |
+| tracky `cbiou` | 285 | 621 | 992 | 1,976 |
+| tracky `botsort` | 244 | 1,497 | 639 | 1,427 |
+| tracky `bytetrack` | 265 | 1,501 | 673 | 1,451 |
+| tracky `ocsort` | 269 | 933 | 790 | 1,545 |
+| BoxMOT OC-SORT | 228 | 1,094 | 626 | 1,470 |
+| supervision ByteTrack | 430 | 1,306 | 994 | 2,053 |
+| Roboflow OC-SORT | 224 | 1,067 | 679 | 1,430 |
+| BoxMOT BoT-SORT | 193 | 938 | 658 | 1,438 |
+| tracky `deepocsort` | 268 | 932 | 892 | 1,627 |
+| BoxMOT Deep OC-SORT | 258 | 1,079 | 737 | 1,611 |
+| BoxMOT HybridSORT | 529 | 577 | 1,442 | 2,015 |
+| Roboflow ByteTrack | 411 | 719 | 1,594 | 1,839 |
+| BoxMOT OccluBoost | 202 | 1,583 | 657 | 1,489 |
+| tracky `boosttrack` | 391 | 1,065 | 1,415 | 2,263 |
+| BoxMOT BoostTrack | 205 | 1,133 | 583 | 1,515 |
+| BoxMOT SFSORT | 502 | 1,426 | 1,627 | 2,629 |
+| BoxMOT ByteTrack | 197 | 920 | 725 | 1,696 |
+| Roboflow SORT | 938 | 1,025 | 2,085 | 2,708 |
+| tracky `sort` | 700 | 2,145 | 3,002 | 3,108 |
+| tracky `sfsort` | 207 | 2,215 | **318** | 1,935 |
 
 ### Median time per frame in µs (lower is better)
 
 | Tracker | MOT17 | SportsMOT | MOT20 | DanceTrack |
 |---|---:|---:|---:|---:|
-| tracky `tracky` | 3.8 | 3.0 | 25.3 | 2.2 |
-| tracky `hybridsort` | 4.0 | 3.2 | 29.5 | 2.4 |
-| Roboflow BoT-SORT | 374.2 | 291.3 | 3,765.1 | 226.4 |
-| Roboflow C-BIoU | 375.5 | 289.3 | 3,745.4 | 225.8 |
-| tracky `tracktrack` | 3.3 | 2.6 | 23.1 | 2.0 |
-| tracky `ocsort` | 3.4 | 3.0 | 24.8 | 2.2 |
-| tracky `botsort` | 3.2 | 2.5 | 23.0 | 2.0 |
-| tracky `bytetrack` | 3.1 | **2.5** | 21.7 | 2.0 |
-| BoxMOT BoT-SORT | 505.8 | 366.3 | 3,042.6 | 345.5 |
-| BoxMOT OC-SORT | 746.0 | 509.9 | 6,052.9 | 460.8 |
-| Roboflow OC-SORT | 334.6 | 240.9 | 3,157.8 | 206.2 |
-| tracky `deepocsort` | 9.5 | 7.4 | 296.3 | 5.2 |
-| BoxMOT Deep OC-SORT | 835.2 | 547.9 | 6,851.8 | 503.0 |
-| supervision ByteTrack | 518.1 | 388.0 | 4,997.5 | 354.0 |
-| BoxMOT OccluBoost | 941.0 | 682.6 | 8,115.5 | 592.5 |
-| tracky `cbiou` | 3.1 | 2.5 | 25.8 | 2.0 |
-| BoxMOT BoostTrack | 789.5 | 592.1 | 6,639.3 | 541.0 |
-| BoxMOT HybridSORT | 1,309.8 | 866.8 | 13,425.4 | 783.6 |
-| tracky `sfsort` | 3.1 | 2.6 | 22.8 | 2.1 |
-| BoxMOT ByteTrack | 545.5 | 358.5 | 3,401.1 | 353.2 |
-| Roboflow ByteTrack | 245.4 | 150.8 | 1,769.4 | 156.6 |
-| BoxMOT SFSORT | 186.2 | 151.7 | 945.5 | 143.4 |
-| tracky `boosttrack` | 4.0 | 2.9 | 34.5 | 2.5 |
-| tracky `sort` | **2.8** | 2.5 | **19.1** | **1.9** |
-| Roboflow SORT | 312.1 | 147.8 | 2,099.5 | 144.4 |
+| tracky `tracky` | 2.9 | 2.6 | 19.0 | 2.1 |
+| tracky `hybridsort` | 3.1 | 2.8 | 21.8 | 2.2 |
+| Roboflow BoT-SORT | 333.6 | 287.0 | 3,583.5 | 212.8 |
+| tracky `tracktrack` | 2.5 | 2.2 | 16.9 | 1.9 |
+| Roboflow C-BIoU | 338.2 | 284.7 | 3,573.0 | 212.2 |
+| tracky `cbiou` | 2.4 | **2.2** | 19.3 | 1.8 |
+| tracky `botsort` | 2.4 | 2.2 | 17.2 | 1.9 |
+| tracky `bytetrack` | 2.5 | **2.2** | 16.2 | **1.8** |
+| tracky `ocsort` | 2.7 | 2.6 | 18.5 | 2.1 |
+| BoxMOT OC-SORT | 623.7 | 495.7 | 5,214.1 | 431.2 |
+| supervision ByteTrack | 442.6 | 340.7 | 4,230.3 | 281.7 |
+| Roboflow OC-SORT | 276.5 | 237.1 | 2,655.3 | 172.5 |
+| BoxMOT BoT-SORT | 441.4 | 354.3 | 2,622.2 | 323.4 |
+| tracky `deepocsort` | 7.3 | 6.2 | 213.2 | 4.7 |
+| BoxMOT Deep OC-SORT | 703.3 | 529.6 | 5,750.3 | 460.5 |
+| BoxMOT HybridSORT | 1,075.1 | 820.1 | 11,492.0 | 695.6 |
+| Roboflow ByteTrack | 206.0 | 139.0 | 1,491.9 | 114.9 |
+| BoxMOT OccluBoost | 765.7 | 664.6 | 6,881.4 | 551.9 |
+| tracky `boosttrack` | 2.9 | 2.5 | 23.7 | 2.2 |
+| BoxMOT BoostTrack | 659.1 | 562.1 | 5,465.5 | 493.1 |
+| BoxMOT SFSORT | 159.1 | 148.3 | 812.2 | 140.9 |
+| BoxMOT ByteTrack | 472.9 | 343.7 | 2,916.3 | 320.1 |
+| Roboflow SORT | 217.7 | 137.3 | 1,579.4 | 114.1 |
+| tracky `sort` | **2.2** | **2.2** | 14.7 | 1.8 |
+| tracky `sfsort` | 2.2 | 2.3 | **7.5** | 1.9 |
 
 
 ## How certain the differences are
@@ -174,30 +174,46 @@ highest HOTA on each dataset:
 
 | Dataset | Compared with | Difference in HOTA | Likely range | Videos where tracky scores higher |
 |---|---|---:|---:|---:|
-| MOT17 | BoxMOT OccluBoost | +0.17 | −0.74 to +2.33 | 6 of 7 |
-| SportsMOT | BoxMOT HybridSORT | +0.42 | −1.86 to +2.66 | 26 of 45 |
-| MOT20 | Roboflow BoT-SORT | +0.18 | +0.07 to +0.42 | 4 of 4 |
-| DanceTrack | BoxMOT HybridSORT | +1.67 | −1.21 to +4.39 | 16 of 25 |
+| MOT17 | BoxMOT OccluBoost | +0.10 | −1.06 to +2.20 | 4 of 7 |
+| SportsMOT | BoxMOT HybridSORT | −0.88 | −2.65 to +1.04 | 18 of 45 |
+| MOT20 | BoxMOT BoT-SORT | −0.24 | −0.80 to −0.06 | 0 of 4 |
+| DanceTrack | BoxMOT HybridSORT | +1.88 | +0.20 to +3.35 | 16 of 25 |
 
 The likely range is a 95% interval from a paired bootstrap: we drew a random set of videos, with
-repeats, 10,000 times and recalculated the difference for each set. On MOT17, SportsMOT and DanceTrack
-the range includes 0, so these results do not show which tracker is more accurate. On MOT20 the
-range is above 0, but it rests on only four videos.
+repeats, 10,000 times and recalculated the difference for each set. If the range includes 0, the
+result does not show which tracker is more accurate.
+
+- On DanceTrack, tracky is ahead of the best tracker from another package, and the range is above 0.
+- On MOT20, BoxMOT BoT-SORT is more accurate, by a small margin. It scores higher on all four videos,
+  and BoxMOT OccluBoost also has a higher score than tracky.
+- On MOT17 and SportsMOT the range includes 0. BoxMOT HybridSORT has the higher score on SportsMOT.
+
+tracky's own `sfsort` preset does badly on MOT20 (29.55 HOTA). Following its paper, it raises the score
+that a detection needs to start a track as the number of objects grows. In MOT20's crowds that limit is
+above most of this detector's scores, so the preset misses most people.
 
 ## Method
 
 - The boxes come from YOLOX-X at 800 x 1440, with a minimum score of 0.01 and non-maximum
   suppression at 0.7. Boxes are
   cut off at the image edge, except on MOT17, where the labels continue past it.
-- The scores come from TrackEval commit `12c8791`. `tracky.eval` agrees with it to within 0.006 points
+- The scores come from TrackEval commit `12c8791`. `tracky.eval` agrees with it to within 0.005 points
   on every tracker and dataset. TrackEval reads boxes rounded to two decimals.
 - We measured times on one thread of an Apple M5, plugged in. The first 30 frames of each video are not
-  timed. Each number is the middle of three runs; tracky's own time varied by up to 48% between
-  them on MOT17, where a frame takes 3 to 5 µs.
+  timed. Each number is the middle of three runs; tracky's own time varied by up to 14% between
+  them. We repeated the three MOT17 runs, because the first ones started while the computer was busy
+  and differed by up to 52%.
+- The detector gets images normalized with ImageNet's mean and standard deviation, as in its training.
 - tracky `deepocsort` needs appearance vectors. We gave it constant ones, so appearance has no effect.
 - [`benchmarks/results.json`](benchmarks/results.json) has every number, with versions.
 
-## Correction to earlier MOT17 results
+## Corrections to earlier results
+
+On 2027-01-01 we fixed the input of the detector and ran everything again. Until then the script did
+not normalize the images as in the detector's training, and it used a wrong constant in the network's
+normalization layers. Every tracker got the same boxes, but they were less accurate than they should
+have been. With the fix, most scores rose, and tracky lost first place on SportsMOT and MOT20. We also
+now score MOT20 with TrackEval's MOT20 rules.
 
 Until 2026-12-31 our documents gave tracky 61.45 HOTA and BoxMOT OccluBoost 62.01 on MOT17 with these
 boxes. Every tracker's score was too low: our detector script cut boxes off at the image

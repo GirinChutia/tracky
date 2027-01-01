@@ -113,7 +113,7 @@ more accurate on your video, so compare them on that video.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular tracker in mind | `tracky` | Five stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, an enlarged-box rescue stage and a camera-gated border re-entry stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Measurement noise scales with detection score, and lost boxes stop resizing. Its S2 layout was #1 on MOT20, DanceTrack and SportsMOT and #2 on MOT17 in our boxes benchmark ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. We tuned the settings on the same benchmark data, so expect smaller margins on other videos; pass `image_size` to enable border re-entry |
+| You have no particular tracker in mind | `tracky` | Five stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, an enlarged-box rescue stage and a camera-gated border re-entry stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Measurement noise scales with detection score, and lost boxes stop resizing. In our [benchmark](benchmark.md) it is first on MOT17 and DanceTrack, second on SportsMOT and third on MOT20 | Ours, not a published method. We tuned the settings on the same benchmark data, so expect smaller margins on other videos; pass `image_size` to enable border re-entry |
 | Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More ID switches in crowds |
 | You want a published method | `bytetrack` | Weak detections can keep a track going | Adjust its two score levels for your detector |
 | You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new ID |
@@ -256,14 +256,11 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
 
 #### Limits
 
-- The S2 layout and its values were chosen on the MOT17, MOT20, DanceTrack and SportsMOT
-  boxes splits, so the margins are optimistic. In the diagnosis report S2 scored HOTA 61.45
-  on MOT17 (#2), 71.53 on MOT20 (#1), 56.45 on DanceTrack (#1) and 80.93 on SportsMOT
-  (#1) with the same settings on every dataset. In a paired bootstrap over
-  sequences, only the lead on MOT20 was clearly above zero.
-- The MOT17 score is too low, because boxes were cut off at the image edge. With that corrected
-  every tracker scores higher and S2 is first; see [Detailed benchmark results](benchmark.md#correction-to-earlier-mot17-results).
-  On public detections the preset scored 54.61 on SDP and 48.62
+- We chose the S2 layout and its values on the MOT17, MOT20, DanceTrack and SportsMOT
+  videos that we also use as a benchmark, so expect smaller margins on other videos. In the
+  [current benchmark](benchmark.md) the preset has the highest HOTA on MOT17 and DanceTrack, is
+  second on SportsMOT and third on MOT20.
+- On public detections the preset scored 54.61 on SDP and 48.62
   on FRCNN, close to `tracktrack`, though those videos overlap the MOT17 half-val split.
 - `confirm_hits=2` reports a new object one frame later than `confirm_hits=1`, and lost
   tracks are not faded by default (`fade_s=0`). Fading remains available as an option.

@@ -37,25 +37,25 @@
 <text x="48.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1f2328">← faster</text>
 <text x="408.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="end" fill="#1f2328">slower →</text>
 <text x="228.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e">Time per video frame</text>
-<path d="M238.1,225.9 H259.4 V190.0 H263.4 V188.1 H263.5 V186.9 H274.4 V185.8 H290.6 V184.1 H297.0 V173.3" fill="none" stroke="#59636e" stroke-width="1.8"/>
-<circle cx="288.5" cy="187.5" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="292.6" cy="191.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="277.1" cy="193.9" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="275.3,196.7 280.7,206.4 269.9,206.4" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="243.7" y="237.3" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="309.0" cy="245.2" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="252.4" y="305.4" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="297.0" cy="173.3" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="290.6" cy="184.1" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="274.4" cy="185.8" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="259.1" y="182.5" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="259.0" y="183.7" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="255.0" y="185.6" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="238.1" cy="225.9" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="96.1,163.1 104.6,171.6 96.1,180.1 87.6,171.6" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
-<text x="96.1" y="156.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 66.16</text>
-<text x="297.0" y="161.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT OccluBoost <tspan font-weight="700">65.99</tspan></text>
-<text x="229.1" y="229.9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">BoxMOT SFSORT</text>
+<path d="M232.3,206.6 H241.7 V201.4 H252.4 V171.5 H259.2 V153.9 H289.5 V153.1" fill="none" stroke="#59636e" stroke-width="1.8"/>
+<circle cx="271.9" cy="156.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="255.3" y="153.8" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="269.4" cy="158.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="284.0" cy="165.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="269.5,162.1 274.9,171.8 264.1,171.8" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="282.0" cy="168.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="286.4" cy="170.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="301.8" cy="222.1" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="239.3" y="249.4" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="289.5" cy="153.1" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="254.8" y="149.5" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="248.0" y="167.1" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="237.3" y="197.0" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="232.3" cy="206.6" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="86.4,143.7 94.9,152.2 86.4,160.7 77.9,152.2" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
+<text x="86.4" y="137.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 68.15</text>
+<text x="289.5" y="141.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT OccluBoost <tspan font-weight="700">68.05</tspan></text>
+<text x="223.3" y="210.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">BoxMOT SFSORT</text>
 <text x="13.0" y="232.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e" transform="rotate(-90 13 232.0)">Accuracy (HOTA, %) → better</text>
 <text x="466.0" y="122.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#1f2328">SportsMOT<tspan font-weight="400" fill="#59636e">  val, 45 videos</tspan></text>
 <line x1="466.0" y1="330.0" x2="826.0" y2="330.0" stroke="#e4e8ec" stroke-width="1"/>
@@ -82,36 +82,36 @@
 <text x="466.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1f2328">← faster</text>
 <text x="826.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="end" fill="#1f2328">slower →</text>
 <text x="646.0" y="370.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e">Time per video frame</text>
-<path d="M647.7,247.1 H648.4 V213.1 H672.1 V202.7 H712.0 V178.0" fill="none" stroke="#59636e" stroke-width="1.8"/>
-<rect x="667.9" y="212.6" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="682.7,214.1 688.1,223.9 677.3,223.9" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="661.0" y="223.2" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="695.3" cy="228.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="692.7" cy="230.5" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="648.6" cy="237.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="680.6" cy="257.9" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="698.1" cy="268.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="703.3" cy="288.0" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="679.9" cy="302.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="712.0" cy="178.0" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="667.7" y="198.3" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="644.0" y="208.7" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="643.3" y="242.7" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="505.4,165.4 513.9,173.9 505.4,182.4 496.9,173.9" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
-<text x="505.4" y="158.9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 80.93</text>
-<text x="712.0" y="166.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT HybridSORT <tspan font-weight="700">80.51</tspan></text>
-<text x="638.7" y="251.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">Roboflow SORT</text>
+<path d="M645.0,224.6 H645.4 V194.3 H710.0 V157.2" fill="none" stroke="#59636e" stroke-width="1.8"/>
+<rect x="667.1" y="192.3" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="667.4" y="205.7" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="694.1" cy="217.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="691.6" cy="217.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="660.4" y="215.4" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="678.0,216.8 683.4,226.5 672.6,226.5" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="647.8" cy="224.9" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="679.4" cy="248.8" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="696.2" cy="259.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="702.3" cy="274.2" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="678.3" cy="301.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="710.0" cy="157.2" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="641.0" y="189.9" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="640.6" y="220.2" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="500.5,157.4 509.0,165.9 500.5,174.4 492.0,165.9" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
+<text x="500.5" y="150.9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 81.75</text>
+<text x="710.0" y="145.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT HybridSORT <tspan font-weight="700">82.63</tspan></text>
+<text x="636.0" y="228.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">Roboflow SORT</text>
 <text x="48.0" y="406.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#1f2328">MOT20<tspan font-weight="400" fill="#59636e">  ablation, 4 videos</tspan></text>
 <line x1="48.0" y1="614.0" x2="408.0" y2="614.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="40.0" y="618.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">55</text>
+<text x="40.0" y="618.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">60</text>
 <line x1="48.0" y1="565.0" x2="408.0" y2="565.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="40.0" y="569.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">60</text>
+<text x="40.0" y="569.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">65</text>
 <line x1="48.0" y1="516.0" x2="408.0" y2="516.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="40.0" y="520.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">65</text>
+<text x="40.0" y="520.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">70</text>
 <line x1="48.0" y1="467.0" x2="408.0" y2="467.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="40.0" y="471.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">70</text>
+<text x="40.0" y="471.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">75</text>
 <line x1="48.0" y1="418.0" x2="408.0" y2="418.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="40.0" y="422.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">75</text>
+<text x="40.0" y="422.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">80</text>
 <line x1="48.0" y1="614.0" x2="408.0" y2="614.0" stroke="#59636e" stroke-width="1"/>
 <line x1="48.0" y1="614.0" x2="48.0" y2="619.0" stroke="#59636e" stroke-width="1"/>
 <text x="48.0" y="633.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">1 µs</text>
@@ -126,37 +126,37 @@
 <text x="48.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1f2328">← faster</text>
 <text x="408.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="end" fill="#1f2328">slower →</text>
 <text x="228.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e">Time per video frame</text>
-<path d="M297.1,497.2 H339.6 V455.1 H347.4 V453.7" fill="none" stroke="#59636e" stroke-width="1.8"/>
-<circle cx="375.3" cy="455.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="368.0" cy="457.0" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="357.7,461.1 363.1,470.8 352.3,470.8" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="342.8" y="462.7" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="364.6" cy="468.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="343.7" cy="468.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="369.1" cy="470.5" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="336.6" y="466.3" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="315.5" y="526.9" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="321.7" y="539.4" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="393.6" cy="545.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="343.0" y="449.3" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="339.6" cy="455.1" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="297.1" cy="497.2" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="165.5,443.4 174.0,451.9 165.5,460.4 157.0,451.9" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
-<text x="165.5" y="436.9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 71.54</text>
-<text x="330.0" y="441.7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">Roboflow BoT-SORT <tspan font-weight="700">71.35</tspan></text>
-<text x="288.1" y="501.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">BoxMOT SFSORT</text>
+<path d="M291.6,524.6 H315.8 V523.2 H334.2 V476.5" fill="none" stroke="#59636e" stroke-width="1.8"/>
+<circle cx="369.3" cy="477.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="341.2" y="474.7" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="351.6,474.4 357.0,484.1 346.2,484.1" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="360.9" cy="482.2" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="341.1" y="481.1" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="338.1" cy="488.8" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="362.8" cy="488.8" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="359.2" cy="493.1" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="330.3" y="491.5" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="309.3" y="527.5" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="387.9" cy="544.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="334.2" cy="476.5" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="311.4" y="518.8" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="291.6" cy="524.6" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="155.1,470.3 163.6,478.8 155.1,487.3 146.6,478.8" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
+<text x="155.1" y="463.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 73.79</text>
+<text x="330.0" y="464.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT BoT-SORT <tspan font-weight="700">74.03</tspan></text>
+<text x="282.6" y="528.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">BoxMOT SFSORT</text>
 <text x="13.0" y="516.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e" transform="rotate(-90 13 516.0)">Accuracy (HOTA, %) → better</text>
 <text x="466.0" y="406.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#1f2328">DanceTrack<tspan font-weight="400" fill="#59636e">  val, 25 videos</tspan></text>
 <line x1="466.0" y1="614.0" x2="826.0" y2="614.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="458.0" y="618.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">40</text>
+<text x="458.0" y="618.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">45</text>
 <line x1="466.0" y1="565.0" x2="826.0" y2="565.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="458.0" y="569.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">45</text>
+<text x="458.0" y="569.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">50</text>
 <line x1="466.0" y1="516.0" x2="826.0" y2="516.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="458.0" y="520.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">50</text>
+<text x="458.0" y="520.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">55</text>
 <line x1="466.0" y1="467.0" x2="826.0" y2="467.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="458.0" y="471.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">55</text>
+<text x="458.0" y="471.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">60</text>
 <line x1="466.0" y1="418.0" x2="826.0" y2="418.0" stroke="#e4e8ec" stroke-width="1"/>
-<text x="458.0" y="422.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">60</text>
+<text x="458.0" y="422.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">65</text>
 <line x1="466.0" y1="614.0" x2="826.0" y2="614.0" stroke="#59636e" stroke-width="1"/>
 <line x1="466.0" y1="614.0" x2="466.0" y2="619.0" stroke="#59636e" stroke-width="1"/>
 <text x="466.0" y="633.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#59636e">1 µs</text>
@@ -171,23 +171,23 @@
 <text x="466.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1f2328">← faster</text>
 <text x="826.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="end" fill="#1f2328">slower →</text>
 <text x="646.0" y="654.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#59636e">Time per video frame</text>
-<path d="M646.5,560.6 H649.7 V532.5 H659.7 V503.7 H663.0 V479.0 H663.2 V470.3 H708.3 V469.2" fill="none" stroke="#59636e" stroke-width="1.8"/>
-<circle cx="678.5" cy="474.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="698.1" cy="497.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="689.0" cy="503.0" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="694.8" cy="510.2" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="692.2" cy="520.7" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="679.4,520.3 684.8,530.1 674.0,530.1" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="679.3" cy="551.5" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="642.4" y="591.7" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="708.3" cy="469.2" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="658.8" y="465.9" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="658.6" y="474.6" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="655.3" y="499.3" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<rect x="645.3" y="528.1" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="646.5" cy="560.6" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
-<polygon points="494.8,444.3 503.3,452.8 494.8,461.3 486.3,452.8" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
-<text x="494.8" y="437.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 56.45</text>
-<text x="708.3" y="457.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT HybridSORT <tspan font-weight="700">54.78</tspan></text>
-<text x="637.5" y="564.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">BoxMOT SFSORT</text>
+<path d="M638.2,537.5 H638.5 V494.6 H660.9 V485.9 H704.0 V470.7" fill="none" stroke="#59636e" stroke-width="1.8"/>
+<rect x="648.9" y="492.3" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="656.4" y="495.1" width="8.8" height="8.8" fill="#2563eb" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="686.6" cy="500.3" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="676.1" cy="500.6" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="671.1,506.9 676.5,516.6 665.7,516.6" fill="#a21caf" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="689.0" cy="515.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="695.6" cy="517.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="691.5" cy="535.9" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="645.9" cy="553.4" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="675.7" cy="567.5" r="4.8" fill="#c2410c" fill-opacity="0.5" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="704.0" cy="470.7" r="4.8" fill="#c2410c" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="656.5" y="481.5" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="634.1" y="490.2" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<rect x="633.8" y="533.1" width="8.8" height="8.8" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="492.7,443.8 501.2,452.3 492.7,460.8 484.2,452.3" fill="#0d9488" stroke="#ffffff" stroke-width="1.5"/>
+<text x="492.7" y="437.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#1f2328">tracky 61.50</text>
+<text x="704.0" y="458.7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1f2328">BoxMOT HybridSORT <tspan font-weight="700">59.62</tspan></text>
+<text x="629.2" y="541.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="end" fill="#59636e">Roboflow SORT</text>
 </svg>

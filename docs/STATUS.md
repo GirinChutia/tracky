@@ -10,9 +10,9 @@ Work paused on 2026-12-30. This page lists what is done, what we learned and wha
 **Summary:** tracky has eleven trackers for upright and rotated boxes, camera motion,
 appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
 HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
-shared YOLOX-X detections without camera motion, the `tracky` preset has the highest HOTA among 25
-trackers (11 tracky presets and 14 from three other packages) on MOT17 (66.16), SportsMOT
-(80.93), MOT20 (71.54) and DanceTrack (56.45). The leads are small. The settings were
+shared YOLOX-X detections without camera motion, we compared 25 trackers (11 tracky
+presets and 14 from three other packages) by HOTA. The `tracky` preset is first on MOT17 (68.15) and
+DanceTrack (61.50), second on SportsMOT (81.75) and third on MOT20 (73.79). The settings were
 chosen on the same datasets. Nothing is published on PyPI yet.
 
 ## Done
@@ -193,24 +193,10 @@ datasets, so confirmation on unseen videos is still needed.
 6. [ ] Repeat the speed comparison on Linux (done plugged in on the M5)
 7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
 8. [x] Benchmark on MOT17, SportsMOT, MOT20 and DanceTrack with YOLOX-X detections (still to do: unseen videos, other kinds of objects)
-9. [ ] **Fix the detector input, then rerun the whole benchmark.** Do this before making the
-   repository public. It affects every package, because all of them read the same saved boxes.
-   - `benchmarks/detect.py` does not apply the ImageNet mean and standard deviation. On 23 to 77
-     labelled frames per dataset, adding them raised detection AP50 on all four: MOT17 88.19 to
-     89.54, MOT20 93.77 to 94.95, SportsMOT 99.47 to 99.93, DanceTrack 94.24 to 96.35.
-   - `benchmarks/yolox.py` uses a batch normalization `eps` of 1e-5. The official value is
-     believed to be 1e-3; confirm it first, because the test results were mixed.
-   - Score MOT20 with TrackEval's MOT20 rules (`BENCHMARK`, and class 6 as a distractor in
-     `benchmarks/compare.py`). In a test the top 12 trackers rose by 0.02 to 0.04 HOTA.
-   - Then regenerate the boxes, rerun all packages on all four datasets on an idle Mac on mains
-     power, and update the README, `docs/benchmark.md`, `docs/accuracy.md` and this page,
-     whatever the ranking turns out to be.
-10. [ ] Smaller benchmark script fixes: retry a download that drops partway; reject an oversized
-    partial file and add checksums for the video archives; do not treat a failed
-    `setup_envs.sh` as finished; handle a tracker missing from one session in `publish.py`; read
-    `seqlength` in `compare.py`; handle equal times in `frontier()`; publish whether the checkout
-    had uncommitted changes; test the detector, download and scoring scripts.
-
+9. [x] Fix the detector input, score MOT20 with its own rules, and rerun the whole benchmark
+   (2027-01-01); see [Corrections](benchmark.md#corrections-to-earlier-results)
+10. [x] Make the benchmark scripts handle dropped downloads, failed setups, missing trackers and equal
+    times, and test them
 11. [ ] Publish 0.1 on PyPI and make the repository public, after the benchmark rerun (item 9)
 12. [x] Detector adapters: `tracker.update_from(result)` for Ultralytics, supervision, torchvision
     and Hugging Face results, without new required dependencies
@@ -224,6 +210,8 @@ datasets, so confirmation on unseen videos is still needed.
 18. [ ] Presets by use case (traffic, sports, drone), each tested on real data first
 19. [ ] GStreamer element in Python for 1.24 and newer, as an optional extra. A prototype gave the same
     IDs as calling tracky directly on one MOT17 video. A Rust plugin only if people ask for it
+20. [ ] `sfsort` in crowds: its limit for new tracks can rise above the detector's scores, so it starts few
+    tracks (29.55 HOTA on MOT20). Decide on a cap without choosing it on MOT20
 
 ### Benchmark & publication protocol (agreed)
 
