@@ -339,6 +339,26 @@ def test_tuning_uses_cache_image_size() -> None:
     assert result.best.params == {"scores.strong": 0.5}
 
 
+def test_int_range_sampling_does_not_materialise_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(self: IntRange) -> tuple[int, ...]:
+        raise AssertionError("IntRange.values must not be called for random sampling")
+
+    monkeypatch.setattr(IntRange, "values", fail)
+    cache = make_cache(frames=4, gap=None, extra_fp=False)
+    result = tune(
+        base_config(),
+        cache,
+        {"lifecycle.confirm_hits": IntRange(1, 3)},
+        trials=4,
+        seed=42,
+    )
+    rng = np.random.default_rng(42)
+    expected = [1 + int(rng.integers(0, 3)) for _ in range(4)]
+    assert [trial.params["lifecycle.confirm_hits"] for trial in result.trials] == expected
+
+
 def test_per_class_tuning_by_dotted_path() -> None:
     cache = make_cache(class_id=2)
     base = Config(

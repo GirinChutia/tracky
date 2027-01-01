@@ -562,8 +562,8 @@ def _random_value(spec: Choice | FloatRange | IntRange, rng: np.random.Generator
             value = float(rng.uniform(spec.low, spec.high))
         return min(max(value, spec.low), spec.high)
     if isinstance(spec, IntRange):
-        values = spec.values()
-        return values[int(rng.integers(0, len(values)))]
+        span = (spec.high - spec.low) // spec.step + 1
+        return spec.low + int(rng.integers(0, span)) * spec.step
     values = tuple(spec.values)
     return values[int(rng.integers(0, len(values)))]
 
