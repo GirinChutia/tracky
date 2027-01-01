@@ -235,6 +235,53 @@ def test_native_refusal_is_a_config_error_and_keeps_state_bytes() -> None:
     assert history.to_state() == history_before
 
 
+def test_shrinking_max_tracks_keeps_state_and_rolls_back_embedder_failure() -> None:
+    config = presets.botsort(appearance=True, max_unseen_s=0, confirm_hits=1)
+    tracker = Tracker(
+        dataclasses.replace(
+            config,
+            lifecycle=dataclasses.replace(config.lifecycle, max_tracks=2),
+        ),
+        fps=30,
+    )
+    rows = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
+    first = tracker.update(rows, embeddings=np.array([[1, 0], [0, 1]], dtype=np.float32))
+    assert first.ids.tolist() == [1, 2]
+    second = tracker.update(rows[:1], embeddings=np.array([[1, 0]], dtype=np.float32))
+    assert second.ids.tolist() == [1]
+    tracker.reconfigure(
+        dataclasses.replace(
+            tracker.config,
+            lifecycle=dataclasses.replace(tracker.config.lifecycle, max_tracks=1),
+        )
+    )
+    restored = Tracker.from_state(tracker.to_state())
+
+    for frame in range(5):
+        moving = dets([2.0 * frame, 0, 10.0 + 2.0 * frame, 10, 0.9, 0])
+        values = np.array([[0.8, 0.6]], dtype=np.float32)
+        left = tracker.update(moving, embeddings=values)
+        right = restored.update(moving, embeddings=values)
+        assert left.ids.tolist() == right.ids.tolist()
+        assert left.boxes.tobytes() == right.boxes.tobytes()
+        assert left.scores.tobytes() == right.scores.tobytes()
+        assert left.det_index.tolist() == right.det_index.tolist()
+        assert tracker.to_state() == restored.to_state()
+
+    before = tracker.to_state()
+    stats = tracker.stats
+
+    def fail(image: object, boxes: np.ndarray) -> np.ndarray:
+        raise ValueError("bad model")
+
+    with pytest.raises(ValueError, match="bad model"):
+        tracker.update(rows[1:], image=0, embedder=fail)
+    assert tracker.stats == stats
+    assert tracker.to_state() == before
+    out = tracker.update(moving, embeddings=np.array([[1, 0]], dtype=np.float32))
+    assert out.ids.tolist() == [1]
+
+
 def test_noop_and_failed_reconfigures_keep_state_bytes_identical() -> None:
     subject = Tracker("bytetrack", fps=30, invalid="drop", include=("lost",))
     for index in range(6):

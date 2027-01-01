@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use tracky_engine::{
-    AppearanceFloor, ConstantVelocity, Direction, EmbeddingInput, Engine, Error, Memory, Motion,
-    Options, ScoreLevels, Spec, Writer, dets, states,
+    AppearanceFloor, ConstantVelocity, Direction, Embedder, EmbeddingInput, Engine, Error, Memory,
+    Motion, Options, Output, Reader, ScoreLevels, Spec, Writer, dets, states,
 };
 
 fn verbose_options() -> Options {
@@ -26,6 +26,10 @@ fn embedding(values: &[f32]) -> EmbeddingInput<'_> {
         dim: values.len(),
         values,
     }
+}
+
+fn embedding_rows(dim: usize, values: &[f32]) -> EmbeddingInput<'_> {
+    EmbeddingInput { dim, values }
 }
 
 fn appearance_spec() -> Spec {
@@ -63,6 +67,55 @@ fn replay_spec(replay: bool) -> Spec {
         ..KALMAN
     });
     s
+}
+
+fn same_output(a: &Output, b: &Output) {
+    assert_eq!(a.ids, b.ids);
+    assert_eq!(a.boxes.len(), b.boxes.len());
+    for (x, y) in a.boxes.iter().zip(&b.boxes) {
+        assert_eq!(x.map(f32::to_bits), y.map(f32::to_bits));
+    }
+    assert_eq!(a.scores, b.scores);
+    assert_eq!(a.class_ids, b.class_ids);
+    assert_eq!(a.det_index, b.det_index);
+    assert_eq!(a.states, b.states);
+    assert_eq!(a.age_s, b.age_s);
+    assert_eq!(a.unseen_s, b.unseen_s);
+}
+
+fn shrunk_appearance_engine() -> (Engine, Spec, Options) {
+    let mut base = appearance_spec();
+    base.lifecycle.max_tracks = 2;
+    base.lifecycle.max_unseen_s = 0.0;
+    base.lifecycle.confirm_hits = 1;
+    let opts = verbose_options();
+    let mut engine = with_options(&base, opts);
+    let first = engine
+        .update(
+            &flat(&[at(0.0), at(100.0)]),
+            0.0,
+            None,
+            Some(embedding_rows(2, &[1.0, 0.0, 0.0, 1.0])),
+        )
+        .unwrap();
+    assert_eq!(first.ids, [1, 2]);
+    // Track 2 is lost and removed, leaving its appearance slot free.
+    let second = engine
+        .update(&flat(&[at(0.0)]), 0.1, None, Some(embedding(&[1.0, 0.0])))
+        .unwrap();
+    assert_eq!(second.ids, [1]);
+    let mut smaller = base.clone();
+    smaller.lifecycle.max_tracks = 1;
+    engine.reconfigure(&smaller, opts).unwrap();
+    (engine, smaller, opts)
+}
+
+struct FailingEmbedder;
+
+impl Embedder for FailingEmbedder {
+    fn embed(&mut self, _boxes: &[[f32; 4]], _out: &mut Vec<f32>) -> Result<usize, String> {
+        Err("bad model".to_owned())
+    }
 }
 
 fn assert_needs_new_tracker(result: Result<(), Error>, field: &str) {
@@ -300,6 +353,79 @@ fn max_tracks_resizes_and_preserves_rows() {
     assert_eq!(snapshot(&engine), before);
     let out = engine.update(&flat(&[at(200.0)]), 0.1, None, None).unwrap();
     assert_eq!(out.ids, [1, 2, 3], "next_id continues after resizing");
+}
+
+#[test]
+fn shrinking_max_tracks_compacts_appearance_and_restores_identically() {
+    let (mut original, smaller, opts) = shrunk_appearance_engine();
+    let saved = state_bytes(&original);
+    let mut restored = with_options(&smaller, opts);
+    let mut reader = Reader::new(&saved);
+    restored.restore_state(&mut reader).unwrap();
+    reader.finish().unwrap();
+    assert_eq!(state_bytes(&restored), saved);
+
+    for frame in 0..8_u32 {
+        let time = 0.2 + f64::from(frame) * 0.05;
+        let rows = flat(&[at(frame as f32), at(100.0 + frame as f32)]);
+        let values = embedding_rows(2, &[0.8, 0.6, 0.6, 0.8]);
+        let a = original.update(&rows, time, None, Some(values)).unwrap();
+        let a_bits = (
+            a.ids.clone(),
+            a.boxes
+                .iter()
+                .map(|b| b.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            a.scores.clone(),
+            a.class_ids.clone(),
+            a.det_index.clone(),
+            a.states.clone(),
+        );
+        let b = restored.update(&rows, time, None, Some(values)).unwrap();
+        let b_bits = (
+            b.ids.clone(),
+            b.boxes
+                .iter()
+                .map(|b| b.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            b.scores.clone(),
+            b.class_ids.clone(),
+            b.det_index.clone(),
+            b.states.clone(),
+        );
+        assert_eq!(a_bits, b_bits, "frame {frame}");
+        assert_eq!(snapshot(&original), snapshot(&restored), "frame {frame}");
+        assert_eq!(
+            state_bytes(&original),
+            state_bytes(&restored),
+            "state frame {frame}"
+        );
+        let again = original
+            .update(&rows, time + 0.01, None, Some(values))
+            .unwrap();
+        let again_restored = restored
+            .update(&rows, time + 0.01, None, Some(values))
+            .unwrap();
+        same_output(again, again_restored);
+    }
+}
+
+#[test]
+fn shrinking_max_tracks_keeps_embedder_failure_rollback() {
+    let (mut engine, _, _) = shrunk_appearance_engine();
+    let before = state_bytes(&engine);
+    let stats = engine.stats();
+    let result = engine.update_with_embedder(&flat(&[at(500.0)]), 0.2, None, &mut FailingEmbedder);
+    assert!(
+        matches!(&result, Err(Error::Embedder { message }) if message == "bad model"),
+        "{result:?}"
+    );
+    assert_eq!(engine.stats(), stats);
+    assert_eq!(state_bytes(&engine), before);
+    let out = engine
+        .update(&flat(&[at(1.0)]), 0.3, None, Some(embedding(&[1.0, 0.0])))
+        .unwrap();
+    assert_eq!(out.ids, [1]);
 }
 
 #[test]

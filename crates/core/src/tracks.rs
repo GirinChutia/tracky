@@ -341,6 +341,7 @@ impl Tracks {
             "capacity must fit the live tracks and be between 1 and u32::MAX, got {capacity}"
         );
         assert!(!replay || depth > 0, "a replay needs the last observation");
+        let shrunk = capacity < self.capacity;
         self.capacity = capacity;
         for c in [&mut self.cx, &mut self.cy, &mut self.w, &mut self.h] {
             for v in [
@@ -376,6 +377,11 @@ impl Tracks {
         fit_capacity(&mut self.away, capacity);
         if self.memory.dim() > 0 {
             fit_capacity(&mut self.slot, capacity);
+            if shrunk {
+                // The storage invariant is that there are no more slots than tracks that
+                // could be alive at once.
+                self.memory.compact(&mut self.slot);
+            }
         }
         fit_capacity(&mut self.keep, capacity);
         fit_capacity(&mut self.size_w, capacity);

@@ -265,6 +265,27 @@ impl Slots {
         }
     }
 
+    /// Keep only the slots used by `rows`, renumbered from 0 in row order, and
+    /// update `rows` to point at them. Every other slot is freed.
+    pub(crate) fn compact(&mut self, rows: &mut [u32]) {
+        if self.dim == 0 {
+            return;
+        }
+        let used = rows.iter().filter(|&&slot| slot != NO_SLOT).count();
+        let mut values = Vec::with_capacity(used * self.dim);
+        for slot in rows.iter_mut() {
+            if *slot == NO_SLOT {
+                continue;
+            }
+            let old = *slot as usize * self.dim;
+            let new = (values.len() / self.dim) as u32;
+            values.extend_from_slice(&self.values[old..old + self.dim]);
+            *slot = new;
+        }
+        self.values = values;
+        self.free.clear();
+    }
+
     /// The numbers of `slot`.
     #[must_use]
     pub fn row(&self, slot: u32) -> &[f32] {
