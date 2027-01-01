@@ -269,6 +269,45 @@ def test_save_cache_and_load_cache_convenience(tmp_path: Path) -> None:
     check_frames_bit_exact(cache, loaded)
 
 
+def test_writer_snapshots_reused_frame_arrays() -> None:
+    writer = CacheWriter(fps=30)
+    detections = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    camera = np.array([[1, 0, 0], [0, 1, 0]], dtype=np.float64)
+    embeddings = np.array([[1, 0]], dtype=np.float32)
+    gt_ids = np.array([1], dtype=np.int64)
+    gt_boxes = np.array([[0, 0, 10, 10]], dtype=np.float32)
+    for x in (0, 100):
+        detections[:, [0, 2]] = x, x + 10
+        camera[0, 2] = x
+        embeddings[0, 0] = x
+        gt_ids[0] = x
+        gt_boxes[:, [0, 2]] = x, x + 10
+        writer.append(
+            detections,
+            camera=camera,
+            embeddings=embeddings,
+            gt_ids=gt_ids,
+            gt_boxes=gt_boxes,
+        )
+    cache = writer.build()
+    assert [frame.detections[0, 0].item() for frame in cache] == [0.0, 100.0]
+    assert [frame.camera[0, 2].item() for frame in cache] == [0.0, 100.0]
+    assert [frame.embeddings[0, 0].item() for frame in cache] == [0.0, 100.0]
+    assert [frame.gt_ids[0].item() for frame in cache] == [0, 100]
+    assert [frame.gt_boxes[0, 0].item() for frame in cache] == [0.0, 100.0]
+
+
+def test_writer_snapshots_reused_longlong_ids() -> None:
+    writer = CacheWriter(fps=30)
+    ids = np.array([1], dtype=np.longlong)
+    boxes = np.zeros((1, 4), dtype=np.float32)
+    for value in (1, 2):
+        ids[0] = value
+        writer.append(np.zeros((1, 6), dtype=np.float32), gt_ids=ids, gt_boxes=boxes)
+    cache = writer.build()
+    assert [frame.gt_ids[0].item() for frame in cache] == [1, 2]
+
+
 def test_replay_matches_direct_update_and_feeds_evaluate(tmp_path: Path) -> None:
     cache = axis_writer().build()
     path = tmp_path / "replay.npz"

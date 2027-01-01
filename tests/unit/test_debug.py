@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Iterator
 
 import numpy as np
 import pytest
@@ -556,6 +557,18 @@ def test_switch_count_matches_evaluate_idsw() -> None:
     assert expected.idsw >= 2
     assert len(result.switches) == expected.idsw
     assert result.switches_by_reason() == {"track_removed_before_reappear": 2}
+
+
+def test_trace_snapshots_reused_frame_buffers() -> None:
+    def frames() -> Iterator[np.ndarray]:
+        row = frame([0.0, 0.0, 10.0, 10.0, 0.9, 0.0])
+        for x in (0.0, 100.0):
+            row[:, [0, 2]] = x, x + 10.0
+            yield row
+
+    result = trace("sort", frames(), fps=30, confirm_hits=1)
+    assert result.total_starts == 2
+    assert [item.frame for item in result.frames] == [0, 1]
 
 
 def test_plain_sequence_without_fps_and_input_checks() -> None:

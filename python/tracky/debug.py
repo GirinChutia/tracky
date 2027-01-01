@@ -845,23 +845,23 @@ def trace(  # noqa: PLR0912, PLR0915
     else:
         if isinstance(raw_sequence, (str, bytes)) or not isinstance(raw_sequence, Iterable):
             raise ValueError("sequence must be a SequenceCache or an iterable of detection frames")
-        items = list(raw_sequence)
+        items = [item.copy() if isinstance(item, np.ndarray) else item for item in raw_sequence]
     frame_count = len(items)
 
-    gt_frames: Sequence[Any] | None
+    gt_source: Iterable[Any] | None
     if ground_truth is None:
-        gt_frames = cache.ground_truth() if cache is not None and cache.has_gt else None
+        gt_source = cache.ground_truth() if cache is not None and cache.has_gt else None
     else:
-        gt_frames = list(ground_truth)
+        gt_source = ground_truth
     gt_ids_by_frame: list[npt.NDArray[np.int64]] | None = None
     gt_boxes_by_frame: list[npt.NDArray[np.float64]] | None = None
-    if gt_frames is not None:
-        if len(gt_frames) != frame_count:
+    if gt_source is not None:
+        gt_ids_by_frame, gt_boxes_by_frame = _normalize_frames(gt_source, "gt", geometry)
+        if len(gt_ids_by_frame) != frame_count:
             raise ValueError(
-                f"ground_truth must have one entry per frame, got {len(gt_frames)} "
+                f"ground_truth must have one entry per frame, got {len(gt_ids_by_frame)} "
                 f"for {frame_count} frames"
             )
-        gt_ids_by_frame, gt_boxes_by_frame = _normalize_frames(gt_frames, "gt", geometry)
 
     prev_snapshots: dict[int, _Snapshot] = {}
     last_boxes: dict[int, npt.NDArray[np.float64]] = {}
@@ -910,8 +910,7 @@ def trace(  # noqa: PLR0912, PLR0915
         skipped = stats_after.skipped_frames > stats_before.skipped_frames
         if skipped:
             frame_switches: list[IdSwitch] = []
-            if gt_frames is not None:
-                assert gt_ids_by_frame is not None
+            if gt_ids_by_frame is not None:
                 assert gt_boxes_by_frame is not None
                 frame_switches = _clear_switches(
                     frame=frame_index,
@@ -1010,8 +1009,7 @@ def trace(  # noqa: PLR0912, PLR0915
         pred_ids = [snap.track_id for snap in pred_entries]
         pred_boxes = [snap.box for snap in pred_entries]
         frame_switches = []
-        if gt_frames is not None:
-            assert gt_ids_by_frame is not None
+        if gt_ids_by_frame is not None:
             assert gt_boxes_by_frame is not None
             frame_switches = _clear_switches(
                 frame=frame_index,

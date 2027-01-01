@@ -154,7 +154,7 @@ def _frame_detections(
             f"got {array.shape}"
         )
     with np.errstate(over="ignore"):
-        checked = np.ascontiguousarray(array, dtype=np.float32)
+        checked = np.array(array, dtype=_FLOAT32, order="C", copy=True)
     if not np.isfinite(checked).all():
         raise ValueError(f"frame {frame}: detections must be finite")
     return checked
@@ -174,7 +174,7 @@ def _frame_camera(value: npt.ArrayLike | None, frame: int) -> npt.NDArray[np.flo
     if array.shape != (2, 3):
         raise ValueError(f"frame {frame}: camera must have shape [2, 3], got {array.shape}")
     with np.errstate(over="ignore"):
-        checked = np.ascontiguousarray(array, dtype=np.float64)
+        checked = np.array(array, dtype=_FLOAT64, order="C", copy=True)
     if not np.isfinite(checked).all():
         raise ValueError(f"frame {frame}: camera must be finite")
     return checked
@@ -208,7 +208,7 @@ def _frame_embeddings(
     if width is not None and columns != width:
         raise ValueError(f"frame {frame}: embeddings width changed from {width} to {columns}")
     with np.errstate(over="ignore"):
-        checked = np.ascontiguousarray(array, dtype=np.float32)
+        checked = np.array(array, dtype=_FLOAT32, order="C", copy=True)
     if not np.isfinite(checked).all():
         raise ValueError(f"frame {frame}: embeddings must be finite")
     return checked, columns
@@ -267,10 +267,12 @@ def _frame_gt(  # noqa: PLR0912
         if int(ids_array.min()) < low or int(ids_array.max()) > high:
             raise ValueError(f"frame {frame}: gt_ids must fit in int64")
     with np.errstate(over="ignore"):
-        boxes = np.ascontiguousarray(boxes_array, dtype=np.float32)
+        boxes = np.array(boxes_array, dtype=_FLOAT32, order="C", copy=True)
     if not np.isfinite(boxes).all():
         raise ValueError(f"frame {frame}: gt_boxes must be finite")
-    return np.ascontiguousarray(ids_array, dtype=np.int64), boxes
+    with np.errstate(over="ignore"):
+        ids = np.array(ids_array, dtype=_INT64, order="C", copy=True)
+    return ids, boxes
 
 
 class CacheWriter:

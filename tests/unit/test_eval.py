@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -543,6 +544,38 @@ def test_keyword_validation(kwargs: dict[str, Any], message: str) -> None:
     gt = [axis_frame([1], [[0, 0, 10, 10]])]
     with pytest.raises(ValueError, match=message):
         te.evaluate(gt, gt, **kwargs)
+
+
+def test_evaluate_snapshots_reused_frame_buffers() -> None:
+    def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        ids = np.array([0], dtype=np.int64)
+        box = np.empty((1, 4), dtype=np.float64)
+        for index, x in enumerate((0.0, 100.0), start=1):
+            ids[0] = index
+            box[0] = [x, 0.0, x + 10.0, 10.0]
+            yield ids, box
+
+    expected = [
+        (np.array([1], dtype=np.int64), np.array([[0.0, 0.0, 10.0, 10.0]])),
+        (np.array([2], dtype=np.int64), np.array([[100.0, 0.0, 110.0, 10.0]])),
+    ]
+    result = te.evaluate(expected, frames())
+    assert result == te.evaluate(expected, expected)
+
+
+def test_evaluate_snapshots_reused_longlong_ids() -> None:
+    def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        ids = np.array([1], dtype=np.longlong)
+        box = np.array([[0.0, 0.0, 10.0, 10.0]])
+        for value in (1, 2):
+            ids[0] = value
+            yield ids, box
+
+    expected = [
+        (np.array([1], dtype=np.int64), np.array([[0.0, 0.0, 10.0, 10.0]])),
+        (np.array([2], dtype=np.int64), np.array([[0.0, 0.0, 10.0, 10.0]])),
+    ]
+    assert te.evaluate(expected, frames()) == te.evaluate(expected, expected)
 
 
 def test_frame_validation_errors() -> None:

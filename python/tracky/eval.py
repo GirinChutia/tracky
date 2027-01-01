@@ -133,7 +133,7 @@ def _ids_array(ids: npt.ArrayLike, name: str, frame: int) -> npt.NDArray[np.int6
                 raise ValueError(f"{name}[{frame}] ids must be whole numbers")
         if id_array.min() < np.iinfo(np.int64).min or id_array.max() > np.iinfo(np.int64).max:
             raise ValueError(f"{name}[{frame}] ids must fit in int64")
-    checked_ids = np.ascontiguousarray(id_array, dtype=np.int64)
+    checked_ids = np.array(id_array, dtype=np.int64, order="C", copy=True)
     if checked_ids.shape != (id_array.size,):
         checked_ids = checked_ids.reshape(id_array.size)
     seen: set[int] = set()
@@ -157,7 +157,7 @@ def _boxes_array(
         raise ValueError(
             f"{name}[{frame}] boxes must have shape [N, {coords}], got {box_array.shape}"
         )
-    checked_boxes = np.ascontiguousarray(box_array, dtype=np.float64)
+    checked_boxes = np.array(box_array, dtype=np.float64, order="C", copy=True)
     if not np.isfinite(checked_boxes).all():
         raise ValueError(f"{name}[{frame}] boxes must be finite")
     if geometry == "axis_aligned":
