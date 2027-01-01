@@ -132,196 +132,42 @@ You can also pass a custom or loaded `Config` object to `Tracker(...)`, or a `.t
   <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="docs/assets/accuracy-latency-light.svg">
 </picture>
 
-All 11 supported presets at default settings (boxes only, no camera motion or appearance), alongside the highest-HOTA external tracker on each dataset. HOTA is higher-is-better; µs is median time per frame on one Apple M5 thread (lower is better).
+All 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance:
 
-<table>
-  <thead>
-    <tr>
-      <th rowspan="2" align="left">Preset</th>
-      <th rowspan="2" align="left">ReID</th>
-      <th colspan="2" align="center">MOT17 ablation</th>
-      <th colspan="2" align="center">SportsMOT val</th>
-      <th colspan="2" align="center">MOT20 ablation</th>
-      <th colspan="2" align="center">DanceTrack val</th>
-    </tr>
-    <tr>
-      <th align="right">HOTA ↑</th>
-      <th align="right">µs ↓</th>
-      <th align="right">HOTA ↑</th>
-      <th align="right">µs ↓</th>
-      <th align="right">HOTA ↑</th>
-      <th align="right">µs ↓</th>
-      <th align="right">HOTA ↑</th>
-      <th align="right">µs ↓</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky"><code>tracky</code></a></td>
-      <td>Optional</td>
-      <td align="right"><strong>68.20</strong></td>
-      <td align="right">2.9</td>
-      <td align="right">79.37</td>
-      <td align="right">2.6</td>
-      <td align="right">73.81</td>
-      <td align="right">19.0</td>
-      <td align="right"><strong>61.50</strong></td>
-      <td align="right">2.1</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#hybridsort"><code>hybridsort</code></a></td>
-      <td>Optional</td>
-      <td align="right">67.14</td>
-      <td align="right">3.1</td>
-      <td align="right">78.27</td>
-      <td align="right">2.8</td>
-      <td align="right">73.57</td>
-      <td align="right">21.8</td>
-      <td align="right">60.27</td>
-      <td align="right">2.2</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracktrack"><code>tracktrack</code></a></td>
-      <td>Optional</td>
-      <td align="right">67.28</td>
-      <td align="right">2.5</td>
-      <td align="right">76.15</td>
-      <td align="right">2.2</td>
-      <td align="right">72.78</td>
-      <td align="right">16.9</td>
-      <td align="right">60.50</td>
-      <td align="right">1.9</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#cbiou"><code>cbiou</code></a></td>
-      <td>No</td>
-      <td align="right">67.60</td>
-      <td align="right">2.4</td>
-      <td align="right">79.38</td>
-      <td align="right">2.2</td>
-      <td align="right">72.25</td>
-      <td align="right">19.3</td>
-      <td align="right">55.55</td>
-      <td align="right">1.8</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#botsort"><code>botsort</code></a></td>
-      <td>Optional</td>
-      <td align="right">67.73</td>
-      <td align="right">2.4</td>
-      <td align="right">75.48</td>
-      <td align="right">2.2</td>
-      <td align="right">73.46</td>
-      <td align="right">17.2</td>
-      <td align="right">57.33</td>
-      <td align="right">1.9</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack"><code>bytetrack</code></a></td>
-      <td>No</td>
-      <td align="right">67.22</td>
-      <td align="right">2.5</td>
-      <td align="right">75.46</td>
-      <td align="right">2.2</td>
-      <td align="right">73.54</td>
-      <td align="right">16.2</td>
-      <td align="right">57.34</td>
-      <td align="right">1.8</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#ocsort"><code>ocsort</code></a></td>
-      <td>No</td>
-      <td align="right">66.57</td>
-      <td align="right">2.7</td>
-      <td align="right">76.95</td>
-      <td align="right">2.6</td>
-      <td align="right">72.25</td>
-      <td align="right">18.5</td>
-      <td align="right">57.52</td>
-      <td align="right">2.1</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#deepocsort"><code>deepocsort</code></a></td>
-      <td>Required</td>
-      <td align="right">66.57</td>
-      <td align="right">7.3</td>
-      <td align="right">76.95</td>
-      <td align="right">6.2</td>
-      <td align="right">72.25</td>
-      <td align="right">213.2</td>
-      <td align="right">57.52</td>
-      <td align="right">4.7</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#boosttrack"><code>boosttrack</code></a></td>
-      <td>Optional</td>
-      <td align="right">66.27</td>
-      <td align="right">2.9</td>
-      <td align="right">74.77</td>
-      <td align="right">2.5</td>
-      <td align="right">71.90</td>
-      <td align="right">23.7</td>
-      <td align="right">54.33</td>
-      <td align="right">2.2</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort"><code>sfsort</code></a></td>
-      <td>No</td>
-      <td align="right">65.67</td>
-      <td align="right">2.2</td>
-      <td align="right">75.57</td>
-      <td align="right">2.3</td>
-      <td align="right">29.55</td>
-      <td align="right">7.5</td>
-      <td align="right">55.55</td>
-      <td align="right">1.9</td>
-    </tr>
-    <tr>
-      <td><a href="https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack"><code>sort</code></a></td>
-      <td>No</td>
-      <td align="right">61.95</td>
-      <td align="right">2.2</td>
-      <td align="right">71.47</td>
-      <td align="right">2.2</td>
-      <td align="right">67.86</td>
-      <td align="right">14.7</td>
-      <td align="right">49.24</td>
-      <td align="right">1.8</td>
-    </tr>
-    <tr>
-      <td><em>Best external</em></td>
-      <td>Off</td>
-      <td align="right">68.05</td>
-      <td align="right">765.7</td>
-      <td align="right"><strong>82.63</strong></td>
-      <td align="right">820.1</td>
-      <td align="right"><strong>74.03</strong></td>
-      <td align="right">2,622.2</td>
-      <td align="right">59.62</td>
-      <td align="right">695.6</td>
-    </tr>
-  </tbody>
-</table>
+| Preset | MOT17 | SportsMOT | MOT20 | DanceTrack | µs per frame |
+|---|---:|---:|---:|---:|---:|
+| [`tracky`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky) | **68.20** | 79.37 | 73.81 | **61.50** | 2.9 |
+| [`hybridsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#hybridsort) | 67.14 | 78.27 | 73.57 | 60.27 | 3.1 |
+| [`tracktrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracktrack) | 67.28 | 76.15 | 72.78 | 60.50 | 2.5 |
+| [`cbiou`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#cbiou) | 67.60 | 79.38 | 72.25 | 55.55 | 2.4 |
+| [`botsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#botsort) | 67.73 | 75.48 | 73.46 | 57.33 | 2.4 |
+| [`bytetrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 67.22 | 75.46 | 73.54 | 57.34 | 2.5 |
+| [`ocsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#ocsort) | 66.57 | 76.95 | 72.25 | 57.52 | 2.7 |
+| [`deepocsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#deepocsort) | 66.57 | 76.95 | 72.25 | 57.52 | 7.3 |
+| [`boosttrack`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#boosttrack) | 66.27 | 74.77 | 71.90 | 54.33 | 2.9 |
+| [`sfsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort) | 65.67 | 75.57 | 29.55 | 55.55 | 2.2 |
+| [`sort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 61.95 | 71.47 | 67.86 | 49.24 | 2.2 |
+| Best BoxMOT tracker | 68.05<br>OccluBoost | **82.63**<br>HybridSORT | **74.03**<br>BoT-SORT | 59.62<br>HybridSORT | 765.7 |
 
-All 11 presets support moving cameras (`camera=`) and oriented bounding boxes (`geometry="oriented"`). In this box-only run, `deepocsort` received constant embeddings so appearance had no effect. The *Best external* row shows the highest-HOTA tracker from other packages on each dataset: BoxMOT OccluBoost (MOT17), BoxMOT HybridSORT (SportsMOT and DanceTrack), and BoxMOT BoT-SORT (MOT20).
+Scores are HOTA, where higher is better, and bold is the best of all 25 trackers we tested. Times are medians on MOT17, for the tracker alone, on one thread of an Apple M5; `tracky` takes 19 µs in MOT20's crowds. `deepocsort` equals `ocsort` here because appearance is off. The last row is the most accurate tracker from another package on each dataset. All four are from BoxMOT.
 
-We evaluated 25 trackers (11 tracky presets and 14 trackers from BoxMOT, Roboflow trackers, and supervision) on the same YOLOX-X boxes, scored with [TrackEval](https://github.com/JonathonLuiten/TrackEval). Times cover tracker execution only, without the detector, on one thread of an Apple M5. We chose tracky's default settings using these same four datasets, so scores on unseen videos can be lower.
+- **Speed:** on each dataset, `tracky` is 43 to 55 times faster than the fastest tracker from another package, and 138 to 334 times faster than the most accurate one.
+- **Accuracy:** `tracky` leads on DanceTrack. On MOT17 its lead is too small to be certain. BoxMOT is ahead on SportsMOT and slightly ahead on MOT20.
+- **Moving cameras:** with `camera=`, `tracky` rises from 79.37 to 80.72 on SportsMOT. Measuring the camera motion takes about 2 ms per frame.
+- **Limits:** we chose the defaults of `tracky` on these four datasets, so expect lower scores on other videos.
 
-The `"tracky"` preset has the highest HOTA on MOT17 and DanceTrack, running 138x to 334x faster than the highest-HOTA external tracker across the four datasets, and 43x to 55x faster than the fastest one. On SportsMOT, BoxMOT's HybridSORT scores 3.3 points higher, and on MOT20, BoxMOT's BoT-SORT and OccluBoost score higher. On MOT17, the 95% paired-bootstrap interval of the difference includes 0. With `camera=`, `tracky` scores 80.72 on SportsMOT. The [detailed benchmark results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) report all 25 trackers, IDF1, ID switches, p99 latency, bootstrap intervals, the method, and its limits.
+The [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) cover all 25 trackers, the method, and its limits.
 
 ### Reproduce the results
 
-You need [uv](https://docs.astral.sh/uv/), Rust, and macOS or Linux:
+With [uv](https://docs.astral.sh/uv/) and Rust on macOS, in a clone of this repository:
 
 ```sh
-git clone https://github.com/GirinChutia/tracky
-cd tracky
-benchmarks/setup_envs.sh              # installs every tracker, about 2 GB
 benchmarks/reproduce.sh DATA mot17    # MOT17 only, about 20 minutes
 benchmarks/reproduce.sh DATA          # all four datasets, about 5 hours
 ```
 
-Replace `DATA` with a folder for the videos. The script downloads the videos and the detector, runs all 25 trackers, and prints `matches` or `DIFFERS` for each dataset. Times are from an Apple M5 with a fast connection, and your speeds will differ. We have not tested the scripts on Linux or with an NVIDIA GPU yet. The datasets are for non-commercial use. The [benchmark guide](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md) explains each step.
+`DATA` is a folder for the videos. The first run also installs every tracker, about 2 GB. The datasets are for non-commercial use only. See the [benchmark guide](https://github.com/GirinChutia/tracky/blob/main/benchmarks/README.md).
 
 ## Why it is fast
 
