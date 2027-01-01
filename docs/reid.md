@@ -119,8 +119,9 @@ for frame in video:
 returns `[K, D]` embeddings, which the tracker scales to length 1 as usual. Do not pass
 `embeddings=` in the same call: `image=` and `embedder=` are used together and replace
 `embeddings=`. The same two arguments work in `StreamPool.submit(...)` and
-`StreamPool.update(...)`. `OnnxEmbedder` has this signature, or you can pass any callable
-with it.
+`StreamPool.update(...)`. Input arrays must not be written to until `update` returns, or
+until the pool's returned future is done. `OnnxEmbedder` has this signature, or you can pass
+any callable with it.
 
 Only strong detections are selected, after camera motion, prediction and the score
 split. A detection is embedded when it is spatially ambiguous (it overlaps two or more

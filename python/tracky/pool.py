@@ -250,8 +250,8 @@ class StreamPool:
         """Queue a frame for `stream_id` and return at once.
 
         The arguments are the same as `Tracker.update`. Frames of one stream are
-        tracked in submission order; frames of other streams run in parallel. Do not
-        modify input arrays until the returned future is done.
+        tracked in submission order; frames of other streams run in parallel. Input
+        arrays must not be written to until the returned future is done.
 
         Returns:
             A standard ``Future`` whose ``result()`` is the frame's `Tracks`, or
@@ -319,7 +319,8 @@ class StreamPool:
     ) -> Tracks:
         """Submit a frame for `stream_id` and wait for its tracks.
 
-        The arguments are the same as `Tracker.update`.
+        The arguments are the same as `Tracker.update`. Input arrays must not be
+        written to until this call returns.
 
         Raises:
             KeyError: `stream_id` is not in the pool.

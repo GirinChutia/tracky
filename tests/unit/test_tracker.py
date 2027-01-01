@@ -131,6 +131,11 @@ def test_empty_frames(empty: Any) -> None:
     assert len(tracker().update(boxes=[], scores=[])) == 0
 
 
+def test_public_update_methods_document_input_stability() -> None:
+    assert "must not be written to" in (Tracker.update.__doc__ or "")
+    assert "must not be written to" in (tracky.StreamPool.submit.__doc__ or "")
+
+
 def test_detection_layouts_give_the_same_tracks() -> None:
     base = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
     odd = np.ndarray(base.shape, dtype=np.float32, buffer=bytearray(128), strides=(33, 5))

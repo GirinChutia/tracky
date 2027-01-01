@@ -1135,7 +1135,8 @@ These change input and output, not tracking, so they are not saved in a config.
 
 `update(dets, ..., embeddings=None, image=None, embedder=None)` takes the embeddings of the
 appearance rules, one row per detection, including for `tracky(reid=True)`, or the image and
-embedder of [Selective ReID](#selective-reid). See [Appearance](#appearance).
+embedder of [Selective ReID](#selective-reid). See [Appearance](#appearance). Input arrays must
+not be written to until `update` returns.
 
 ## Per-class settings and class groups
 

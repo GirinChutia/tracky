@@ -479,6 +479,9 @@ class Tracker:
         array is the fast path; other number types and layouts are converted. The
         input is not modified.
 
+        Input arrays must not be written to until this call returns. Rust reads them
+        while the frame runs, including without the interpreter lock.
+
         With ``fps``, the frame's time is ``frame_index / fps``. The index starts at
         0 and advances each time this returns. A call that raises does not count,
         so after skipping a bad frame, pass an empty one in its place.

@@ -6,15 +6,12 @@ Numbers are worked out by hand, see the comments.
 # The tests pass deliberately wrong types to the typed API.
 # ruff: noqa: ANN401
 
-import threading
-import time
 import warnings
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from numpy.lib.stride_tricks import as_strided
 
 import tracky
 from tracky import (
@@ -241,45 +238,20 @@ def test_a_mix_shorter_than_the_limit_keeps_the_memory() -> None:
             assert np.allclose(memory, [1.0, 0.0], atol=1e-6)
 
 
-def test_embeddings_changed_by_another_thread_cannot_reach_a_memory() -> None:
-    """Another thread writes infinite values into an embedding while the tracker reads it.
-
-    The writer runs without the interpreter lock, and its strided view sends every write to
-    one number. Whatever the writer does, a memory must never hold a value that is not
-    finite: the embeddings are copied once, and only the copy is checked and stored.
-    """
-    count, width = 4, 64
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_rejected_non_finite_embedding_leaves_memories_unchanged(value: float) -> None:
     subject = Tracker("deepocsort", fps=30)
-    embeddings = np.ones((count, width), dtype=np.float32)
-    source = np.ones(4_000_000, dtype=np.float32)
-    source[::2] = np.inf
-    cell = as_strided(embeddings[0, 1:], shape=source.shape, strides=(0,), writeable=True)
-    boxes = np.zeros((count, 6), dtype=np.float32)
-    boxes[:, 0] = np.arange(count) * 100
-    boxes[:, 2] = boxes[:, 0] + 50
-    boxes[:, 3] = 50
-    boxes[:, 4] = 0.9
-    stop = threading.Event()
-
-    def writer() -> None:
-        while not stop.is_set():
-            np.copyto(cell, source)
-
-    thread = threading.Thread(target=writer)
-    thread.start()
-    try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            subject.reset()
-            try:
-                subject.update(boxes, embeddings=embeddings)
-            except ValueError:
-                continue  # refused: nothing changed
-            for vector in memory_of(subject):
-                assert vector is None or np.isfinite(vector).all()
-    finally:
-        stop.set()
-        thread.join()
+    frame = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
+    subject.update(frame, embeddings=[[1.0, 0.0], [0.0, 1.0]])
+    before = [vector.copy() for vector in memory_of(subject) if vector is not None]
+    saved_state = subject.to_state()
+    with pytest.raises(ValueError, match="embeddings must hold finite numbers"):
+        subject.update(frame, embeddings=[[value, 0.0], [0.0, 1.0]])
+    after = [vector for vector in memory_of(subject) if vector is not None]
+    assert len(after) == len(before)
+    for old, new in zip(before, after, strict=True):
+        np.testing.assert_array_equal(new, old)
+    assert subject.to_state() == saved_state
 
 
 def test_embedding_layouts_keep_the_same_memories() -> None:

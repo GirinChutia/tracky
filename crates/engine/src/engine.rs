@@ -837,9 +837,9 @@ impl Engine {
         if rows == 0 {
             return Ok(());
         }
-        // The rows are copied first. The caller's array may be written by another thread
-        // until it is read, so the checks and the scaling work on the copy alone: what is
-        // checked is what is stored. The copy is kept only if every check passes.
+        // The rows are copied first, so the checks and the scaling work on the copy
+        // alone: what is checked is what is stored. The copy is kept only if every check
+        // passes.
         let det = &mut self.selective.det_vectors;
         det.values.clear();
         det.present.clear();

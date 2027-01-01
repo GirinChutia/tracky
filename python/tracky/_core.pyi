@@ -184,6 +184,7 @@ class _Engine:
         meta: bytes,
         custom: list[Callable[..., Any]] = ...,
     ) -> None: ...
+    # Input arrays must not be written to until this call returns.
     def update(
         self,
         dets: npt.NDArray[np.float32],
@@ -200,6 +201,7 @@ class _Engine:
         npt.NDArray[np.float32],  # age_s [M]
         npt.NDArray[np.float32],  # unseen_s [M]
     ]: ...
+    # Input arrays must not be written to until this call returns.
     def update_with_embedder(
         self,
         dets: npt.NDArray[np.float32],
