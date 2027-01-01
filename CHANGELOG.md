@@ -12,6 +12,27 @@ changes are listed here.
 - Corrected the MOT17 results with YOLOX-X boxes, which were too low for every tracker. See
   `docs/benchmark.md`.
 - MOT17 and MOT20 now use the same ablation split as BoxMOT.
+- Fixed in tracking:
+  - Arrays in column order or with unusual strides or alignment are read correctly everywhere. An
+    `embedder` that returned a column-ordered array used to mix up the appearance of objects.
+  - Lowering `max_tracks` on a running tracker with appearance no longer breaks saving and loading.
+  - Rotated boxes: overlap is exact far from the origin, and tiny boxes there no longer crash.
+  - `Custom` similarity works together with `embedder=`, also in Rust through
+    `Engine::update_with_embedder_and_custom`.
+  - An `OverflowError` from an embedder or a custom function is no longer reported as a bad timestamp.
+- Fixed in `StreamPool`:
+  - A stream can be removed from its own completion callback. A `remove()` or `close()` in a worker
+    thread that could never finish raises `RuntimeError` instead of hanging.
+  - Streams take turns, one frame each, so a busy stream cannot hold up the others.
+  - In Rust, a panic in a worker fails only its stream, with `Error::WorkerPanicked`.
+- Fixed in the tools:
+  - `CacheWriter`, `evaluate` and `trace` copy their input, so one array can be reused for every frame.
+  - A frame that `CacheWriter.append` rejects changes nothing.
+  - `tune` uses the cache's `image_size`. Before, `sfsort` could not be tuned.
+  - Evaluation needs far less memory with many ids: 43 MB instead of 4 GB for 5,000 ids.
+  - Evaluation rejects boxes too large to have a finite area instead of hanging, and reads 64-bit ids
+    in MOT files exactly.
+- Input arrays must not be written to until `update` returns, or until the future is done for a pool.
 
 ## 0.5.0
 

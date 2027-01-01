@@ -191,6 +191,23 @@ datasets, so confirmation on unseen videos is still needed.
 6. [ ] Repeat the speed comparison on Linux (done plugged in on the M5)
 7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
 8. [x] Benchmark on MOT17, SportsMOT, MOT20 and DanceTrack with YOLOX-X detections (still to do: unseen videos, other kinds of objects)
+9. [ ] **Fix the detector input, then rerun the whole benchmark.** Do this before making the
+   repository public. It affects every package, because all of them read the same saved boxes.
+   - `benchmarks/detect.py` does not apply the ImageNet mean and standard deviation. On 23 to 77
+     labelled frames per dataset, adding them raised detection AP50 on all four: MOT17 88.19 to
+     89.54, MOT20 93.77 to 94.95, SportsMOT 99.47 to 99.93, DanceTrack 94.24 to 96.35.
+   - `benchmarks/yolox.py` uses a batch normalisation `eps` of 1e-5. The official value is
+     believed to be 1e-3; confirm it first, because the test results were mixed.
+   - Score MOT20 with TrackEval's MOT20 rules (`BENCHMARK`, and class 6 as a distractor in
+     `benchmarks/compare.py`). In a test the top 12 trackers rose by 0.02 to 0.04 HOTA.
+   - Then regenerate the boxes, rerun all packages on all four datasets on an idle Mac on mains
+     power, and update the README, `docs/benchmark.md`, `docs/accuracy.md` and this page,
+     whatever the ranking turns out to be.
+10. [ ] Smaller benchmark script fixes: retry a download that drops partway; reject an oversized
+    partial file and add checksums for the video archives; do not treat a failed
+    `setup_envs.sh` as finished; handle a tracker missing from one session in `publish.py`; read
+    `seqlength` in `compare.py`; handle equal times in `frontier()`; publish whether the checkout
+    had uncommitted changes; test the detector, download and scoring scripts.
 
 ### Benchmark & publication protocol (agreed)
 
