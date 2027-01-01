@@ -34,6 +34,12 @@ dependencies = ["numpy>=1.24"]
 [project.optional-dependencies]
 # ONNX Runtime for `tracky.reid.OnnxEmbedder`. Only loaded when an embedder is made.
 onnx = ["onnxruntime>=1.19"]
+# Drawing (`tracky.draw`) and the command line. skia-python has no wheels for
+# free-threaded Python, so these are not in the dev group.
+video = ["skia-python>=138", "av>=14"]
+
+[project.scripts]
+tracky = "tracky.cli:main"
 
 [project.urls]
 Documentation = "https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md"
@@ -53,6 +59,10 @@ dev = [
     "mypy>=2",
     "onnx>=1.16",
     "onnxruntime>=1.19",
+]
+video = [
+    "skia-python>=138",
+    "av>=14",
 ]
 
 [tool.maturin]
@@ -103,7 +113,7 @@ explicit_package_bases = true
 
 # Only benchmark scripts need these, so they are not in the dev group.
 [[tool.mypy.overrides]]
-module = ["PIL.*", "torch.*", "cv2.*"]
+module = ["PIL.*", "torch.*", "cv2.*", "skia.*", "av.*", "ultralytics.*"]
 ignore_missing_imports = true
 
 # PyTorch is not in the dev group, so mypy sees its classes as untyped.

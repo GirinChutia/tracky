@@ -134,6 +134,12 @@ jobs:
       - run: uv pip install --group dev .
         env:
           MATURIN_PEP517_ARGS: --features testing
+      - name: Install video dependencies
+        if: ${{ matrix.python != '3.14t' }}
+        run: uv pip install --group video
+      - name: Install Linux video libraries
+        if: ${{ matrix.python != '3.14t' && matrix.os == 'ubuntu-24.04' }}
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libfontconfig1
       - name: Run tests
         if: ${{ !matrix.slow }}
         run: pytest -m "not slow"

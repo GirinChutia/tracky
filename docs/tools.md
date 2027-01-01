@@ -1,6 +1,6 @@
 # Tools
 
-tracky ships four tools around the tracker:
+tracky ships four tools around the tracker, plus drawing and a command line:
 
 | Module | What it does |
 |---|---|
@@ -8,6 +8,8 @@ tracky ships four tools around the tracker:
 | `tracky.cache` | Saves a sequence and replays it through any tracker |
 | `tracky.tune` | Searches config fields for accuracy against speed |
 | `tracky.debug` | Traces every match, miss, removal and ID switch |
+| `tracky.draw` | Draws boxes, labels and trails on frames |
+| `tracky` command | Tracks and draws a video with Ultralytics |
 
 The Python examples run in order, as one program.
 
@@ -295,3 +297,71 @@ print(json.loads(traced.to_json()) == data)
 11 {'track_removed_before_reappear': 1}
 True
 ```
+
+## Drawing and the command line
+
+`tracky.draw.Drawer` draws boxes, labels and trails with skia-python. Install the
+optional packages with `pip install "tracky[video]"`; the command line also needs
+`pip install ultralytics`. Ultralytics has its own license (AGPL-3.0). On Linux,
+skia-python needs the system packages `libegl1`, `libgl1` and `libfontconfig1`.
+
+`Drawer(*, names=None, trail_s=2.4, boxes=True, labels=True, brightness=0.86,
+color_order="bgr")` takes names as a mapping or sequence from class id to name. A
+label is `person 12`, or `12` without a name. `drawer.draw(image, tracks, time)`
+takes a `[height, width, 3]` uint8 image in the chosen color order, a `Tracks`
+object and the time in seconds, which must not go backwards. It returns a new
+array in the same color order and never changes `image`. Trails are smoothed,
+taper and fade from the bottom center of a box, and fade out when a track is no
+longer returned. Rotated `[M, 5]` boxes are drawn turned with the angle, with an
+upright label above the highest corner and a trail from the center. Labels stay
+inside the image. `drawer.reset()` forgets the trails.
+
+```python
+import numpy as np
+from tracky import Tracker
+from tracky.draw import Drawer
+
+tracker = Tracker("bytetrack", fps=30)
+drawer = Drawer(names={0: "person"})
+image = np.zeros((120, 200, 3), dtype=np.uint8)
+dets = np.array([[80, 30, 120, 110, 0.9, 0]], dtype=np.float32)
+tracker.update(dets)
+tracks = tracker.update(dets + np.array([4, 0, 4, 0, 0, 0], dtype=np.float32))
+drawn = drawer.draw(image, tracks, time=1 / 30)
+print(drawn.shape, drawn.dtype)
+```
+
+```text
+(120, 200, 3) uint8
+```
+
+The command line tracks a video with an Ultralytics model and writes a drawn
+H.264 MP4 (yuv420p) that browsers play. It reads and writes the video with PyAV.
+The output has the input's size, padded by one pixel when a side is odd, and the
+input's own frame times, including variable frame rate. Rotation metadata is
+applied so phone videos come out upright. Colors are converted to BT.709 limited
+range and tagged, and sound is left out. For small or distant objects,
+`--imgsz 1280` usually helps most, and is slower.
+
+```sh
+tracky run video.mp4 --model yolo26n.pt --save out.mp4
+tracky run video.mp4 --model yolo26n.pt --save out.mp4 \
+  --tracker tracky --imgsz 1280 --conf 0.1 --classes 0 2 --no-trails --no-labels --device cpu
+tracky run video.mp4 --model yolo26n.pt --save out.mp4 --tracker config.json
+tracky --version
+```
+
+`--tracker` defaults to `tracky` and takes a preset name or a path to a `.toml` or
+`.json` config file from `Config.save`. A tracker that needs appearance vectors,
+such as `deepocsort`, is refused before the model loads because the command line
+does not support appearance yet. `--imgsz` sets the model input size, a whole
+number of at least 32; by default the model's own default is used. `--conf`
+defaults to `0.1`; `--classes` keeps only the listed class ids, `--no-trails` and
+`--no-labels` leave those drawings out, and `--device` passes a device to
+Ultralytics. OUT must end in `.mp4`. The output is
+written to a temporary file next to OUT and renamed at the end, so a failure or
+Ctrl-C leaves no broken OUT. An existing OUT is refused unless `--force` is given,
+and OUT may never be the same file as VIDEO. Progress goes to stderr only on a
+terminal, and one short summary at the end gives the frames, objects seen, tracker
+name, time and saved path. Expected failures print one line on stderr and return
+exit code 1 or 2.

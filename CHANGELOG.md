@@ -5,6 +5,9 @@ changes are listed here.
 
 ## Unreleased
 
+- `tracky.draw.Drawer` draws boxes, labels and fading trails with skia-python, and
+  `tracky run` tracks and draws a video with Ultralytics as an H.264 MP4 (`tracky[video]` extra).
+  `--tracker` takes a preset name or a saved `.toml` or `.json` config file.
 - `tracky.adapters.detections(result)` and `Tracker.update_from(result, ...)` accept
   Ultralytics, supervision, torchvision and Hugging Face results directly, for
   axis-aligned and oriented boxes.

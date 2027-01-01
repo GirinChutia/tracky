@@ -212,8 +212,9 @@ datasets, so confirmation on unseen videos is still needed.
 11. [ ] Publish 0.1 on PyPI and make the repository public, after the benchmark rerun (item 9)
 12. [x] Detector adapters: `tracker.update_from(result)` for Ultralytics, supervision, torchvision
     and Hugging Face results, without new required dependencies
-13. [ ] `tracky.draw` (boxes, labels, trails) and a command line such as
-    `tracky run video.mp4 --model yolo26n.pt --save out.mp4`, as an optional install
+13. [x] `tracky.draw` (boxes, labels, trails) and a command line such as
+    `tracky run video.mp4 --model yolo26n.pt --save out.mp4`, with `--tracker` taking a
+    preset name or a `.toml` or `.json` config file, as an optional install
 14. [ ] Line counting, zones, time in a zone, and speed from a calibrated view
 15. [ ] Clean up finished videos: fill gaps and smooth tracks. Report it apart from live scores
 16. [ ] Carry keypoints and masks along with each track

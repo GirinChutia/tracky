@@ -124,6 +124,15 @@ tracky works with anything a detector can find, not only people:
 
 All clips use tracky's default settings, and nobody corrected the boxes or IDs. They are examples and not part of the benchmark. [Video credits and licenses](https://github.com/GirinChutia/tracky/blob/main/docs/assets/clips/CREDITS.md).
 
+**Draw and save a video:** install `pip install "tracky[video]"` and `pip install ultralytics` (Ultralytics has its own license, AGPL-3.0), then run:
+
+```sh
+tracky run video.mp4 --model yolo26n.pt --save out.mp4
+tracky run video.mp4 --model yolo26n.pt --save out.mp4 --tracker bytetrack
+```
+
+It writes an H.264 MP4 with boxes, labels and trails; sound is left out. For small or distant objects, try `--imgsz 1280`. [Drawing and the command line](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md#drawing-and-the-command-line) covers the options, presets and config files.
+
 ## Results
 
 These are tracky's results on four public datasets, with its default settings:
