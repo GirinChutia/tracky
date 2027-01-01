@@ -587,7 +587,13 @@ def _replay(
 ) -> tuple[list[Any], float]:
     """Replay one sequence and return its tracks and tracking seconds."""
     use_fps = fps if fps is not None else (None if cache.has_timestamps else cache.fps)
-    tracker = Tracker(config, fps=use_fps, invalid=invalid, on_bad_time=on_bad_time)
+    tracker = Tracker(
+        config,
+        fps=use_fps,
+        invalid=invalid,
+        on_bad_time=on_bad_time,
+        image_size=cache.image_size,
+    )
     tracks: list[Any] = []
     start = time.perf_counter()
     for frame in cache:

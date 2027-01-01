@@ -326,6 +326,19 @@ def test_random_search_is_deterministic_with_seed() -> None:
     assert max(log_values) / min(log_values) > 5.0
 
 
+def test_tuning_uses_cache_image_size() -> None:
+    writer = CacheWriter(fps=30, image_size=(640, 480))
+    writer.append(
+        [[0, 0, 10, 10, 0.9, 0]],
+        gt_ids=[1],
+        gt_boxes=[[0, 0, 10, 10]],
+    )
+    cache = writer.build()
+    assert len(cache.replay(Tracker("sfsort", fps=30, image_size=cache.image_size))) == 1
+    result = tune("sfsort", cache, {"scores.strong": [0.5]})
+    assert result.best.params == {"scores.strong": 0.5}
+
+
 def test_per_class_tuning_by_dotted_path() -> None:
     cache = make_cache(class_id=2)
     base = Config(
