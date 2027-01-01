@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/banner.png" alt="tracky" width="320">
+  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/banner.png" alt="tracky" width="320">
 
   <p><strong>Track anything your detector finds</strong><br />
   ByteTrack, BoT-SORT, OC-SORT, and more in one fast Rust engine, with a simple Python API.</p>
@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/clips/street.webp" width="800" alt="People crossing a busy street in Toronto. Each person has a colored box, an ID number, and a trail that shows where they walked.">
+  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/street.webp" width="800" alt="People crossing a busy street in Toronto. Each person has a colored box, an ID number, and a trail that shows where they walked.">
 </p>
 
 <p align="center">
@@ -29,14 +29,14 @@
 
 ## Install
 
-You need Python 3.11 and [Rust 1.85](https://rustup.rs), or later. tracky isn't on PyPI or crates.io yet, so `pip` builds it from source:
+Requires Python 3.11 or later. Prebuilt wheels are available for Linux, macOS (Apple silicon), and Windows:
 
 ```sh
-pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"
+pip install "tracky[video]"
 pip install ultralytics
 ```
 
-`[video]` adds drawing and the `tracky` command. Ultralytics is the detector in these examples. It has its own license (AGPL-3.0), and you can use any other detector. For the tracker alone, which needs only NumPy, run `pip install git+https://github.com/GirinChutia/tracky`.
+`[video]` adds drawing and the `tracky` command. Ultralytics is the detector in these examples. It has its own license (AGPL-3.0), and you can use any other detector. For the tracker alone, which needs only NumPy, run `pip install tracky`.
 
 ## Try it on a video
 
@@ -179,15 +179,15 @@ The tracking, camera, and ReID crates have no external Rust dependencies. For ma
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/assets/clips/dance.webp" width="380" alt="Six dancers in matching costumes on a stage, each with a box, an ID, and a trail"><br>Dancers in matching costumes</td>
-<td width="50%" align="center"><img src="docs/assets/clips/boats.webp" width="380" alt="Boats around a wharf, filmed from a drone, each with a box, an ID, and a trail"><br>Boats from a moving drone</td>
+<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/dance.webp" width="380" alt="Six dancers in matching costumes on a stage, each with a box, an ID, and a trail"><br>Dancers in matching costumes</td>
+<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/boats.webp" width="380" alt="Boats around a wharf, filmed from a drone, each with a box, an ID, and a trail"><br>Boats from a moving drone</td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID, and a trail"><br>Football, filmed from the stands</td>
-<td width="50%" align="center"><img src="docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID, and a trail"><br>Workers in a safety zone</td>
+<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID, and a trail"><br>Football, filmed from the stands</td>
+<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID, and a trail"><br>Workers in a safety zone</td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="docs/assets/clips/harbor.webp" width="380" alt="Cargo boats in a harbor seen from directly above. Each boat has a rotated box and an ID, and a moving boat leaves a trail."><br>Boats in a harbor, tracked with rotated boxes</td>
+<td colspan="2" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/harbor.webp" width="380" alt="Cargo boats in a harbor seen from directly above. Each boat has a rotated box and an ID, and a moving boat leaves a trail."><br>Boats in a harbor, tracked with rotated boxes</td>
 </tr>
 </table>
 

@@ -5,11 +5,11 @@ video with boxes, labels, and trails, and write the tracks to a file.
 
 ## Install
 
-The base package and build requirements are in [Install tracky](../README.md#install). The command
+See [Install tracky](../README.md#install) for supported platforms. The command
 line needs the `[video]` extra and Ultralytics:
 
 ```sh
-pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"
+pip install "tracky[video]"
 pip install ultralytics
 ```
 

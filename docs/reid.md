@@ -45,8 +45,7 @@ for frame in video:  # uint8 [height, width, 3], RGB
 ```
 
 Replace `video` and `detect` with your own code. `OnnxEmbedder` needs the `onnxruntime` package,
-which comes with
-`pip install "tracky[onnx] @ git+https://github.com/GirinChutia/tracky"`.
+which comes with `pip install "tracky[onnx]"`.
 
 You can pass any callable that takes the image and boxes and returns one row for each box. This one
 uses the average color of each box. It is only a check that the loop works, not a useful model:
