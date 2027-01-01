@@ -9,6 +9,8 @@
     <a href="https://app.codecov.io/gh/GirinChutia/tracky"><img src="https://img.shields.io/codecov/c/github/GirinChutia/tracky?style=flat-square&logo=codecov&logoColor=5eead4&label=coverage&labelColor=0f172a" alt="Coverage"></a>
     <a href="https://github.com/GirinChutia/tracky/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/GirinChutia/tracky/codeql.yml?branch=main&style=flat-square&logo=github&logoColor=5eead4&label=CodeQL&labelColor=0f172a" alt="CodeQL"></a>
     <a href="https://scorecard.dev/viewer/?uri=github.com/GirinChutia/tracky"><img src="https://img.shields.io/ossf-scorecard/github.com/GirinChutia/tracky?style=flat-square&label=OpenSSF%20Scorecard&labelColor=0f172a" alt="OpenSSF Scorecard"></a>
+    <a href="https://pypi.org/project/tracky/"><img src="https://img.shields.io/badge/python-3.11%2B-0d9488?style=flat-square&logo=python&logoColor=5eead4&labelColor=0f172a" alt="Python 3.11+"></a>
+    <a href="https://github.com/GirinChutia/tracky/blob/main/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-0d9488?style=flat-square&logo=rust&logoColor=5eead4&labelColor=0f172a" alt="Rust 1.85+"></a>
     <a href="https://github.com/GirinChutia/tracky/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0d9488?style=flat-square&labelColor=0f172a" alt="License: Apache-2.0"></a>
   </p>
 </div>
