@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/banner.png" alt="tracky" width="320">
+  <img src="docs/assets/banner.png" alt="tracky" width="320">
 
   <p><strong>Multi-object tracking in Rust, with a Python API</strong><br />
   One compiled engine, 11 presets. Works with any detector.</p>
@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/street.webp" width="800" alt="People crossing a busy street in Toronto. Each person has a colored box, an ID number, and a trail that shows where they walked.">
+  <img src="docs/assets/clips/street.webp" width="800" alt="People crossing a busy street in Toronto. Each person has a colored box, an ID number, and a trail that shows where they walked.">
 </p>
 
 - 2.1 to 2.9 µs median per frame on MOT17, SportsMOT, and DanceTrack on one Apple M5 thread: 138x to 334x faster than the highest-HOTA Python trackers on the same boxes
@@ -111,8 +111,8 @@ cargo add tracky-engine --git https://github.com/GirinChutia/tracky
 ## Results
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/accuracy-latency-dark.svg">
-  <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/accuracy-latency-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accuracy-latency-dark.svg">
+  <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="docs/assets/accuracy-latency-light.svg">
 </picture>
 
 Default settings on four public datasets, compared against the highest-HOTA external tracker on each dataset:
@@ -167,12 +167,12 @@ The core, camera, and ReID crates have zero external Rust dependencies, and `uns
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/dance.webp" width="380" alt="Six dancers in matching costumes on a stage, each with a box, an ID, and a trail"><br>Dancers in matching costumes</td>
-<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/boats.webp" width="380" alt="Boats around a wharf, filmed from a drone, each with a box, an ID, and a trail"><br>Boats from a moving drone</td>
+<td width="50%" align="center"><img src="docs/assets/clips/dance.webp" width="380" alt="Six dancers in matching costumes on a stage, each with a box, an ID, and a trail"><br>Dancers in matching costumes</td>
+<td width="50%" align="center"><img src="docs/assets/clips/boats.webp" width="380" alt="Boats around a wharf, filmed from a drone, each with a box, an ID, and a trail"><br>Boats from a moving drone</td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID, and a trail"><br>Football, filmed from the stands</td>
-<td width="50%" align="center"><img src="https://raw.githubusercontent.com/GirinChutia/tracky/main/docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID, and a trail"><br>Workers in a safety zone</td>
+<td width="50%" align="center"><img src="docs/assets/clips/football.webp" width="380" alt="Football players in matching kits, each with a box, an ID, and a trail"><br>Football, filmed from the stands</td>
+<td width="50%" align="center"><img src="docs/assets/clips/workers.webp" width="380" alt="Two workers in hard hats cross a marked safety zone, each with a box, an ID, and a trail"><br>Workers in a safety zone</td>
 </tr>
 </table>
 
