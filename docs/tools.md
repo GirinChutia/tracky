@@ -1,15 +1,16 @@
 # Tools
 
-tracky ships four tools around the tracker, plus drawing and a command line:
+tracky ships five tools around the tracker, plus drawing and a command line:
 
 | Module | What it does |
 |---|---|
 | `tracky.eval` | HOTA, CLEAR MOT and IDF1 scores |
 | `tracky.cache` | Saves a sequence and replays it through any tracker |
+| `tracky.export` | Writes tracks to CSV, MOT or COCO files |
 | `tracky.tune` | Searches config fields for accuracy against speed |
 | `tracky.debug` | Traces every match, miss, removal and ID switch |
 | `tracky.draw` | Draws boxes, labels and trails on frames |
-| `tracky` command | Tracks and draws a video with Ultralytics |
+| `tracky` command | Tracks and draws or exports a video with Ultralytics |
 
 The Python examples run in order, as one program.
 
@@ -21,6 +22,7 @@ import numpy as np
 import tracky
 from tracky.cache import CacheWriter, load_cache
 from tracky.debug import trace
+from tracky.export import TrackWriter
 from tracky.tune import FloatRange, IntRange, apply_overrides, tune
 ```
 
@@ -143,6 +145,51 @@ print(len(replayed), len(loaded[5].detections))
   `tracky.eval.evaluate`.
 - `save_cache(cache, path)` and `SequenceCache.load(path)` do the same as the
   methods; `compressed=True` writes with `np.savez_compressed`.
+
+## Exporting: `tracky.export`
+
+`TrackWriter(path, *, format=None, names=None, image_size=None, video=None,
+overwrite=False)` writes one frame per `append(tracks, time=...)` call, in order,
+including frames with no tracks. The first frame is number 1 in all three
+formats. Every track the tracker returned is written, including tentative and
+lost tracks. `names` maps class ids to names, or is a sequence from class id 0
+onward. `time` is in seconds and must be given on every frame or on none, be
+finite and increase.
+
+`format` is `"csv"`, `"mot"` or `"coco"`; `None` picks it from the suffix
+`.csv`, `.txt` or `.json`. The writer writes to a temporary file beside `path`
+and renames it on `close()`, or when a `with` block ends normally. Leaving the
+block because of an exception, or calling `discard()`, leaves no output. An
+existing `path` is refused unless `overwrite=True`. An `append` that is refused
+changes nothing, and errors name the frame number.
+
+| Format | Suffix | Boxes | What it writes |
+|---|---|---|---|
+| CSV | `.csv` | axis-aligned and rotated | A header row and one row per track: `frame,time_s,track_id,class_id,class_name,score`, then `x1,y1,x2,y2` or `cx,cy,w,h,angle`, then `state`. `time_s` and `class_name` are empty when unknown. Names starting with `=`, `+`, `-`, `@`, tab or carriage return get a leading apostrophe so spreadsheets do not read them as formulas. |
+| MOT | `.txt` | axis-aligned only | No header. `frame,id,left,top,width,height,score,-1,-1,-1`, as the MOTChallenge result format. Rotated boxes are refused. The file reads back through `tracky.eval.evaluate_mot` with a perfect score against itself. |
+| COCO | `.json` | axis-aligned and rotated | One JSON object with `videos` (one entry from `video`, a name or dict), `images` (every frame, including empty ones), `annotations` (ids from 1) and `categories`. `image_size` is required. Category ids are the class ids unchanged, including 0, and classes without a name are called `class 7`. Rotated boxes keep `area = w * h`, an upright `bbox` around the four corners and a `segmentation` polygon of the four corners, with the width axis `(cos a, -sin a)`. |
+
+Box numbers are written as shortest float32 decimals that read back to the same
+float32 value, without scientific notation in CSV or MOT. COCO is strict valid
+UTF-8 JSON with no `NaN` or `Infinity`.
+
+```python
+with TrackWriter("tracks.csv", names={0: "person"}) as writer:
+    replay = tracky.Tracker("bytetrack", fps=30)
+    for frame_index, det in enumerate(dets):
+        writer.append(replay.update(det), time=frame_index / 30)
+print(Path("tracks.csv").read_text(encoding="utf-8").splitlines()[0])
+```
+
+```text
+frame,time_s,track_id,class_id,class_name,score,x1,y1,x2,y2,state
+```
+
+The command line writes the same files with repeatable `--export`:
+
+```sh
+tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt --export tracks.json
+```
 
 ## Tuning: `tracky.tune`
 
@@ -348,6 +395,7 @@ tracky run video.mp4 --model yolo26n.pt --save out.mp4
 tracky run video.mp4 --model yolo26n.pt --save out.mp4 \
   --tracker tracky --imgsz 1280 --conf 0.1 --classes 0 2 --no-trails --no-labels --device cpu
 tracky run video.mp4 --model yolo26n.pt --save out.mp4 --tracker config.json
+tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt --export tracks.json
 tracky --version
 ```
 
@@ -358,10 +406,15 @@ does not support appearance yet. `--imgsz` sets the model input size, a whole
 number of at least 32; by default the model's own default is used. `--conf`
 defaults to `0.1`; `--classes` keeps only the listed class ids, `--no-trails` and
 `--no-labels` leave those drawings out, and `--device` passes a device to
-Ultralytics. OUT must end in `.mp4`. The output is
-written to a temporary file next to OUT and renamed at the end, so a failure or
-Ctrl-C leaves no broken OUT. An existing OUT is refused unless `--force` is given,
-and OUT may never be the same file as VIDEO. Progress goes to stderr only on a
-terminal, and one short summary at the end gives the frames, objects seen, tracker
-name, time and saved path. Expected failures print one line on stderr and return
-exit code 1 or 2.
+Ultralytics. `--save` is optional; at least one of `--save` and `--export` is
+required. Without `--save` nothing is drawn or encoded and skia is not needed.
+OUT must end in `.mp4`. Repeat `--export` for `.csv`, `.txt` or `.json` files;
+exports use the detector's names, the frame times and the video's size after
+rotation, and rotated boxes cannot be written to a `.txt` MOT file. All outputs
+are written to temporary files next to their targets and renamed only when the
+whole run succeeds, so a failure or Ctrl-C leaves no broken output. Existing
+outputs are refused unless `--force` is given, and outputs may not be the same
+file as VIDEO or as each other. Progress goes to stderr only on a terminal, and
+one short summary at the end gives the frames, objects seen, tracker name, time
+and every saved path. Expected failures print one line on stderr and return exit
+code 1 or 2.

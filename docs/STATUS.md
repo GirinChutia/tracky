@@ -68,7 +68,7 @@ All are configs of the same engine, so their parts can be mixed.
 
 ### Tools
 
-All four are documented in [docs/tools.md](tools.md).
+All five are documented in [docs/tools.md](tools.md).
 
 - [x] `tracky.eval`: pure-Rust `f64` HOTA (19 alphas), CLEAR MOT and IDF1 for axis-aligned and
       oriented boxes, multi-sequence aggregation and MOTChallenge CSV files; matches TrackEval to
@@ -81,6 +81,8 @@ All four are documented in [docs/tools.md](tools.md).
       saves the best result as an ordinary `Config`
 - [x] `tracky.debug`: `trace` with match, miss, recovery, removal and CLEAR-matched ID-switch
       events, root-cause reasons, `summary()`, `switches_by_reason()`, `to_dict()` and `to_json()`
+- [x] `tracky.export`: `TrackWriter` exports CSV, MOT and COCO files, with temporary-file safety,
+      rotated boxes in CSV and COCO, and float32-exact numbers; the command line adds `--export`
 
 ### How it is tested
 
@@ -218,7 +220,7 @@ datasets, so confirmation on unseen videos is still needed.
 14. [ ] Line counting, zones, time in a zone, and speed from a calibrated view
 15. [ ] Clean up finished videos: fill gaps and smooth tracks. Report it apart from live scores
 16. [ ] Carry keypoints and masks along with each track
-17. [ ] Export to CSV, MOT and COCO formats
+17. [x] Export to CSV, MOT and COCO formats
 18. [ ] Presets by use case (traffic, sports, drone), each tested on real data first
 19. [ ] GStreamer element in Python for 1.24 and newer, as an optional extra. A prototype gave the same
     ids as calling tracky directly on one MOT17 video. A Rust plugin only if people ask for it

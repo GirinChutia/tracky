@@ -133,6 +133,8 @@ tracky run video.mp4 --model yolo26n.pt --save out.mp4 --tracker bytetrack
 
 It writes an H.264 MP4 with boxes, labels and trails; sound is left out. For small or distant objects, try `--imgsz 1280`. [Drawing and the command line](https://github.com/GirinChutia/tracky/blob/main/docs/tools.md#drawing-and-the-command-line) covers the options, presets and config files.
 
+Add `--export tracks.csv`, `--export tracks.txt` or `--export tracks.json` to write CSV, MOT or COCO tracks instead of or alongside `--save`.
+
 ## Results
 
 These are tracky's results on four public datasets, with its default settings:

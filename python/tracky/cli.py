@@ -19,6 +19,7 @@ from typing import Any, NoReturn
 import numpy as np
 
 from tracky import __version__
+from tracky._temp import create_temp
 from tracky.config import Config, ConfigError, uses_appearance
 from tracky.presets import PRESETS
 
@@ -55,12 +56,19 @@ def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="tracky", description="Track objects in a video and draw them.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subcommands = parser.add_subparsers(dest="command", parser_class=_Parser)
-    run = subcommands.add_parser("run", help="track and draw one video")
+    run = subcommands.add_parser("run", help="track and draw or export one video")
     run.add_argument("video", metavar="VIDEO", help="input video file")
     run.add_argument(
         "--model", required=True, metavar="MODEL", help="Ultralytics model name or weights path"
     )
-    run.add_argument("--save", required=True, metavar="OUT", help="output MP4 file")
+    run.add_argument("--save", default=None, metavar="OUT", help="output MP4 file")
+    run.add_argument(
+        "--export",
+        action="append",
+        default=None,
+        metavar="FILE",
+        help="export tracks to CSV (.csv), MOT (.txt) or COCO (.json); repeatable",
+    )
     run.add_argument(
         "--tracker",
         default="tracky",
@@ -161,7 +169,7 @@ def _resolve_tracker(value: str) -> tuple[Config, bool]:
     return PRESETS[value](), False
 
 
-def _validate(args: argparse.Namespace) -> None:
+def _validate(args: argparse.Namespace) -> None:  # noqa: PLR0912
     if not math.isfinite(args.conf) or not 0.0 <= args.conf <= 1.0:
         raise _CliError(f"conf must be between 0 and 1, got {args.conf!r}", 2)
     if args.classes is not None and any(value < 0 for value in args.classes):
@@ -169,17 +177,33 @@ def _validate(args: argparse.Namespace) -> None:
     if args.imgsz is not None and args.imgsz < 32:
         raise _CliError(f"imgsz must be at least 32, got {args.imgsz}", 2)
     video = Path(args.video)
-    output = Path(args.save)
     if not video.is_file():
         raise _CliError(f"no such video file: {args.video}", 1)
-    if not args.save.lower().endswith(".mp4"):
-        raise _CliError(f"output must end in .mp4, got {args.save!r}", 2)
-    if output.resolve() == video.resolve():
-        raise _CliError("--save must not be the same file as VIDEO", 1)
-    if output.exists() and not args.force:
-        raise _CliError(f"output already exists: {args.save}; pass --force to overwrite", 1)
-    if not output.parent.exists():
-        raise _CliError(f"output folder does not exist: {output.parent}", 1)
+    outputs: list[tuple[str, Path]] = []
+    if args.save is not None:
+        if not args.save.lower().endswith(".mp4"):
+            raise _CliError(f"output must end in .mp4, got {args.save!r}", 2)
+        outputs.append(("--save", Path(args.save)))
+    for item in args.export or []:
+        path = Path(item)
+        if path.suffix.lower() not in (".csv", ".txt", ".json"):
+            raise _CliError(f"--export must end in .csv, .txt or .json, got {item!r}", 2)
+        outputs.append(("--export", path))
+    if not outputs:
+        raise _CliError("give --save or at least one --export", 2)
+    resolved_video = video.resolve()
+    seen: set[Path] = set()
+    for option, output in outputs:
+        resolved = output.resolve()
+        if resolved == resolved_video:
+            raise _CliError(f"{option} must not be the same file as VIDEO", 1)
+        if resolved in seen:
+            raise _CliError(f"outputs must not be the same file: {output}", 1)
+        seen.add(resolved)
+        if output.exists() and not args.force:
+            raise _CliError(f"output already exists: {output}; pass --force to overwrite", 1)
+        if not output.parent.exists():
+            raise _CliError(f"output folder does not exist: {output.parent}", 1)
 
 
 def _rotation(frame: object, stream: object) -> int:
@@ -255,9 +279,17 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
             2,
         )
     _validate(args)
+    if tracker_config.geometry == "oriented":
+        for item in args.export or []:
+            if Path(item).suffix.lower() == ".txt":
+                raise _CliError(
+                    f"rotated boxes cannot be exported to MOT .txt: {item}; use .csv or .json", 1
+                )
+    wants_video = args.save is not None
     with _quiet_imports():
         av = _import_av()
-        _import_skia()
+        if wants_video:
+            _import_skia()
         yolo_class = _import_yolo()
     from av.video.reformatter import (  # noqa: PLC0415
         ColorPrimaries,
@@ -266,8 +298,18 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
         ColorTrc,
     )
 
-    from tracky.draw import Drawer  # noqa: PLC0415 (keeps import tracky light)
     from tracky.tracker import Tracker  # noqa: PLC0415
+
+    drawer_class: Any = None
+    if wants_video:
+        from tracky.draw import Drawer as DrawerClass  # noqa: PLC0415
+
+        drawer_class = DrawerClass
+    writer_class: Any = None
+    if args.export:
+        from tracky.export import TrackWriter as WriterClass  # noqa: PLC0415
+
+        writer_class = WriterClass
 
     started = time.monotonic()
     try:
@@ -276,10 +318,13 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
         raise _CliError(f"cannot load model {args.model!r}: {error}", 1) from error
 
     video = Path(args.video)
-    output = Path(args.save)
+    output = Path(args.save) if args.save is not None else None
+    export_paths = [Path(item) for item in (args.export or [])]
     input_container: Any = None
     output_container: Any = None
+    output_stream: Any = None
     temp_path: Path | None = None
+    writers: list[Any] = []
     try:
         try:
             input_container = av.open(str(video))
@@ -308,32 +353,30 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
             rate = Fraction(30)
         rate = Fraction(rate)
 
-        try:
-            descriptor, name = tempfile.mkstemp(
-                prefix=f".{output.name}.", suffix=".tmp", dir=str(output.parent)
-            )
-            os.close(descriptor)
-            temp_path = Path(name)
-        except OSError as error:
-            raise _CliError(f"cannot write to {args.save}: {error}", 1) from error
-        try:
-            output_container = av.open(
-                str(temp_path), "w", format="mp4", options={"movflags": "faststart"}
-            )
-            output_stream = output_container.add_stream(
-                "libx264", rate=rate, options={"crf": "18", "preset": "medium"}
-            )
-            output_stream.codec_context.width = output_width
-            output_stream.codec_context.height = output_height
-            output_stream.codec_context.pix_fmt = "yuv420p"
-            output_stream.codec_context.colorspace = Colorspace.ITU709
-            output_stream.codec_context.color_range = ColorRange.MPEG
-            output_stream.codec_context.color_primaries = ColorPrimaries.BT709
-            output_stream.codec_context.color_trc = ColorTrc.BT709
-            output_stream.time_base = time_base
-            output_stream.codec_context.time_base = time_base
-        except Exception as error:
-            raise _CliError(f"cannot create video writer: {error}", 1) from error
+        if wants_video:
+            assert output is not None
+            try:
+                temp_path = create_temp(output)
+            except OSError as error:
+                raise _CliError(f"cannot write to {args.save}: {error}", 1) from error
+            try:
+                output_container = av.open(
+                    str(temp_path), "w", format="mp4", options={"movflags": "faststart"}
+                )
+                output_stream = output_container.add_stream(
+                    "libx264", rate=rate, options={"crf": "18", "preset": "medium"}
+                )
+                output_stream.codec_context.width = output_width
+                output_stream.codec_context.height = output_height
+                output_stream.codec_context.pix_fmt = "yuv420p"
+                output_stream.codec_context.colorspace = Colorspace.ITU709
+                output_stream.codec_context.color_range = ColorRange.MPEG
+                output_stream.codec_context.color_primaries = ColorPrimaries.BT709
+                output_stream.codec_context.color_trc = ColorTrc.BT709
+                output_stream.time_base = time_base
+                output_stream.codec_context.time_base = time_base
+            except Exception as error:
+                raise _CliError(f"cannot create video writer: {error}", 1) from error
 
         tracker: Any = None
         drawer: Any = None
@@ -391,60 +434,102 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
                     else:
                         config_for_tracker = PRESETS[args.tracker](geometry=geometry)
                     tracker = Tracker(config_for_tracker, image_size=(width, height))
-                    drawer = Drawer(
-                        names=getattr(result, "names", None),
-                        trail_s=0.0 if args.no_trails else 2.4,
-                        labels=not args.no_labels,
-                    )
+                    names = getattr(result, "names", None)
+                    if wants_video:
+                        assert drawer_class is not None
+                        drawer = drawer_class(
+                            names=names,
+                            trail_s=0.0 if args.no_trails else 2.4,
+                            labels=not args.no_labels,
+                        )
+                    if export_paths and not writers:
+                        if geometry == "oriented":
+                            for export_path in export_paths:
+                                if export_path.suffix.lower() == ".txt":
+                                    raise _CliError(
+                                        "rotated boxes cannot be exported to MOT .txt: "
+                                        f"{export_path}; use .csv or .json",
+                                        1,
+                                    )
+                        assert writer_class is not None
+                        writers.extend(
+                            writer_class(
+                                export_path,
+                                names=names,
+                                image_size=(width, height),
+                                video=video.name,
+                                overwrite=args.force,
+                            )
+                            for export_path in export_paths
+                        )
                 tracks = tracker.update_from(result, timestamp=seconds)
                 seen.update(int(track_id) for track_id in tracks.ids.tolist())
-                drawn = drawer.draw(image, tracks, seconds)
+                for writer in writers:
+                    writer.append(tracks, time=seconds)
+                if wants_video:
+                    drawn = drawer.draw(image, tracks, seconds)
             except KeyboardInterrupt:
                 raise
             except _CliError:
                 raise
             except Exception as error:
-                raise _CliError(f"frame {index}: {error}", 1) from error
-            if drawn.shape[:2] == (output_height, output_width):
-                padded = drawn
-            else:
-                padded = np.zeros((output_height, output_width, 3), dtype=np.uint8)
-                padded[:height, :width] = drawn
-            try:
-                video_frame = _encode_frame(av, padded)
-                video_frame.pts = candidate
-                video_frame.time_base = time_base
-                for packet in output_stream.encode(video_frame):
-                    output_container.mux(packet)
-            except Exception as error:
-                raise _CliError(f"cannot encode frame {index}: {error}", 1) from error
+                message = str(error)
+                if not message.startswith("frame "):
+                    message = f"frame {index}: {message}"
+                raise _CliError(message, 1) from error
+            if wants_video:
+                if drawn.shape[:2] == (output_height, output_width):
+                    padded = drawn
+                else:
+                    padded = np.zeros((output_height, output_width, 3), dtype=np.uint8)
+                    padded[:height, :width] = drawn
+                try:
+                    video_frame = _encode_frame(av, padded)
+                    video_frame.pts = candidate
+                    video_frame.time_base = time_base
+                    for packet in output_stream.encode(video_frame):
+                        output_container.mux(packet)
+                except Exception as error:
+                    raise _CliError(f"cannot encode frame {index}: {error}", 1) from error
             count = index + 1
             if progress and (index == 0 or index % 10 == 0):
                 print(f"\r{count} frames", end="", file=sys.stderr, flush=True)
 
-        try:
-            for packet in output_stream.encode():
-                output_container.mux(packet)
-        except Exception as error:
-            raise _CliError(f"cannot finish video: {error}", 1) from error
-        output_container.close()
-        output_container = None
+        if wants_video:
+            try:
+                for packet in output_stream.encode():
+                    output_container.mux(packet)
+            except Exception as error:
+                raise _CliError(f"cannot finish video: {error}", 1) from error
+            output_container.close()
+            output_container = None
         input_container.close()
         input_container = None
         if progress:
             print(file=sys.stderr)
-        try:
-            temp_path.replace(output)
-        except OSError as error:
-            raise _CliError(f"cannot save {args.save}: {error}", 1) from error
-        temp_path = None
+        for writer in writers:
+            writer._finish()
+        if wants_video:
+            assert output is not None
+            assert temp_path is not None
+            try:
+                temp_path.replace(output)
+            except OSError as error:
+                raise _CliError(f"cannot save {args.save}: {error}", 1) from error
+            temp_path = None
+        for writer in writers:
+            writer._publish()
         elapsed = time.monotonic() - started
+        saved = ([args.save] if args.save is not None else []) + list(args.export or [])
         print(
             f"{count} frames, {len(seen)} objects, tracker {args.tracker}, "
-            f"{elapsed:.1f} s, saved to {args.save}"
+            f"{elapsed:.1f} s, saved to {', '.join(saved)}"
         )
         return 0
     finally:
+        for writer in writers:
+            with contextlib.suppress(Exception):
+                writer.discard()
         if output_container is not None:
             with contextlib.suppress(Exception):
                 output_container.close()

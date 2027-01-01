@@ -5,6 +5,10 @@ changes are listed here.
 
 ## Unreleased
 
+- `tracky.export.TrackWriter` exports tracked frames to CSV, MOTChallenge and COCO files, including
+  tentative and lost tracks, with temporary-file safety and shortest float32-exact numbers. CSV and
+  COCO support rotated boxes. The command line adds repeatable `--export`; `--save` becomes
+  optional when at least one export is given, and skia is not needed without `--save`.
 - `tracky.draw.Drawer` draws boxes, labels and fading trails with skia-python, and
   `tracky run` tracks and draws a video with Ultralytics as an H.264 MP4 (`tracky[video]` extra).
   `--tracker` takes a preset name or a saved `.toml` or `.json` config file.

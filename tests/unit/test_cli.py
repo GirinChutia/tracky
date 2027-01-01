@@ -356,6 +356,7 @@ def test_run_help_names_every_option(capsys: pytest.CaptureFixture[str]) -> None
     for option in (
         "--model",
         "--save",
+        "--export",
         "--tracker",
         "--imgsz",
         "--conf",
@@ -972,3 +973,458 @@ def test_failure_and_interrupt_leave_no_broken_output(
         for name in list(tmp_path.iterdir()):
             if name.suffix == ".mp4" and name.name != "clip.mp4":
                 name.unlink()
+
+
+def test_export_only_needs_no_skia_or_drawing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "tracks.csv"
+    write_video(video, count=3)
+    install_detector(monkeypatch, Recorder())
+
+    def fail_import() -> None:
+        raise AssertionError("skia must not be imported without --save")
+
+    monkeypatch.setitem(sys.modules, "skia", None)
+    monkeypatch.setattr(cli, "_import_skia", fail_import)
+    code, stdout, stderr = run(capsys, str(video), "--model", "fake.pt", "--export", str(output))
+    assert code == 0, stderr
+    assert stderr == ""
+    assert output.exists()
+    assert str(output) in stdout
+    assert "saved to" in stdout
+    assert_no_temp_files(tmp_path, {"clip.mp4", "tracks.csv"})
+
+
+def test_export_csv_mot_and_coco_use_names_times_and_rotated_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    times = [0.0, 0.08, 0.31, 0.75]
+    write_video(video, times=times)
+    csv_path = tmp_path / "tracks.csv"
+    mot_path = tmp_path / "tracks.txt"
+    coco_path = tmp_path / "tracks.json"
+    recorder = Recorder()
+    install_detector(monkeypatch, recorder)
+    code, stdout, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(csv_path),
+        "--export",
+        str(mot_path),
+        "--export",
+        str(coco_path),
+    )
+    assert code == 0, stderr
+    assert stderr == ""
+    assert all(str(path) in stdout for path in (csv_path, mot_path, coco_path))
+    assert "saved to" in stdout
+    csv_rows = csv_path.read_text(encoding="utf-8").splitlines()
+    assert csv_rows[0].startswith("frame,time_s,track_id,class_id,class_name,score,")
+    assert len(csv_rows) > 1
+    fields = csv_rows[1].split(",")
+    frame_number = int(fields[0])
+    assert 1 <= frame_number <= 4
+    assert float(fields[1]) == pytest.approx(times[frame_number - 1], abs=1e-5)
+    assert fields[4] == "person"
+    assert {int(row.split(",")[0]) for row in csv_rows[1:]} <= {1, 2, 3, 4}
+    assert max(int(row.split(",")[0]) for row in csv_rows[1:]) == 4
+
+    mot_lines = mot_path.read_text(encoding="utf-8").splitlines()
+    assert mot_lines
+    assert all(len(line.split(",")) == 10 for line in mot_lines)
+    result = tracky.eval.evaluate_mot(mot_path, mot_path)
+    assert result.hota == pytest.approx(1.0)
+    assert result.mota == pytest.approx(1.0)
+    assert result.idf1 == pytest.approx(1.0)
+
+    coco = json.loads(coco_path.read_text(encoding="utf-8"))
+    assert coco["videos"][0]["name"] == video.name == "clip.mp4"
+    assert len(coco["images"]) == 4
+    assert [image["file_name"] for image in coco["images"]] == [
+        "000001.jpg",
+        "000002.jpg",
+        "000003.jpg",
+        "000004.jpg",
+    ]
+    assert all(image["width"] == 64 and image["height"] == 48 for image in coco["images"])
+    for image, expected_time in zip(coco["images"], times, strict=True):
+        assert image["time_s"] == pytest.approx(expected_time, abs=1e-5)
+    assert {"id": 0, "name": "person"} in coco["categories"]
+    assert coco["annotations"]
+    assert all(
+        set(annotation)
+        == {
+            "id",
+            "image_id",
+            "video_id",
+            "category_id",
+            "track_id",
+            "bbox",
+            "area",
+            "score",
+            "iscrowd",
+        }
+        for annotation in coco["annotations"]
+    )
+    assert_no_temp_files(
+        tmp_path,
+        {"clip.mp4", "tracks.csv", "tracks.txt", "tracks.json"},
+    )
+
+
+def test_export_uses_rotated_video_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "phone.mp4"
+    coco_path = tmp_path / "tracks.json"
+    write_video(video, width=32, height=24, count=2, rotation=90)
+    install_detector(monkeypatch, Recorder())
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(coco_path),
+    )
+    assert code == 0, stderr
+    coco = json.loads(coco_path.read_text(encoding="utf-8"))
+    assert coco["images"][0]["width"] == 24
+    assert coco["images"][0]["height"] == 32
+
+
+def test_export_save_and_exports_list_all_saved_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "out.mp4"
+    csv_path = tmp_path / "tracks.csv"
+    json_path = tmp_path / "tracks.json"
+    write_video(video, count=2)
+    install_detector(monkeypatch, Recorder())
+    code, stdout, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--save",
+        str(output),
+        "--export",
+        str(csv_path),
+        "--export",
+        str(json_path),
+    )
+    assert code == 0, stderr
+    assert "saved to" in stdout
+    for path in (output, csv_path, json_path):
+        assert str(path) in stdout
+        assert path.exists()
+    assert_no_temp_files(
+        tmp_path,
+        {"clip.mp4", "out.mp4", "tracks.csv", "tracks.json"},
+    )
+
+
+def test_export_requires_save_or_export_and_known_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    install_detector(monkeypatch, Recorder())
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt")
+    assert code == 2
+    assert len(stderr.splitlines()) == 1
+    assert "--export" in stderr
+    assert "--save" in stderr
+    assert "Traceback" not in stderr
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+    bad = tmp_path / "tracks.avi"
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", "--export", str(bad))
+    assert code == 2
+    assert len(stderr.splitlines()) == 1
+    assert ".csv" in stderr
+    assert ".txt" in stderr
+    assert ".json" in stderr
+    assert "Traceback" not in stderr
+    assert not bad.exists()
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+
+def test_export_existing_file_is_refused_and_kept_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "tracks.csv"
+    write_video(video, count=3)
+    output.write_text("keep", encoding="utf-8")
+    install_detector(monkeypatch, Recorder())
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", "--export", str(output))
+    assert code == 1
+    assert len(stderr.splitlines()) == 1
+    assert "already exists" in stderr
+    assert "Traceback" not in stderr
+    assert output.read_text(encoding="utf-8") == "keep"
+    assert_no_temp_files(tmp_path, {"clip.mp4", "tracks.csv"})
+
+    recorder = Recorder()
+    recorder.fail_at = 1
+    install_detector(monkeypatch, recorder)
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(output),
+        "--force",
+    )
+    assert code == 1
+    assert len(stderr.splitlines()) == 1
+    assert output.read_text(encoding="utf-8") == "keep"
+    assert_no_temp_files(tmp_path, {"clip.mp4", "tracks.csv"})
+
+
+def test_export_outputs_may_not_collide_with_each_other_or_video(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    install_detector(monkeypatch, Recorder())
+    first = tmp_path / "tracks.csv"
+    second = f"{tmp_path}/./tracks.csv"
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(first),
+        "--export",
+        second,
+    )
+    assert code == 1
+    assert len(stderr.splitlines()) == 1
+    assert "same file" in stderr
+    assert "Traceback" not in stderr
+    assert not first.exists()
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+    named_video = tmp_path / "clip.csv"
+    write_video(named_video, count=2)
+    original = named_video.read_bytes()
+    code, _, stderr = run(
+        capsys,
+        str(named_video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(named_video),
+        "--force",
+    )
+    assert code == 1
+    assert len(stderr.splitlines()) == 1
+    assert "VIDEO" in stderr
+    assert "Traceback" not in stderr
+    assert named_video.read_bytes() == original
+    assert_no_temp_files(tmp_path, {"clip.mp4", "clip.csv"})
+
+
+def test_export_rotated_boxes_to_mot_is_a_clear_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "tracks.txt"
+    write_video(video, count=3)
+    install_detector(monkeypatch, Recorder(oriented=True))
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(output),
+    )
+    assert code in (1, 2)
+    assert len(stderr.splitlines()) == 1
+    assert "rotated" in stderr
+    assert "MOT" in stderr
+    assert ".txt" in stderr
+    assert "Traceback" not in stderr
+    assert not output.exists()
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+    config_path = tmp_path / "oriented.json"
+    tracky.presets.bytetrack(geometry="oriented").save(config_path)
+    loaded: list[str] = []
+
+    class ShouldNotLoad:
+        def __init__(self, weights: str) -> None:
+            loaded.append(weights)
+
+    module = ModuleType("ultralytics")
+    module.YOLO = ShouldNotLoad  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--export",
+        str(output),
+        "--tracker",
+        str(config_path),
+    )
+    assert code in (1, 2)
+    assert len(stderr.splitlines()) == 1
+    assert "rotated" in stderr
+    assert "MOT" in stderr
+    assert "Traceback" not in stderr
+    assert not loaded
+    assert not output.exists()
+    assert_no_temp_files(tmp_path, {"clip.mp4", "oriented.json"})
+
+
+def test_export_failure_and_interrupt_leave_no_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=3)
+    for attribute, expected in (("fail_at", 1), ("interrupt_at", 130)):
+        output = tmp_path / f"{attribute}.mp4"
+        csv_path = tmp_path / f"{attribute}.csv"
+        json_path = tmp_path / f"{attribute}.json"
+        output.write_bytes(b"keep video")
+        csv_path.write_text("keep csv", encoding="utf-8")
+        json_path.write_text("keep json", encoding="utf-8")
+        recorder = Recorder()
+        setattr(recorder, attribute, 1)
+        install_detector(monkeypatch, recorder)
+        code, _, stderr = run(
+            capsys,
+            str(video),
+            "--model",
+            "fake.pt",
+            "--save",
+            str(output),
+            "--export",
+            str(csv_path),
+            "--export",
+            str(json_path),
+            "--force",
+        )
+        assert code == expected
+        assert len(stderr.splitlines()) == 1
+        assert "Traceback" not in stderr
+        assert output.read_bytes() == b"keep video"
+        assert csv_path.read_text(encoding="utf-8") == "keep csv"
+        assert json_path.read_text(encoding="utf-8") == "keep json"
+        assert_no_temp_files(
+            tmp_path,
+            {
+                "clip.mp4",
+                output.name,
+                csv_path.name,
+                json_path.name,
+            },
+        )
+        for path in (output, csv_path, json_path):
+            path.unlink()
+        assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+
+def test_coco_write_failure_leaves_no_csv_or_mp4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "out.mp4"
+    csv_path = tmp_path / "tracks.csv"
+    json_path = tmp_path / "tracks.json"
+    write_video(video, count=2)
+
+    def fail_write(self: Any) -> None:
+        self._file.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tracky.export.TrackWriter, "_write_coco", fail_write)
+    install_detector(monkeypatch, Recorder())
+    code, _, stderr = run(
+        capsys,
+        str(video),
+        "--model",
+        "fake.pt",
+        "--save",
+        str(output),
+        "--export",
+        str(csv_path),
+        "--export",
+        str(json_path),
+    )
+    assert code == 1
+    assert len(stderr.splitlines()) == 1
+    assert "Traceback" not in stderr
+    for path in (output, csv_path, json_path):
+        assert not path.exists()
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="umask is POSIX")
+def test_saved_video_and_exports_get_normal_and_overwritten_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    output = tmp_path / "out.mp4"
+    csv_path = tmp_path / "tracks.csv"
+    json_path = tmp_path / "tracks.json"
+    write_video(video, count=2)
+    previous = os.umask(0o022)
+    try:
+        install_detector(monkeypatch, Recorder())
+        code, _, stderr = run(
+            capsys,
+            str(video),
+            "--model",
+            "fake.pt",
+            "--save",
+            str(output),
+            "--export",
+            str(csv_path),
+            "--export",
+            str(json_path),
+        )
+    finally:
+        os.umask(previous)
+    assert code == 0, stderr
+    for path in (output, csv_path, json_path):
+        assert path.stat().st_mode & 0o777 == 0o644
+
+    csv_path.chmod(0o640)
+    output.chmod(0o600)
+    previous = os.umask(0o022)
+    try:
+        install_detector(monkeypatch, Recorder())
+        code, _, stderr = run(
+            capsys,
+            str(video),
+            "--model",
+            "fake.pt",
+            "--save",
+            str(output),
+            "--export",
+            str(csv_path),
+            "--export",
+            str(json_path),
+            "--force",
+        )
+    finally:
+        os.umask(previous)
+    assert code == 0, stderr
+    assert output.stat().st_mode & 0o777 == 0o600
+    assert csv_path.stat().st_mode & 0o777 == 0o640
+    assert json_path.stat().st_mode & 0o777 == 0o644
