@@ -170,9 +170,9 @@ def _enlarge_oriented(box: FloatArray, buffer: float) -> FloatArray:
     return out
 
 
-def _points_of(box: FloatArray) -> list[tuple[float, float]]:
+def _points_of(box: FloatArray, origin: FloatArray) -> list[tuple[float, float]]:
     corners = oriented_corners(box)
-    return [(float(row[0]), float(row[1])) for row in corners]
+    return [(float(row[0]) - float(origin[0]), float(row[1]) - float(origin[1])) for row in corners]
 
 
 def _clip_convex(
@@ -221,7 +221,8 @@ def _polygon_area(points: list[tuple[float, float]]) -> float:
 
 
 def _oriented_intersection(a: FloatArray, b: FloatArray) -> list[tuple[float, float]]:
-    return _clip_convex(_points_of(a), _points_of(b))
+    origin = np.array([a[0], a[1]], dtype=np.float64)
+    return _clip_convex(_points_of(a, origin), _points_of(b, origin))
 
 
 def oriented_iou(a: FloatArray, b: FloatArray, buffer: float = 0.0) -> float:
@@ -233,7 +234,7 @@ def oriented_iou(a: FloatArray, b: FloatArray, buffer: float = 0.0) -> float:
     if inter <= 0.0:
         return 0.0
     union = float(box_a[2] * box_a[3] + box_b[2] * box_b[3] - inter)
-    return inter / union if union > 0.0 else 0.0
+    return min(max(inter / union, 0.0), 1.0) if union > 0.0 else 0.0
 
 
 def oriented_iou_matrix(tracks: FloatArray, dets: FloatArray, buffer: float = 0.0) -> FloatArray:
@@ -253,7 +254,7 @@ def _oriented_bbsi(box_a: FloatArray, box_b: FloatArray) -> float:
     if inter <= 0.0:
         return 0.0
     union = float(box_a[2] * box_a[3] + box_b[2] * box_b[3] - inter)
-    iou_value = inter / union if union > 0.0 else 0.0
+    iou_value = min(max(inter / union, 0.0), 1.0) if union > 0.0 else 0.0
     xs = [point[0] for point in polygon]
     ys = [point[1] for point in polygon]
     ow = max(xs) - min(xs)

@@ -154,16 +154,16 @@ impl OrientedBoxes {
     /// Add one box `[cx, cy, w, h, angle]` and cache its axis-aligned bounds.
     pub fn push(&mut self, [cx, cy, w, h, angle]: [f32; 5]) {
         let angle = crate::oriented::normalize_angle(angle);
-        let half = crate::oriented::aabb_half_extents(w, h, angle);
+        let [x1, y1, x2, y2] = crate::oriented::aabb_bounds(cx, cy, w, h, angle);
         self.cx.push(cx);
         self.cy.push(cy);
         self.w.push(w);
         self.h.push(h);
         self.angle.push(angle);
-        self.x1.push(cx - half[0]);
-        self.y1.push(cy - half[1]);
-        self.x2.push(cx + half[0]);
-        self.y2.push(cy + half[1]);
+        self.x1.push(x1);
+        self.y1.push(y1);
+        self.x2.push(x2);
+        self.y2.push(y2);
     }
 }
 

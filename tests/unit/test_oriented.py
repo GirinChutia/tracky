@@ -511,6 +511,19 @@ def test_stream_pool_with_oriented_trackers() -> None:
             ).result()
 
 
+def test_small_boxes_at_large_coordinates_keep_tracking() -> None:
+    rows = np.zeros((64, 7), dtype=np.float32)
+    rows[:, 0] = 900_000 + np.arange(64) * 20
+    rows[:, 1] = 100
+    rows[:, 2:4] = 0.01
+    rows[:, 5] = 0.9
+    tracker = Tracker("sort", geometry="oriented", fps=30, confirm_hits=1)
+    first = tracker.update(rows)
+    assert first.ids.tolist() == list(range(1, 65))
+    second = tracker.update(rows)
+    assert second.ids.tolist() == first.ids.tolist()
+
+
 def test_explain_shows_geometry() -> None:
     text = Tracker("bytetrack", geometry="oriented").explain()
     assert "geometry              oriented" in text

@@ -471,14 +471,30 @@ fn oriented_selection_uses_cached_aabb_boxes() {
     e.update_with_embedder(&track, 0.0, None, &mut embedder)
         .unwrap();
     assert_eq!(embedder.calls, 1);
-    // The embedder sees the tight cached AABB, not [cx, cy, w, h].
+    // The embedder sees the tight cached AABB, not [cx, cy, w, h]. The cached
+    // bounds round outwards, so a positive size never collapses.
     let sin = f64::from(angle.sin().abs());
     let cos = f64::from(angle.cos().abs());
-    let half_x = f64::midpoint(100.0 * cos, 10.0 * sin) as f32;
-    let half_y = f64::midpoint(100.0 * sin, 10.0 * cos) as f32;
+    let half_x = f64::midpoint(100.0 * cos, 10.0 * sin);
+    let half_y = f64::midpoint(100.0 * sin, 10.0 * cos);
+    let round_out = |value: f64, up: bool| {
+        let rounded = value as f32;
+        if up && f64::from(rounded) < value {
+            f32::from_bits(rounded.to_bits() + 1)
+        } else if !up && f64::from(rounded) > value {
+            f32::from_bits(rounded.to_bits() - 1)
+        } else {
+            rounded
+        }
+    };
     close(
         &embedder.boxes[0][0],
-        &[50.0 - half_x, 50.0 - half_y, 50.0 + half_x, 50.0 + half_y],
+        &[
+            round_out(50.0 - half_x, false),
+            round_out(50.0 - half_y, false),
+            round_out(50.0 + half_x, true),
+            round_out(50.0 + half_y, true),
+        ],
     );
     // A box at the AABB corner overlaps the AABB but not the rotated box. It is fresh,
     // has memory and overlaps one track, so it is not embedded.

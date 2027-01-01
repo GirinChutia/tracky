@@ -2,7 +2,7 @@
 
 use tracky_core::appearance::{Rows, Vectors, normalize};
 use tracky_core::boxes::{Boxes, OrientedBoxes};
-use tracky_core::oriented::{aabb_half_extents, normalize_angle, oriented_iou};
+use tracky_core::oriented::{aabb_bounds, normalize_angle, oriented_iou};
 use tracky_core::state::{Reader, StateError, Writer};
 use tracky_core::tracks::{Affine, TrackState, Tracks};
 
@@ -1545,8 +1545,7 @@ impl Engine {
                         .expect("oriented tracks have an angle")
                         .pos[row],
                 );
-                let [hx, hy] = aabb_half_extents(w, h, angle);
-                [cx - hx, cy - hy, cx + hx, cy + hy]
+                aabb_bounds(cx, cy, w, h, angle)
             } else {
                 [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h]
             };
@@ -1961,13 +1960,9 @@ fn usable_oriented(t: &Tracks, row: usize) -> bool {
     });
     let [cx, cy, w, h] = [t.cx(), t.cy(), t.w(), t.h()].map(|c| c.pos[row]);
     let angle = normalize_angle(t.angle().expect("oriented tracks have an angle").pos[row]);
-    let half = aabb_half_extents(w, h, angle);
-    let near = |center: f32, size: f32| {
-        [center - size, center + size]
-            .iter()
-            .all(|edge| edge.abs() <= LARGEST_COORDINATE)
-    };
-    finite && near(cx, half[0]) && near(cy, half[1])
+    let bounds = aabb_bounds(cx, cy, w, h, angle);
+    let near = |edge: f32| edge.abs() <= LARGEST_COORDINATE;
+    finite && bounds.iter().all(|&edge| near(edge))
 }
 
 /// A predicted track is kept only if its filter is finite and its box is within

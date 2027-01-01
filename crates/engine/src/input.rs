@@ -5,7 +5,7 @@
 #![allow(clippy::needless_bitwise_bool, clippy::manual_range_contains)]
 
 use tracky_core::boxes::{Boxes, OrientedBoxes};
-use tracky_core::oriented::{aabb_half_extents, normalize_angle};
+use tracky_core::oriented::{aabb_bounds, normalize_angle};
 
 use crate::error::Error;
 
@@ -221,16 +221,16 @@ impl Detections {
 fn store_oriented(boxes: &mut OrientedBoxes, i: usize, row: &[f32; 7]) {
     let [cx, cy, w, h, angle, _, _] = *row;
     let angle = normalize_angle(angle);
-    let half = aabb_half_extents(w, h, angle);
+    let [x1, y1, x2, y2] = aabb_bounds(cx, cy, w, h, angle);
     boxes.cx[i] = cx;
     boxes.cy[i] = cy;
     boxes.w[i] = w;
     boxes.h[i] = h;
     boxes.angle[i] = angle;
-    boxes.x1[i] = cx - half[0];
-    boxes.y1[i] = cy - half[1];
-    boxes.x2[i] = cx + half[0];
-    boxes.y2[i] = cy + half[1];
+    boxes.x1[i] = x1;
+    boxes.y1[i] = y1;
+    boxes.x2[i] = x2;
+    boxes.y2[i] = y2;
 }
 
 // The comparisons are all false for NaN, so no separate finiteness test.
@@ -246,14 +246,8 @@ fn valid_oriented_box(&[cx, cy, w, h, angle, _, _]: &[f32; 7]) -> bool {
         .fold(true, |ok, v| ok & v.is_finite());
     let near = |v: f32| v.is_finite() & (v.abs() <= LARGEST_COORDINATE);
     let normalized = normalize_angle(angle);
-    let half = aabb_half_extents(w, h, normalized);
-    finite
-        & (w > 0.0)
-        & (h > 0.0)
-        & near(cx - half[0])
-        & near(cy - half[1])
-        & near(cx + half[0])
-        & near(cy + half[1])
+    let [x1, y1, x2, y2] = aabb_bounds(cx, cy, w, h, normalized);
+    finite & (w > 0.0) & (h > 0.0) & near(x1) & near(y1) & near(x2) & near(y2)
 }
 
 fn valid_oriented(&[cx, cy, w, h, angle, _, _]: &[f32; 7]) -> bool {

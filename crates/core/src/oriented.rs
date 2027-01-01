@@ -21,7 +21,7 @@ const LARGE_PAIRS: usize = 60_000;
 /// Share limit for large problems.
 const SORT_BELOW_SHARE_LARGE: f32 = 0.8;
 
-type Point = [f32; 2];
+type Point = [f64; 2];
 
 /// Half extents `[hx, hy]` of the axis-aligned bounding box of an oriented box.
 #[inline]
@@ -31,6 +31,71 @@ pub fn aabb_half_extents(w: f32, h: f32, angle: f32) -> [f32; 2] {
     let hx = f64::midpoint(f64::from(w) * cos.abs(), f64::from(h) * sin.abs());
     let hy = f64::midpoint(f64::from(w) * sin.abs(), f64::from(h) * cos.abs());
     [hx as f32, hy as f32]
+}
+
+/// The axis-aligned bounds `[x1, y1, x2, y2]` of an oriented box, rounded outwards
+/// so that a box with positive size never collapses to an empty bound.
+#[must_use]
+pub fn aabb_bounds(cx: f32, cy: f32, w: f32, h: f32, angle: f32) -> [f32; 4] {
+    let (sin, cos) = f64::from(angle).sin_cos();
+    let hx = f64::midpoint(f64::from(w) * cos.abs(), f64::from(h) * sin.abs());
+    let hy = f64::midpoint(f64::from(w) * sin.abs(), f64::from(h) * cos.abs());
+    let [x1, x2] = outward_bounds(f64::from(cx), hx);
+    let [y1, y2] = outward_bounds(f64::from(cy), hy);
+    [x1, y1, x2, y2]
+}
+
+/// The `f32` bounds around `center` of half extent `half`, rounded outwards.
+fn outward_bounds(center: f64, half: f64) -> [f32; 2] {
+    let low = lower_f32(center - half);
+    let high = upper_f32(center + half);
+    if half > 0.0 && low >= high {
+        [next_down(low), next_up(high)]
+    } else {
+        [low, high]
+    }
+}
+
+/// Round `value` down to an `f32`.
+fn lower_f32(value: f64) -> f32 {
+    let rounded = value as f32;
+    if rounded.is_finite() && f64::from(rounded) > value {
+        next_down(rounded)
+    } else {
+        rounded
+    }
+}
+
+/// Round `value` up to an `f32`.
+fn upper_f32(value: f64) -> f32 {
+    let rounded = value as f32;
+    if rounded.is_finite() && f64::from(rounded) < value {
+        next_up(rounded)
+    } else {
+        rounded
+    }
+}
+
+/// The next `f32` below `x`.
+fn next_down(x: f32) -> f32 {
+    if x.is_nan() {
+        x
+    } else if x == f32::INFINITY {
+        f32::MAX
+    } else if x == f32::NEG_INFINITY {
+        f32::NEG_INFINITY
+    } else if x == 0.0 {
+        -f32::from_bits(1)
+    } else if x > 0.0 {
+        f32::from_bits(x.to_bits() - 1)
+    } else {
+        f32::from_bits(x.to_bits() + 1)
+    }
+}
+
+/// The next `f32` above `x`.
+fn next_up(x: f32) -> f32 {
+    -next_down(-x)
 }
 
 /// Normalize an angle into `[-pi/2, pi/2)`.
@@ -63,11 +128,12 @@ pub fn align_oriented(target: f32, w: f32, h: f32, angle: f32) -> (f32, f32, f32
     }
 }
 
-/// The four corners of an oriented box in counter-clockwise polygon order.
+/// The four corners of an oriented box in counter-clockwise polygon order, relative
+/// to `origin`.
 #[inline]
-fn corners([cx, cy, w, h, angle]: [f32; 5]) -> [Point; 4] {
+fn corners([cx, cy, w, h, angle]: [f32; 5], origin: [f64; 2]) -> [Point; 4] {
     let (sin, cos) = f64::from(angle).sin_cos();
-    let (cx, cy) = (f64::from(cx), f64::from(cy));
+    let (cx, cy) = (f64::from(cx) - origin[0], f64::from(cy) - origin[1]);
     let hw = 0.5 * f64::from(w);
     let hh = 0.5 * f64::from(h);
     let ux = hw * cos;
@@ -75,10 +141,10 @@ fn corners([cx, cy, w, h, angle]: [f32; 5]) -> [Point; 4] {
     let vx = hh * sin;
     let vy = hh * cos;
     [
-        [(cx - ux - vx) as f32, (cy - uy - vy) as f32],
-        [(cx + ux - vx) as f32, (cy + uy - vy) as f32],
-        [(cx + ux + vx) as f32, (cy + uy + vy) as f32],
-        [(cx - ux + vx) as f32, (cy - uy + vy) as f32],
+        [cx - ux - vx, cy - uy - vy],
+        [cx + ux - vx, cy + uy - vy],
+        [cx + ux + vx, cy + uy + vy],
+        [cx - ux + vx, cy - uy + vy],
     ]
 }
 
@@ -126,8 +192,8 @@ fn clip_edge(
 
 /// Sutherland-Hodgman intersection of two convex quads, on stack buffers.
 fn clip_quads(a: [Point; 4], b: [Point; 4]) -> ([Point; 8], usize) {
-    let mut front = [[0.0_f32; 2]; 8];
-    let mut back = [[0.0_f32; 2]; 8];
+    let mut front = [[0.0_f64; 2]; 8];
+    let mut back = [[0.0_f64; 2]; 8];
     front[..4].copy_from_slice(&a);
     let mut count = 4;
     for edge in 0..4 {
@@ -140,24 +206,23 @@ fn clip_quads(a: [Point; 4], b: [Point; 4]) -> ([Point; 8], usize) {
     (front, count)
 }
 
-fn polygon_area(points: &[Point; 8], count: usize) -> f32 {
+fn polygon_area(points: &[Point; 8], count: usize) -> f64 {
     if count < 3 {
         return 0.0;
     }
     let mut twice = 0.0_f64;
     for i in 0..count {
         let j = (i + 1) % count;
-        let (xi, yi) = (f64::from(points[i][0]), f64::from(points[i][1]));
-        let (xj, yj) = (f64::from(points[j][0]), f64::from(points[j][1]));
-        twice += xi * yj - yi * xj;
+        twice += points[i][0] * points[j][1] - points[i][1] * points[j][0];
     }
-    (0.5 * twice.abs()) as f32
+    0.5 * twice.abs()
 }
 
 /// Area and axis-aligned bounds `[min_x, min_y, max_x, max_y]` of the intersection
 /// polygon, or `None` when the boxes do not overlap with positive area.
-pub(crate) fn intersection_metrics(a: [f32; 5], b: [f32; 5]) -> Option<(f32, [f32; 4])> {
-    let (poly, count) = clip_quads(corners(a), corners(b));
+pub(crate) fn intersection_metrics(a: [f32; 5], b: [f32; 5]) -> Option<(f64, [f64; 4])> {
+    let origin = [f64::from(a[0]), f64::from(a[1])];
+    let (poly, count) = clip_quads(corners(a, origin), corners(b, origin));
     let area = polygon_area(&poly, count);
     if count < 3 || area <= 0.0 {
         return None;
@@ -180,7 +245,15 @@ pub(crate) fn intersection_metrics(a: [f32; 5], b: [f32; 5]) -> Option<(f32, [f3
             max_y = p[1];
         }
     }
-    Some((area, [min_x, min_y, max_x, max_y]))
+    Some((
+        area,
+        [
+            min_x + origin[0],
+            min_y + origin[1],
+            max_x + origin[0],
+            max_y + origin[1],
+        ],
+    ))
 }
 
 /// Exact intersection-over-union of two oriented boxes, `[cx, cy, w, h, angle]`.
@@ -191,8 +264,12 @@ pub fn oriented_iou(a: [f32; 5], b: [f32; 5]) -> f32 {
     let Some((inter, _)) = intersection_metrics(a, b) else {
         return 0.0;
     };
-    let union = a[2] * a[3] + b[2] * b[3] - inter;
-    if union > 0.0 { inter / union } else { 0.0 }
+    let union = f64::from(a[2]) * f64::from(a[3]) + f64::from(b[2]) * f64::from(b[3]) - inter;
+    if union > 0.0 {
+        (inter / union).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
 }
 
 /// Exact oriented intersection area and its bounding box.
@@ -201,7 +278,17 @@ pub fn oriented_iou(a: [f32; 5], b: [f32; 5]) -> f32 {
 /// boxes only touch or are disjoint.
 #[must_use]
 pub fn oriented_intersection_aabb(a: [f32; 5], b: [f32; 5]) -> Option<(f32, [f32; 4])> {
-    intersection_metrics(a, b)
+    intersection_metrics(a, b).map(|(area, bounds)| {
+        (
+            area as f32,
+            [
+                bounds[0] as f32,
+                bounds[1] as f32,
+                bounds[2] as f32,
+                bounds[3] as f32,
+            ],
+        )
+    })
 }
 
 fn scaled(a: [f32; 5], scale: f32) -> [f32; 5] {
@@ -419,7 +506,7 @@ fn sorted_search(
         }
         let last = low;
         hits.clear();
-        for &key in &order[first..last] {
+        for &key in &order[first..last.max(first)] {
             let j = key as u32 as usize;
             if det_x1[j] >= tx2 || det_x2[j] <= tx1 || det_y1[j] >= ty2 || det_y2[j] <= ty1 {
                 continue;

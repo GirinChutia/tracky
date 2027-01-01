@@ -97,6 +97,95 @@ fn wraparound_normalization_and_alignment() {
 }
 
 #[test]
+fn oriented_iou_is_translation_invariant_and_clamped() {
+    let base_a = [0.0_f32, 0.0, 4.0, 0.1, 0.1];
+    let base_b = [0.0_f32, 0.0, 4.0, 0.1, 0.11];
+    let expected = oriented_iou(base_a, base_b);
+    assert!(expected > 0.0 && expected < 1.0);
+    let shifted_a = [100.0_f32, 50.0, 4.0, 0.1, 0.1];
+    let shifted_b = [102.0_f32, 50.0, 4.0, 0.1, 0.11];
+    let shifted = oriented_iou(shifted_a, shifted_b);
+    for c in [0.0_f32, 100.0, 100_000.0, 900_000.0] {
+        for a in [[c, c, 4.0, 0.1, 0.1], [c + 100.0, c + 50.0, 4.0, 0.1, 0.1]] {
+            let identical = oriented_iou(a, a);
+            assert!(
+                (0.0..=1.0).contains(&identical),
+                "{c}: identical IoU {identical} is out of range"
+            );
+            assert!(
+                (identical - 1.0).abs() < 1e-5,
+                "{c}: identical IoU {identical} is not 1"
+            );
+        }
+        let a = [c, c, 4.0, 0.1, 0.1];
+        let b = [c, c, 4.0, 0.1, 0.11];
+        let got = oriented_iou(a, b);
+        assert!(
+            (got - expected).abs() < 1e-6,
+            "{c}: {got} does not match {expected}"
+        );
+        let a = [c + 100.0, c + 50.0, 4.0, 0.1, 0.1];
+        let b = [c + 102.0, c + 50.0, 4.0, 0.1, 0.11];
+        let got = oriented_iou(a, b);
+        assert!(
+            (got - shifted).abs() < 1e-6,
+            "{c}: {got} does not match {shifted}"
+        );
+    }
+}
+
+#[test]
+fn cached_bounds_never_collapse_for_thin_boxes() {
+    for c in [0.0_f32, 100_000.0, 900_000.0] {
+        for angle in [0.0_f32, 0.3] {
+            let mut boxes = OrientedBoxes::default();
+            boxes.push([c, c, 0.01, 0.01, angle]);
+            assert!(
+                boxes.x1[0] < boxes.cx[0] && boxes.cx[0] < boxes.x2[0],
+                "{c} {angle}: x bounds [{}, {}] around {}",
+                boxes.x1[0],
+                boxes.x2[0],
+                boxes.cx[0]
+            );
+            assert!(
+                boxes.y1[0] < boxes.cy[0] && boxes.cy[0] < boxes.y2[0],
+                "{c} {angle}: y bounds [{}, {}] around {}",
+                boxes.y1[0],
+                boxes.y2[0],
+                boxes.cy[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn small_boxes_at_large_coordinates_do_not_panic_in_sorted_gating() {
+    let mut tracks = OrientedBoxes::default();
+    let mut dets = OrientedBoxes::default();
+    for i in 0..64 {
+        let cx = 900_000.0 + i as f32 * 20.0;
+        tracks.push([cx, 100.0, 0.01, 0.01, 0.0]);
+        dets.push([cx, 100.0, 0.01, 0.01, 0.0]);
+    }
+    let mut candidates = Candidates::default();
+    oriented_iou_candidates(
+        tracks.as_ref(),
+        dets.as_ref(),
+        0.0,
+        0.0,
+        Gating::Sorted,
+        &mut OrientedOverlapScratch::default(),
+        &mut candidates,
+    );
+    assert_eq!(candidates.cols, 64);
+    assert_eq!(candidates.gain.len(), 64);
+    for i in 0..64 {
+        assert_eq!(candidates.col[i], i as u32);
+        assert!(candidates.gain[i] > 0.99, "{i}: {}", candidates.gain[i]);
+    }
+}
+
+#[test]
 fn buffered_candidates_and_all_gatings_are_identical() {
     let mut tracks = OrientedBoxes::default();
     let mut dets = OrientedBoxes::default();

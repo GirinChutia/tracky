@@ -23,7 +23,7 @@ const SMALLEST: f32 = f32::from_bits(1);
 use crate::boxes::{BoxesRef, OrientedBoxesRef};
 use crate::candidates::Candidates;
 use crate::filter::measurement_variance;
-use crate::oriented::{align_oriented, oriented_intersection_aabb};
+use crate::oriented::{align_oriented, intersection_metrics};
 use crate::tracks::{Observation, Tracks};
 
 /// Replace the `IoU` of each pair with the `BBSI` of its two boxes:
@@ -108,14 +108,20 @@ pub fn bbsi_oriented(tracks: OrientedBoxesRef<'_>, dets: OrientedBoxesRef<'_>, c
         for (gain, &col) in c.gain[start..end].iter_mut().zip(&c.col[start..end]) {
             let j = col as usize;
             let det_box = [dets.cx[j], dets.cy[j], dets.w[j], dets.h[j], dets.angle[j]];
-            let Some((inter, bounds)) = oriented_intersection_aabb(track_box, det_box) else {
+            let Some((inter, bounds)) = intersection_metrics(track_box, det_box) else {
                 *gain = 0.0;
                 continue;
             };
-            let union = track_box[2] * track_box[3] + det_box[2] * det_box[3] - inter;
-            let iou = if union > 0.0 { inter / union } else { 0.0 };
-            let ow = bounds[2] - bounds[0];
-            let oh = bounds[3] - bounds[1];
+            let union = f64::from(track_box[2]) * f64::from(track_box[3])
+                + f64::from(det_box[2]) * f64::from(det_box[3])
+                - inter;
+            let iou = if union > 0.0 {
+                (inter / union).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let ow = (bounds[2] - bounds[0]) as f32;
+            let oh = (bounds[3] - bounds[1]) as f32;
             let cw = tx2.max(dets.x2[j]) - tx1.min(dets.x1[j]);
             let ch = ty2.max(dets.y2[j]) - ty1.min(dets.y1[j]);
             let sw = ow / (ow + (track_box[2] - det_box[2]).abs());
