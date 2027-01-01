@@ -55,6 +55,36 @@ to pick.
 `"sfsort"` also needs the size of your frames in pixels, as in
 `tracky.Tracker("sfsort", fps=30, image_size=(1920, 1080))`.
 
+## Use your detector's results
+
+Pass a detector's result directly with `update_from`:
+
+| Result | Read from |
+|---|---|
+| Ultralytics `Results` | `boxes.xyxy`, `boxes.conf`, `boxes.cls`; rotated models: `obb.xywhr`, `obb.conf`, `obb.cls` |
+| supervision `Detections` | `xyxy`, `confidence`, `class_id`; rotated boxes: `data["xyxyxyxy"]` |
+| torchvision and Hugging Face | a mapping with `"boxes"`, `"scores"` and `"labels"` |
+| A list or tuple from a detector | exactly one result; call once per frame |
+
+`update_from` converts with the tracker's geometry. Rotated results need
+`geometry="oriented"`. This example uses a mapping, so it needs no detector:
+
+```python
+result = {
+    "boxes": np.array([[100, 50, 140, 130], [300, 60, 360, 200]], dtype=np.float32),
+    "scores": np.array([0.9, 0.8], dtype=np.float32),
+    "labels": np.array([0, 2]),
+}
+from_detector = tracky.Tracker("bytetrack", fps=30)
+from_detector.update_from(result)
+tracks_from_detector = from_detector.update_from(result)
+print(tracks_from_detector.ids)
+```
+
+```text
+[1 2]
+```
+
 ## Read the results
 
 As arrays, with one entry per track:

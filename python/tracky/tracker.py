@@ -574,6 +574,33 @@ class Tracker:
                 "at most 16777216. Use Tracker(..., invalid='drop') to ignore such boxes"
             ) from None
 
+    def update_from(
+        self,
+        result: object,
+        timestamp: float | None = None,
+        *,
+        camera: npt.ArrayLike | None = None,
+        embeddings: npt.ArrayLike | None = None,
+        image: object = None,
+        embedder: Callable[[object, npt.NDArray[np.float32]], npt.ArrayLike] | None = None,
+    ) -> Tracks:
+        """Track one frame from a detector's result.
+
+        Converts ``result`` with `tracky.adapters.detections` using this tracker's
+        geometry, then calls `update`. See `tracky.adapters.detections` for the
+        supported results.
+        """
+        from tracky.adapters import detections  # noqa: PLC0415 (keeps import tracky light)
+
+        return self.update(
+            detections(result, geometry=self._config.geometry),
+            timestamp,
+            camera=camera,
+            embeddings=embeddings,
+            image=image,
+            embedder=embedder,
+        )
+
     def reset(self) -> None:
         """Forget all tracks and the time, for a new video. Ids and stats continue."""
         self._engine.reset()

@@ -55,11 +55,7 @@ video = model(
     "video.mp4", stream=True, conf=0.1
 )
 for result in video:
-    # x1, y1, x2, y2, score, class
-    boxes = result.boxes.data
-    boxes = boxes.cpu().numpy()
-
-    tracks = tracker.update(boxes)
+    tracks = tracker.update_from(result)
     print(tracks.ids, tracks.boxes)
 ```
 
@@ -94,7 +90,7 @@ for (i, image) in (0..).zip(&images) {
 
 `tracks.ids` has one ID for each box in `tracks.boxes`. An object gets its ID the second time tracky sees it, so a false detection in a single frame doesn't get one.
 
-**Another detector:** pass one row for each box, `x1, y1, x2, y2, score, class`. The [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) shows how to convert other formats. YOLO is only an example here, and Ultralytics has its own license (AGPL-3.0).
+**Another detector:** `update_from` reads Ultralytics `Results` (including rotated `obb`), supervision `Detections`, and torchvision or Hugging Face mappings with `boxes`, `scores` and `labels`. Other detectors can pass one row for each box, `x1, y1, x2, y2, score, class`; the [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) shows the formats. YOLO is only an example here, and Ultralytics has its own license (AGPL-3.0).
 
 **Python:** install the detector with `pip install ultralytics`.
 

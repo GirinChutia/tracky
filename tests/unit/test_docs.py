@@ -50,7 +50,19 @@ class YOLO:
         for x in (100, 105, 110):
             rows = np.array([[x, 50, x + 40, 130, 0.9, 0]], dtype=np.float32)
             tensor = SimpleNamespace(cpu=lambda rows=rows: SimpleNamespace(numpy=lambda: rows))
-            yield SimpleNamespace(boxes=SimpleNamespace(data=tensor))
+            boxes = SimpleNamespace(
+                data=tensor,
+                xyxy=SimpleNamespace(
+                    cpu=lambda rows=rows: SimpleNamespace(numpy=lambda: rows[:, :4])
+                ),
+                conf=SimpleNamespace(
+                    cpu=lambda rows=rows: SimpleNamespace(numpy=lambda: rows[:, 4])
+                ),
+                cls=SimpleNamespace(
+                    cpu=lambda rows=rows: SimpleNamespace(numpy=lambda: rows[:, 5])
+                ),
+            )
+            yield SimpleNamespace(boxes=boxes)
 
 
 @pytest.mark.parametrize("name", FILES)

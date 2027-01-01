@@ -5,6 +5,9 @@ changes are listed here.
 
 ## Unreleased
 
+- `tracky.adapters.detections(result)` and `Tracker.update_from(result, ...)` accept
+  Ultralytics, supervision, torchvision and Hugging Face results directly, for
+  axis-aligned and oriented boxes.
 - `tracky-engine` has `presets::tracky()`, the `Spec` of the default `tracky` preset, for Rust users.
 - `benchmarks/reproduce.sh` repeats the README benchmark with one command: it downloads the videos,
   finds the boxes, runs 25 trackers, scores them with TrackEval and compares the result with
