@@ -1,16 +1,16 @@
 # Tools
 
-tracky ships five tools around the tracker, plus drawing and a command line:
+These modules work with the tracks: they save, score, tune and explain them.
 
-| Module | What it does |
+| I want to | Module |
 |---|---|
-| `tracky.eval` | HOTA, CLEAR MOT and IDF1 scores |
-| `tracky.cache` | Saves a sequence and replays it through any tracker |
-| `tracky.export` | Writes tracks to CSV, MOT or COCO files |
-| `tracky.tune` | Searches for config values that balance accuracy and speed |
-| `tracky.debug` | Traces every match, miss, removal and ID switch |
-| `tracky.draw` | Draws boxes, labels and trails on frames |
-| `tracky` command | Tracks and draws or exports a video with Ultralytics |
+| [Export tracks to CSV, MOT or COCO](#export-tracks-trackyexport) | `tracky.export` |
+| [Score tracks against labels](#score-tracks-trackyeval) | `tracky.eval` |
+| [Save detections and replay them](#cache-sequences-trackycache) | `tracky.cache` |
+| [Search for better settings](#tune-settings-trackytune) | `tracky.tune` |
+| [Find out why an ID changed](#find-the-cause-of-id-switches-trackydebug) | `tracky.debug` |
+
+To draw tracks or process a whole video, see [Command line](command-line.md).
 
 The Python examples run in order, as one program.
 
@@ -26,7 +26,7 @@ from tracky.export import TrackWriter
 from tracky.tune import FloatRange, IntRange, apply_overrides, tune
 ```
 
-## Evaluating: `tracky.eval`
+## Score tracks: `tracky.eval`
 
 `tracky.eval.evaluate(gt, pred)` scores one sequence. `gt` and `pred` hold one
 `(ids, boxes)` pair per frame; a `pred` frame may also be a `Tracks` object returned by
@@ -58,8 +58,8 @@ print(result.tp, result.fp, result.fn, result.idsw)
 ```
 
 ```text
-0.7876 0.75 0.8696
-10 1 2 0
+0.7368 0.75 0.8571
+9 0 3 0
 ```
 
 `EvalResult` has these fields:
@@ -81,7 +81,7 @@ print(combined.tp, combined.gt_dets)
 ```
 
 ```text
-20 24
+18 24
 ```
 
 `evaluate_mot(gt_path, pred_path)` reads MOTChallenge text files directly.
@@ -107,7 +107,7 @@ print(from_files.hota)
 
 `tracky.evaluate` is an alias for `tracky.eval.evaluate`.
 
-## Caching: `tracky.cache`
+## Cache sequences: `tracky.cache`
 
 `CacheWriter` collects frames, and `writer.save(path)` writes them to one NumPy
 `.npz` file and returns a `SequenceCache`. `load_cache(path)` reads it back.
@@ -147,7 +147,7 @@ print(len(replayed), len(loaded[5].detections))
   `SequenceCache.load(path)` the same as `load_cache(path)`. Saving with
   `compressed=True` uses `np.savez_compressed`.
 
-## Exporting: `tracky.export`
+## Export tracks: `tracky.export`
 
 `TrackWriter(path, *, format=None, names=None, image_size=None, video=None,
 overwrite=False)` writes one frame per `append(tracks, time=...)` call, in order,
@@ -192,7 +192,7 @@ On the command line, repeat `--export` to write the same files:
 tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt --export tracks.json
 ```
 
-## Tuning: `tracky.tune`
+## Tune settings: `tracky.tune`
 
 `tune(base, sequences, space, ...)` searches config fields. `base` is a `Config`
 or a preset name, with preset options as extra keywords. `sequences` is one
@@ -276,7 +276,7 @@ print(changed.scores.strong, changed.stages[0].min_similarity)
 0.7 0.3
 ```
 
-## Debugging: `tracky.debug`
+## Find the cause of ID switches: `tracky.debug`
 
 `trace(config_or_preset, sequence, ground_truth=None, ...)` replays a sequence
 through a tracker that returns tentative, confirmed and lost tracks, and records
@@ -345,78 +345,3 @@ print(json.loads(traced.to_json()) == data)
 11 {'track_removed_before_reappear': 1}
 True
 ```
-
-## Drawing and the command line
-
-`tracky.draw.Drawer` draws boxes, labels and trails with skia-python. Install the
-optional packages with `pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"`; the command line also needs
-`pip install ultralytics`. Ultralytics has its own license (AGPL-3.0). On Linux,
-skia-python needs the system packages `libegl1`, `libgl1` and `libfontconfig1`.
-
-`Drawer(*, names=None, trail_s=2.4, boxes=True, labels=True, brightness=0.86,
-color_order="bgr")` takes names as a mapping or sequence from class ID to name. A
-label is `person 12`, or `12` without a name. `drawer.draw(image, tracks, time)`
-takes a `[height, width, 3]` uint8 image in the chosen color order, a `Tracks`
-object and the time in seconds, which must not go backwards. It returns a new
-array in the same color order and never changes `image`. A trail starts at the
-bottom center of a box, is smoothed, and tapers and fades with age. It fades out
-when the track is no longer returned. Rotated `[M, 5]` boxes are drawn at their
-angle, with an upright label above the highest corner and a trail from the
-center. Labels stay
-inside the image. `drawer.reset()` forgets the trails.
-
-```python
-import numpy as np
-from tracky import Tracker
-from tracky.draw import Drawer
-
-tracker = Tracker("bytetrack", fps=30)
-drawer = Drawer(names={0: "person"})
-image = np.zeros((120, 200, 3), dtype=np.uint8)
-dets = np.array([[80, 30, 120, 110, 0.9, 0]], dtype=np.float32)
-tracker.update(dets)
-tracks = tracker.update(dets + np.array([4, 0, 4, 0, 0, 0], dtype=np.float32))
-drawn = drawer.draw(image, tracks, time=1 / 30)
-print(drawn.shape, drawn.dtype)
-```
-
-```text
-(120, 200, 3) uint8
-```
-
-The command line tracks a video with an Ultralytics model and writes a drawn
-H.264 MP4 (yuv420p) that browsers play. It reads and writes the video with PyAV.
-The output has the input's size, padded by one pixel when a side is odd, and the
-input's own frame times, including variable frame rate. Rotation metadata is
-applied so phone videos come out upright. Colors are converted to BT.709 limited
-range and tagged, and sound is left out. For small or distant objects,
-`--imgsz 1280` usually helps most, but runs slower.
-
-```sh
-tracky run video.mp4 --model yolo26n.pt --save out.mp4
-tracky run video.mp4 --model yolo26n.pt --save out.mp4 \
-  --tracker tracky --imgsz 1280 --conf 0.1 --classes 0 2 --no-trails --no-labels --device cpu
-tracky run video.mp4 --model yolo26n.pt --save out.mp4 --tracker config.json
-tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt --export tracks.json
-tracky --version
-```
-
-`--tracker` defaults to `tracky` and takes a preset name or a path to a `.toml` or
-`.json` config file from `Config.save`. The command line does not
-support appearance yet, so it rejects a tracker that needs appearance vectors,
-such as `deepocsort`, before loading the model. `--imgsz` sets the model input size, a whole
-number of at least 32; without it, the model uses its own size. `--conf`
-defaults to `0.1`; `--classes` keeps only the listed class IDs, `--no-trails` and
-`--no-labels` turn off trails and labels, and `--device` passes a device to
-Ultralytics. `--save` is optional; at least one of `--save` and `--export` is
-required. Without `--save` nothing is drawn or encoded and skia is not needed.
-The `--save` file must end in `.mp4`. Repeat `--export` for `.csv`, `.txt` or `.json` files;
-exports use the detector's names, the frame times and the video's size after
-rotation. A `.txt` MOT file cannot hold rotated boxes. The command
-writes each output to a temporary file next to its target and renames it only when
-the whole run succeeds, so a failure or Ctrl-C leaves no broken output. It refuses
-to overwrite a file unless you pass `--force`, and no output may be the same file
-as VIDEO or as another output. Progress goes to stderr only on a terminal, and
-one short summary at the end gives the frames, objects seen, tracker name, time
-and every saved path. Expected failures print one line on stderr and return exit
-code 1 or 2.

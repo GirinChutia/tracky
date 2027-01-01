@@ -408,7 +408,7 @@ def botsort(
     meant for people who cross each other. It chooses only among pairs whose boxes already
     overlap enough, and a track is gone after ``max_unseen_s``, so it does not find a person
     who reappears somewhere else. It costs one dot product per candidate pair. See
-    ``docs/config.md``.
+    ``docs/reid.md``.
 
     Args:
         strong_score: a detection above this score is strong, 0 to 1. From the paper.
@@ -871,7 +871,7 @@ def deepocsort(
     embeddings stand out (paper, 3.4), and each track's embedding is updated with a weight
     that depends on the detection's score (paper, 3.3). The second stage still uses boxes
     only, as in the paper. The final rescue stage of ``ocsort`` follows it. ``update``
-    needs ``embeddings=``. See ``docs/config.md``.
+    needs ``embeddings=``. See ``docs/reid.md``.
 
     Args:
         min_score: detections at or below this score are ignored, 0 to 1. From OC-SORT,
@@ -982,7 +982,7 @@ def hybridsort(
     With ``appearance=True``, the first stage also gives a bonus to pairs whose
     embeddings stand out (Deep OC-SORT, section 3.4), and each track's embedding is
     updated with a weight that depends on the detection's score (Deep OC-SORT, section
-    3.3). ``update`` then needs ``embeddings=``. See ``docs/config.md``.
+    3.3). ``update`` then needs ``embeddings=``. See ``docs/reid.md``.
 
     Args:
         strong_score: a detection above this score is strong, 0 to 1. Ours.

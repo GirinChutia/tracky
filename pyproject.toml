@@ -42,7 +42,7 @@ video = ["skia-python>=138", "av>=14"]
 tracky = "tracky.cli:main"
 
 [project.urls]
-Documentation = "https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md"
+Documentation = "https://github.com/GirinChutia/tracky/blob/main/docs/README.md"
 Source = "https://github.com/GirinChutia/tracky"
 Changelog = "https://github.com/GirinChutia/tracky/blob/main/CHANGELOG.md"
 Issues = "https://github.com/GirinChutia/tracky/issues"

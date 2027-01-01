@@ -8,10 +8,8 @@ builds, those tests are skipped with the reason.
 # Test helpers pass values of many types through.
 # ruff: noqa: ANN401
 
-import contextlib
 import importlib
 import importlib.util
-import io
 import pickle
 import re
 import subprocess
@@ -448,38 +446,6 @@ def test_bad_arguments_are_named(tmp_path: Path, kwargs: dict[str, Any], message
     path = write_model(tmp_path, make_model(size=(4, 4)))
     with pytest.raises(ValueError, match=message):
         reid.OnnxEmbedder(path, size=(4, 4), **kwargs)
-
-
-def guide_examples() -> list[tuple[str, str | None]]:
-    """The Python blocks of ``docs/reid.md``, with the output shown after each one.
-
-    A block whose first line is a comment starting "Not run" is left out: it needs a
-    tracker or a model that this test does not have.
-    """
-    text = (ROOT / "docs" / "reid.md").read_text(encoding="utf-8")
-    fence = re.compile(r"^```(\w*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
-    blocks = list(fence.finditer(text))
-    found: list[tuple[str, str | None]] = []
-    for block, after in zip(blocks, [*blocks[1:], None], strict=True):
-        if block[1] != "python" or block[2].startswith("# Not run"):
-            continue
-        shown = None
-        if after and after[1] == "text" and not text[block.end() : after.start()].strip():
-            shown = after[2]
-        found.append((block[2], shown))
-    return found
-
-
-def test_guide_examples_run_and_print_what_is_shown(tmp_path: Path) -> None:
-    examples = guide_examples()
-    assert len(examples) == 2
-    namespace: dict[str, object] = {}
-    for code, shown in examples:
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            exec(compile(code, "docs/reid.md", "exec"), namespace)
-        if shown is not None:
-            assert output.getvalue() == shown
 
 
 class Recorder:

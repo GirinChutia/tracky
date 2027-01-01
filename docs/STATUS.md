@@ -61,14 +61,14 @@ All are configs of the same engine, so their parts can be mixed.
       `Stats.embedder_calls` and `Stats.embedded_boxes`; see
       [decision 0009](decisions/0009-selective-reid.md)
 - [x] `tracky.reid`: image crops, and `OnnxEmbedder` for your own ONNX model (`tracky[onnx]`); no weights included
-- [x] Guides: quickstart, configuration, accuracy, motion noise, appearance models, [tools](tools.md)
+- [x] Guides, listed in the [documentation index](README.md); tests run their examples and check every link
 - [x] Release workflow for PyPI, prepared but never run
 - [x] Joint review of appearance, the image tools and the `tracky` preset; all its fixes are done
 - [x] Written from papers only, MIT or Apache-2.0, with sources in [`PROVENANCE.md`](../PROVENANCE.md)
 
 ### Tools
 
-All five are documented in [docs/tools.md](tools.md).
+[Tools](tools.md) and [Command line](command-line.md) describe them.
 
 - [x] `tracky.eval`: pure-Rust `f64` HOTA (19 alphas), CLEAR MOT and IDF1 for axis-aligned and
       oriented boxes, multi-sequence aggregation and MOTChallenge CSV files; matches TrackEval to

@@ -5,6 +5,9 @@ changes are listed here.
 
 ## Unreleased
 
+- The documentation has an index, `docs/README.md`, and new guides: choosing and tuning a tracker,
+  presets, moving cameras, rotated boxes, the command line and using tracky in an application.
+  `docs/config.md` is now only the reference.
 - `tracky.export.TrackWriter` exports tracked frames to CSV, MOTChallenge and COCO files, including
   tentative and lost tracks, with temporary-file safety and shortest float32-exact numbers. CSV and
   COCO support rotated boxes. The command line adds repeatable `--export`; `--save` becomes

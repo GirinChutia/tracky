@@ -1,7 +1,8 @@
 """Every Python block in the README and the guides runs, with the output shown.
 
 The blocks of one file run in order and share their names. A ``text`` block that
-directly follows a Python block is the output that block must print.
+directly follows a Python block is the output that block must print. A block that
+starts with ``# Not run here`` needs a model, a camera or a video, and is skipped.
 """
 
 import contextlib
@@ -18,9 +19,23 @@ import pytest
 import tracky
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ["README.md", "docs/quickstart.md", "docs/config.md", "docs/motion-noise.md"]
+GUIDES = [
+    "choose-a-tracker",
+    "command-line",
+    "config",
+    "deployment",
+    "motion-noise",
+    "moving-cameras",
+    "presets",
+    "quickstart",
+    "reid",
+    "rotated-boxes",
+    "tools",
+]
+FILES = ["README.md", *(f"docs/{guide}.md" for guide in GUIDES)]
 REPOSITORY = "https://github.com/GirinChutia/tracky/blob/main/"
-LINK = re.compile(r"\]\(([^)#\s]+)")
+LINK = re.compile(r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)")
+HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 
 
@@ -29,7 +44,7 @@ def examples(text: str) -> list[tuple[int, str, str | None]]:
     blocks = list(FENCE.finditer(text))
     found = []
     for block, after in zip(blocks, [*blocks[1:], None], strict=True):
-        if block[1] != "python":
+        if block[1] != "python" or block[2].startswith("# Not run here"):
             continue
         expected = None
         if after and after[1] == "text" and not text[block.end() : after.start()].strip():
@@ -69,6 +84,8 @@ class YOLO:
 def test_examples_run_and_print_what_is_shown(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if "from tracky.draw import" in (ROOT / name).read_text(encoding="utf-8"):
+        pytest.importorskip("skia")
     monkeypatch.chdir(tmp_path)  # some examples save files
     detector = ModuleType("ultralytics")
     detector.YOLO = YOLO  # type: ignore[attr-defined]
@@ -85,16 +102,36 @@ def test_examples_run_and_print_what_is_shown(
             assert output.getvalue() == expected, f"output of the block at {name}:{line}"
 
 
-def test_links_point_to_files_that_exist() -> None:
+def anchors(page: Path) -> set[str]:
+    """The anchors GitHub gives the headings of ``page``."""
+    text = FENCE.sub("", page.read_text(encoding="utf-8"))
+    return {
+        re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+        for heading in HEADING.findall(text)
+    }
+
+
+def test_links_point_to_files_and_headings_that_exist() -> None:
     pages = [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), ROOT / "benchmarks/README.md"]
     for page in pages:
-        for link in LINK.findall(page.read_text(encoding="utf-8")):
+        for link, anchor in LINK.findall(page.read_text(encoding="utf-8")):
             if link.startswith(REPOSITORY):
-                assert (ROOT / link.removeprefix(REPOSITORY)).exists(), f"{page.name}: {link}"
-            elif "://" not in link:
+                target = ROOT / link.removeprefix(REPOSITORY)
+            elif "://" in link:
+                continue
+            else:
                 # PyPI shows the README on its own, where relative links lead nowhere.
-                assert page != ROOT / "README.md", f"relative link in the README: {link}"
-                assert (page.parent / link).exists(), f"{page.name}: {link}"
+                assert not link or page != ROOT / "README.md", f"relative link in README: {link}"
+                target = page.parent / link if link else page
+            assert target.exists(), f"{page.name}: {link}"
+            if anchor and target.suffix == ".md":
+                assert anchor in anchors(target), f"{page.name}: {link}#{anchor}"
+
+
+def test_every_guide_is_in_the_docs_index() -> None:
+    index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
+    for page in ROOT.glob("docs/*.md"):
+        assert page.name == "README.md" or f"({page.name})" in index, page.name
 
 
 def test_changelog_describes_this_version() -> None:

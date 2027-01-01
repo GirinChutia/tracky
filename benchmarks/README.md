@@ -372,7 +372,7 @@ minimum shift of its direction, on made-up crowds; see
 [decision 0003](../docs/decisions/0003-motion-trackers.md#one-departure-from-a-paper).
 `benchmarks.appearance` counts the ID switches of `botsort` and `deepocsort` with and without
 appearance on made-up crowds with noisy embeddings, and times one update with 512 numbers per
-embedding; see [Appearance](../docs/config.md#appearance).
+embedding; see [Match by appearance](../docs/reid.md#how-much-it-helps).
 
 ## Plug in a tracker
 
