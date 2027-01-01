@@ -127,11 +127,6 @@ tracker = tracky.Tracker("ocsort", fps=30)
 
 ## Results
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accuracy-latency-dark.svg">
-  <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="docs/assets/accuracy-latency-light.svg">
-</picture>
-
 HOTA (higher is better) of all 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance. Bold marks the best preset:
 
 | Preset | MOT17 | SportsMOT | MOT20 | DanceTrack | µs per frame (MOT17, Apple M5) |
@@ -148,7 +143,7 @@ HOTA (higher is better) of all 11 presets with default settings, on the same YOL
 | [`sfsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort) | 65.67 | 75.57 | 29.55 | 55.55 | **2.2** |
 | [`sort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 61.95 | 71.47 | 67.86 | 49.24 | **2.2** |
 
-See the [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) for 14 trackers from other packages, the method, and its limits.
+See the [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) for a plot of accuracy against speed, 14 trackers from other packages, and the method.
 
 ### Reproduce the results
 
