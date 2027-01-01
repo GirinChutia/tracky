@@ -132,9 +132,9 @@ You can also pass a custom or loaded `Config` object to `Tracker(...)`, or a `.t
   <img alt="Accuracy (HOTA) against median time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20, and DanceTrack." src="docs/assets/accuracy-latency-light.svg">
 </picture>
 
-All 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance:
+HOTA (higher is better) of all 11 presets with default settings, on the same YOLOX-X boxes, without camera motion or appearance:
 
-| Preset | MOT17 | SportsMOT | MOT20 | DanceTrack | µs per frame |
+| Preset | MOT17 | SportsMOT | MOT20 | DanceTrack | µs per frame (MOT17, Apple M5) |
 |---|---:|---:|---:|---:|---:|
 | [`tracky`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#tracky) | **68.20** | 79.37 | 73.81 | **61.50** | 2.9 |
 | [`hybridsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#hybridsort) | 67.14 | 78.27 | 73.57 | 60.27 | 3.1 |
@@ -148,13 +148,6 @@ All 11 presets with default settings, on the same YOLOX-X boxes, without camera 
 | [`sfsort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sfsort) | 65.67 | 75.57 | 29.55 | 55.55 | 2.2 |
 | [`sort`](https://github.com/GirinChutia/tracky/blob/main/docs/presets.md#sort-and-bytetrack) | 61.95 | 71.47 | 67.86 | 49.24 | 2.2 |
 | Best BoxMOT tracker | 68.05<br>OccluBoost | **82.63**<br>HybridSORT | **74.03**<br>BoT-SORT | 59.62<br>HybridSORT | 765.7 |
-
-Scores are HOTA, where higher is better, and bold is the best of all 25 trackers we tested. Times are medians on MOT17, for the tracker alone, on one thread of an Apple M5; `tracky` takes 19 µs in MOT20's crowds. `deepocsort` equals `ocsort` here because appearance is off. The last row is the most accurate tracker from another package on each dataset. All four are from BoxMOT.
-
-- **Speed:** on each dataset, `tracky` is 43 to 55 times faster than the fastest tracker from another package, and 138 to 334 times faster than the most accurate one.
-- **Accuracy:** `tracky` leads on DanceTrack. On MOT17 its lead is too small to be certain. BoxMOT is ahead on SportsMOT and slightly ahead on MOT20.
-- **Moving cameras:** with `camera=`, `tracky` rises from 79.37 to 80.72 on SportsMOT. Measuring the camera motion takes about 2 ms per frame.
-- **Limits:** we chose the defaults of `tracky` on these four datasets, so expect lower scores on other videos.
 
 The [detailed results](https://github.com/GirinChutia/tracky/blob/main/docs/benchmark.md) cover all 25 trackers, the method, and its limits.
 

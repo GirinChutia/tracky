@@ -22,8 +22,7 @@ changes are listed here.
 - `benchmarks/reproduce.sh` repeats the README benchmark with one command: it downloads the videos,
   finds the boxes, runs 25 trackers, scores them with TrackEval and compares the result with
   `docs/benchmarks/results.json`.
-- Corrected the MOT17 results with YOLOX-X boxes, which were too low for every tracker. See
-  `docs/benchmark.md`.
+- Corrected the MOT17 results with YOLOX-X boxes, which were too low for every tracker.
 - MOT17 and MOT20 now use the same ablation split as BoxMOT.
 - Corrected the benchmark again: the detector now gets normalized images, as in its training, and MOT20
   is scored with its own rules. Most scores rose for every package. The `tracky` preset is first on MOT17
