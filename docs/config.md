@@ -811,10 +811,11 @@ callback's `repr` if it has no name. `reconfigure()` can switch callbacks or rem
 live.
 
 In Rust, implement `tracky_engine::CustomFactor` and pass it to
-`Engine::update_with_custom`. Its `evaluate` receives the stage and factor indices, the
-`CustomTracks`, `CustomDetections` and `CustomPairs` views, and fills `out` with one
-factor per pair. A missing hook raises `Error::CustomMissing`; a hook error or bad factor
-fails the frame and leaves the engine unchanged.
+`Engine::update_with_custom`, or to `Engine::update_with_embedder_and_custom` with selective
+ReID. Its `evaluate` receives the stage and factor indices, the `CustomTracks`,
+`CustomDetections` and `CustomPairs` views, and fills `out` with one factor per pair. A
+missing hook raises `Error::CustomMissing`; a hook error or bad factor fails the frame and
+leaves the engine unchanged.
 
 ## Every setting
 

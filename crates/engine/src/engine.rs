@@ -262,13 +262,39 @@ impl<'a> Frame<'a> {
     /// which cannot happen for a state the engine just encoded.
     #[allow(clippy::must_use_candidate)] // Tracking is the point.
     pub fn run_with_embedder(self, embedder: &mut dyn Embedder) -> Result<&'a Output, Error> {
+        self.run_with_embedder_and_custom(embedder, None)
+    }
+
+    /// Track the frame with `embedder` and `custom`, embedding only the detections a
+    /// selective `ReID` needs.
+    ///
+    /// On any error of the embedder, the custom factor or the frame, the whole frame
+    /// is rolled back: stats, tracks, time and each track's last embedded time are
+    /// unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Embedder`] if the embedder fails, [`Error::Custom`] or
+    /// [`Error::CustomMissing`] if a custom factor fails or has no hook, or the
+    /// appearance errors of an embedding shape, width or value.
+    ///
+    /// # Panics
+    ///
+    /// If restoring the internal snapshot of a frame that failed fails, which cannot
+    /// happen for a state the engine just encoded.
+    #[allow(clippy::must_use_candidate)] // Tracking is the point.
+    pub fn run_with_embedder_and_custom(
+        self,
+        embedder: &mut dyn Embedder,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<&'a Output, Error> {
         let time = self.time;
         let camera = self.camera;
         let engine = self.engine;
         let mut writer = std::mem::take(&mut engine.selective.snapshot);
         writer.clear();
         engine.encode_state(&mut writer);
-        let result = engine.step_with_embedder(time, camera, embedder);
+        let result = engine.step_with_embedder(time, camera, embedder, custom);
         if result.is_err() {
             let mut reader = Reader::new(writer.as_slice());
             engine
@@ -782,8 +808,29 @@ impl Engine {
         camera: Option<CameraInput<'_>>,
         embedder: &mut dyn Embedder,
     ) -> Result<&Output, Error> {
+        self.update_with_embedder_and_custom(rows, time, camera, embedder, None)
+    }
+
+    /// [`Engine::update_with_embedder`] with `custom` for any custom similarity
+    /// factors.
+    ///
+    /// If the embedder or the hook fails, the frame is rolled back and changes
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::update_with_embedder`], and [`Error::Custom`] if a custom factor
+    /// fails.
+    pub fn update_with_embedder_and_custom(
+        &mut self,
+        rows: &[f32],
+        time: f64,
+        camera: Option<CameraInput<'_>>,
+        embedder: &mut dyn Embedder,
+        custom: Option<&mut dyn CustomFactor>,
+    ) -> Result<&Output, Error> {
         if let Some(frame) = self.load_with_embedder(rows, time, camera)? {
-            frame.run_with_embedder(embedder)?;
+            frame.run_with_embedder_and_custom(embedder, custom)?;
         } else {
             self.out.clear();
         }
@@ -910,10 +957,11 @@ impl Engine {
         time: f64,
         camera: Option<Affine>,
         embedder: &mut dyn Embedder,
+        custom: Option<&mut dyn CustomFactor>,
     ) -> Result<(), Error> {
         self.begin(time, camera);
         self.embed_selected(time, embedder)?;
-        self.finish(time, camera, None)
+        self.finish(time, camera, custom)
     }
 
     /// Select the detections that need an embedding and call `embedder` for them once,

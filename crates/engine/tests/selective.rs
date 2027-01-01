@@ -4,8 +4,8 @@ mod common;
 
 use common::{at, flat, spec, with_options};
 use tracky_engine::{
-    AppearanceFloor, Embedder, Engine, Error, Memory, Options, Plan, Reader, Spec, Term, Writer,
-    dets, states,
+    AppearanceFloor, CustomDetections, CustomFactor, CustomPairs, CustomTracks, Embedder, Engine,
+    Error, Memory, Options, Plan, Reader, Spec, Term, Writer, dets, states,
 };
 
 /// What a test embedder returns.
@@ -503,6 +503,76 @@ fn oriented_selection_uses_cached_aabb_boxes() {
         .unwrap();
     assert_eq!(embedder.calls, 1);
     assert_eq!(e.stats().embedded_boxes, 1);
+}
+
+struct RecordingFactor {
+    fail: bool,
+    calls: usize,
+}
+
+impl CustomFactor for RecordingFactor {
+    fn evaluate(
+        &mut self,
+        _stage: usize,
+        _factor_index: usize,
+        _tracks: CustomTracks<'_>,
+        _dets: CustomDetections<'_>,
+        pairs: CustomPairs<'_>,
+        out: &mut [f32],
+    ) -> Result<(), String> {
+        self.calls += 1;
+        if self.fail {
+            return Err("custom boom".to_string());
+        }
+        out.fill(1.0);
+        assert_eq!(out.len(), pairs.len());
+        Ok(())
+    }
+}
+
+#[test]
+fn selective_reid_with_a_custom_factor_calls_it_and_rolls_back_on_errors() {
+    let mut s = appearance(0.0);
+    s.stages[0].similarity.push(Term::Custom { index: 0 });
+    let mut e = engine(&s);
+    let rows = flat(&[at(0.0)]);
+    let mut embedder = TestEmbedder::new(&[1.0, 0.0]);
+    let mut factor = RecordingFactor {
+        fail: false,
+        calls: 0,
+    };
+
+    // No tracks yet, so no candidate pairs and no custom call.
+    let out = e
+        .update_with_embedder_and_custom(&rows, 0.0, None, &mut embedder, Some(&mut factor))
+        .unwrap();
+    assert_eq!(out.ids, [1]);
+    assert_eq!(factor.calls, 0);
+
+    // A candidate pair calls the factor and keeps the match.
+    let out = e
+        .update_with_embedder_and_custom(&rows, 0.1, None, &mut embedder, Some(&mut factor))
+        .unwrap();
+    assert_eq!(out.ids, [1]);
+    assert_eq!(factor.calls, 1);
+
+    // A factor error reports the custom error and rolls the whole frame back.
+    let before = state_bytes(&e);
+    let stats = e.stats();
+    factor.fail = true;
+    let error = e
+        .update_with_embedder_and_custom(&rows, 0.2, None, &mut embedder, Some(&mut factor))
+        .expect_err("custom factor failed");
+    assert_eq!(
+        error,
+        Error::Custom {
+            stage: 0,
+            factor_index: 0,
+            message: "custom boom".to_string(),
+        }
+    );
+    assert_eq!(state_bytes(&e), before);
+    assert_eq!(e.stats(), stats);
 }
 
 #[test]

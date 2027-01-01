@@ -11,9 +11,13 @@ import pytest
 
 from reference.tracker import ReferenceEngine
 from tracky import (
+    AppearanceFloor,
     AppearanceMemory,
     Config,
     ConfigError,
+    Custom,
+    IoU,
+    Match,
     Stats,
     StreamPool,
     Tracker,
@@ -227,6 +231,68 @@ def test_embedder_results_with_other_layouts_keep_their_rows() -> None:
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
         ]
+
+
+def custom_selective_config(callback: Any) -> Config:
+    return Config(
+        stages=[
+            Match(
+                dets="any",
+                similarity=IoU() * Custom(callback),
+                prefer=[AppearanceFloor()],
+            )
+        ],
+        appearance=AppearanceMemory(refresh_s=0.0),
+    )
+
+
+def test_selective_reid_runs_custom_similarity_callback() -> None:
+    calls = 0
+
+    def callback(tracks: Any, dets: Any, pairs: Any) -> np.ndarray:
+        nonlocal calls
+        calls += 1
+        return np.ones(len(pairs), dtype=np.float32)
+
+    tracker = Tracker(custom_selective_config(callback), fps=30)
+    recorder = Recorder()
+    frame = dets(box(0.0))
+    assert tracker.update(frame, image=IMAGE, embedder=recorder).ids.tolist() == [1]
+    assert tracker.update(frame, image=IMAGE, embedder=recorder).ids.tolist() == [1]
+    assert calls == 1
+    assert recorder.count == 2
+
+
+def test_selective_reid_with_custom_propagates_errors_and_rolls_back() -> None:
+    custom_error: BaseException | None = None
+
+    def callback(tracks: Any, dets: Any, pairs: Any) -> np.ndarray:
+        if custom_error is not None:
+            raise custom_error
+        return np.ones(len(pairs), dtype=np.float32)
+
+    tracker = Tracker(custom_selective_config(callback), fps=30)
+    recorder = Recorder()
+    frame = dets(box(0.0))
+    tracker.update(frame, image=IMAGE, embedder=recorder)
+    saved_state = tracker._engine._save_state()  # type: ignore[attr-defined]
+    saved_stats = tracker.stats
+
+    custom_error = LookupError("custom boom")
+    with pytest.raises(LookupError, match="custom boom"):
+        tracker.update(frame, image=IMAGE, embedder=recorder)
+    assert tracker._engine._save_state() == saved_state  # type: ignore[attr-defined]
+    assert tracker.stats == saved_stats
+
+    custom_error = None
+    recorder.error = RuntimeError("embedder boom")
+    with pytest.raises(RuntimeError, match="embedder boom"):
+        tracker.update(frame, image=IMAGE, embedder=recorder)
+    assert tracker._engine._save_state() == saved_state  # type: ignore[attr-defined]
+    assert tracker.stats == saved_stats
+
+    recorder.error = None
+    assert tracker.update(frame, image=IMAGE, embedder=recorder).ids.tolist() == [1]
 
 
 def test_uncrowded_fresh_track_skips_embedding_until_refresh() -> None:

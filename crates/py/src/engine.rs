@@ -1132,6 +1132,8 @@ impl PyEngine {
         let Stream {
             engine,
             frame: count,
+            has_custom,
+            custom,
             ..
         } = &mut *stream;
         let oriented = engine.geometry() == Geometry::Oriented;
@@ -1182,10 +1184,30 @@ impl PyEngine {
             callable: &embedder,
             error: None,
         };
-        let out = match engine.update_with_embedder(dets.as_slice()?, time, input, &mut adapter) {
+        let mut custom_adapter = PyCustomFactor {
+            py,
+            callables: custom.as_slice(),
+            error: None,
+        };
+        let result = if *has_custom {
+            engine.update_with_embedder_and_custom(
+                dets.as_slice()?,
+                time,
+                input,
+                &mut adapter,
+                Some(&mut custom_adapter),
+            )
+        } else {
+            engine.update_with_embedder(dets.as_slice()?, time, input, &mut adapter)
+        };
+        let out = match result {
             Ok(out) => out,
             Err(error) => {
-                return Err(adapter.error.take().unwrap_or_else(|| value_error(error)));
+                return Err(custom_adapter
+                    .error
+                    .take()
+                    .or_else(|| adapter.error.take())
+                    .unwrap_or_else(|| value_error(error)));
             }
         };
         drop(dets);
