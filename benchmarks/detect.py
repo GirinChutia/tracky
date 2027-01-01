@@ -5,16 +5,19 @@ Usage, after ``benchmarks.download``::
     python -m benchmarks.detect DATA mot17
 
 Uses an NVIDIA GPU or the GPU of an Apple silicon Mac if there is one. Videos that already have
-a detection file are skipped. The settings are those of the published results: 800 x 1440
-input, scores from 0.01 and non-maximum suppression at an overlap of 0.7.
+a detection file are skipped, unless it was made with other settings. The settings are those of
+the published results: 800 x 1440 input, scores from 0.01 and non-maximum suppression at an
+overlap of 0.7.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -22,12 +25,16 @@ import torch
 from numpy.typing import NDArray
 
 from benchmarks.datasets import DATASETS, Dataset, frame_paths, sequence_folders
-from benchmarks.yolox import STRIDES, load
+from benchmarks.yolox import NORM_EPS, STRIDES, load
 
 HEIGHT, WIDTH = 800, 1440
 MIN_SCORE = 0.01
 NMS_OVERLAP = 0.7
 BATCH = 4
+# The colour statistics of ImageNet, in RGB order. These detectors were trained on images
+# normalised with them, as in the older versions of YOLOX.
+MEAN = (0.485, 0.456, 0.406)
+STD = (0.229, 0.224, 0.225)
 
 
 def best_device() -> str:
@@ -48,7 +55,7 @@ def anchors() -> tuple[NDArray[np.float32], NDArray[np.float32]]:
 
 
 def read(path: Path) -> tuple[NDArray[np.float32], float, tuple[int, int]]:
-    """The padded RGB network input, its scale, and the image's width and height."""
+    """The padded, normalised RGB network input, its scale, and the image's width and height."""
     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if image is None:
         raise SystemExit(f"cannot read {path}")
@@ -58,6 +65,7 @@ def read(path: Path) -> tuple[NDArray[np.float32], float, tuple[int, int]]:
     padded = np.full((HEIGHT, WIDTH, 3), 114, dtype=np.uint8)
     padded[: size[1], : size[0]] = cv2.resize(image, size, interpolation=cv2.INTER_LINEAR)
     pixels = padded[:, :, ::-1].astype(np.float32) / 255.0
+    pixels = (pixels - np.array(MEAN, np.float32)) / np.array(STD, np.float32)
     return np.ascontiguousarray(pixels.transpose(2, 0, 1)), scale, (width, height)
 
 
@@ -119,10 +127,39 @@ def detect_sequence(
     return len(paths)
 
 
-def detect(dataset: Dataset, data: Path, device: str) -> None:
-    """Write the missing detection files of one dataset."""
+def settings(dataset: Dataset) -> dict[str, Any]:
+    """Everything that decides which boxes are found, apart from the computer."""
+    return {
+        "weights_sha256": dataset.weights_sha256,
+        "input": [HEIGHT, WIDTH],
+        "mean": list(MEAN),
+        "std": list(STD),
+        "norm_eps": NORM_EPS,
+        "min_score": MIN_SCORE,
+        "nms_overlap": NMS_OVERLAP,
+        "clip": dataset.clip,
+    }
+
+
+def prepare_folder(dataset: Dataset, data: Path) -> Path:
+    """The folder for the detections, without files that were made with other settings."""
     folder = dataset.detections(data)
     folder.mkdir(parents=True, exist_ok=True)
+    stamp = folder / "settings.json"
+    wanted = settings(dataset)
+    if not stamp.is_file() or json.loads(stamp.read_text()) != wanted:
+        old = list(folder.glob("*.txt"))
+        if old:
+            print(f"{dataset.name}: the settings changed, so all boxes are found again")
+        for path in old:
+            path.unlink()
+        stamp.write_text(json.dumps(wanted, indent=1) + "\n")
+    return folder
+
+
+def detect(dataset: Dataset, data: Path, device: str) -> None:
+    """Write the missing detection files of one dataset."""
+    folder = prepare_folder(dataset, data)
     missing = [
         (sequence, folder / f"{sequence.name}.txt")
         for sequence in sequence_folders(dataset.root(data))

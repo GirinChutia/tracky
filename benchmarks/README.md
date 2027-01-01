@@ -35,6 +35,7 @@ once instead of three times.
 Step 3 runs one tracker at a time, because parallel runs would disturb the times. Close other
 programs and connect the power first. If you stop the script, run it again: it keeps finished
 downloads and boxes, and repeats the tracking.
+Boxes that were made with other detector settings are found again.
 
 ### What it downloads
 

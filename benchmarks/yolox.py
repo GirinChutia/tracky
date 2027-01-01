@@ -12,6 +12,9 @@ from pathlib import Path
 import torch
 from torch import Tensor, nn
 
+# YOLOX sets this on every normalisation layer. Checkpoints do not store it.
+NORM_EPS = 1e-3
+
 DEPTH = 1.33
 WIDTH = 1.25
 STRIDES = (8, 16, 32)
@@ -28,7 +31,7 @@ class Conv(nn.Module):
         """Make the layers."""
         super().__init__()
         self.conv = nn.Conv2d(c_in, c_out, size, stride, size // 2, bias=False)
-        self.bn = nn.BatchNorm2d(c_out)
+        self.bn = nn.BatchNorm2d(c_out, eps=NORM_EPS)
         self.act = nn.SiLU()
 
     def forward(self, x: Tensor) -> Tensor:
@@ -195,7 +198,7 @@ class YOLOX(nn.Module):
         self.head = Head(classes)
 
     def forward(self, x: Tensor) -> Tensor:
-        """``[batch, anchors, 5 + classes]`` for RGB images scaled to 0 to 1."""
+        """``[batch, anchors, 5 + classes]`` for images from `benchmarks.detect.read`."""
         return self.head(self.backbone(x))
 
 
