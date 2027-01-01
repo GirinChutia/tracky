@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import re
 import shutil
@@ -38,9 +39,12 @@ def fetch(url: str, start: int, stop: int | None = None) -> tuple[bytes, int]:
     for attempt in range(ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                size = int(response.headers["Content-Range"].rsplit("/", 1)[1])
-                return response.read(), size
-        except (OSError, urllib.error.URLError) as error:
+                found = response.headers["Content-Range"]
+                if response.status != http.HTTPStatus.PARTIAL_CONTENT or found is None:
+                    raise SystemExit(f"cannot download {url}: the server sends only whole files")
+                return response.read(), int(found.rsplit("/", 1)[1])
+        # A connection that drops partway raises IncompleteRead, which is not an OSError.
+        except (OSError, http.client.HTTPException) as error:
             if attempt == ATTEMPTS - 1:
                 raise SystemExit(f"cannot download {url}: {error}") from error
             time.sleep(2**attempt)
@@ -89,8 +93,11 @@ def download_file(url: str, target: Path, sha256: str | None = None) -> None:
     """Download one large file in parts, continuing where an earlier download stopped."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".partial")
-    done = partial.stat().st_size if partial.exists() else 0
     size = fetch(url, 0, 1)[1]
+    done = partial.stat().st_size if partial.exists() else 0
+    if done > size:  # left over from another file
+        partial.unlink()
+        done = 0
     shown = -1
     with partial.open("ab") as opened:
         while done < size:
@@ -164,7 +171,7 @@ def download_videos(dataset: Dataset, data: Path) -> None:
         return
     archive = data / dataset.key / Path(dataset.url).name
     if not archive.is_file():
-        download_file(dataset.url, archive)
+        download_file(dataset.url, archive, dataset.sha256)
     print(f"  unpacking {archive.name}", flush=True)
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as opened:

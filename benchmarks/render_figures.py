@@ -129,8 +129,9 @@ def mark(
 def frontier(trackers: Mapping[str, Mapping[str, Any]]) -> list[tuple[float, float]]:
     """The trackers that no other tracker beats on both time and HOTA, fastest first."""
     found: list[tuple[float, float]] = []
-    points = sorted((float(t["median_us"]), float(t["HOTA"])) for t in trackers.values())
-    for time_us, hota in points:
+    points = [(float(t["median_us"]), float(t["HOTA"])) for t in trackers.values()]
+    # Of trackers with the same time, the most accurate comes first and beats the others.
+    for time_us, hota in sorted(points, key=lambda point: (point[0], -point[1])):
         if not found or hota > found[-1][1]:
             found.append((time_us, hota))
     return found

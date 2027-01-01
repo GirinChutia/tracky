@@ -83,6 +83,13 @@ def combine_dataset(folders: Sequence[Path]) -> dict[str, Any]:
     reports = [_load(folder) for folder in folders]
     scored = json.loads((folders[0] / "trackeval.json").read_text())["trackers"]
     rows = [{row["tracker"]: row for row in report["results"]} for report in reports]
+    everywhere = set(scored).intersection(*rows)
+    left_out = sorted(set(scored).union(*rows) - everywhere)
+    if PRESET in left_out or all(name.startswith("tracky-") for name in everywhere):
+        raise SystemExit(f"{folders[0].name}: missing from a session: {', '.join(left_out)}")
+    if left_out:
+        print(f"{folders[0].name}: left out, missing from a session: {', '.join(left_out)}")
+    rows = [{name: row for name, row in found.items() if name in everywhere} for found in rows]
     for other in rows[1:]:
         for name, row in rows[0].items():
             if any(abs(row[key] - other[name][key]) > 1e-9 for key in METRICS):
@@ -139,6 +146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "python": environment["python"],
         "numpy": environment["numpy"],
         "tracky_git_commit": environment["tracky_git_commit"],
+        "tracky_git_dirty": environment["tracky_git_dirty"],
         "scorer": "TrackEval 12c8791",
         "sessions": len(args.sessions),
         "bootstrap": {"unit": "sequence", "resamples": RESAMPLES, "seed": SEED},

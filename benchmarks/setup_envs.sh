@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENVS=.bench-envs
+rm -f "$ENVS/complete"
 
 create() { # name, Python version, requirements file
   uv venv --quiet --clear --python "$2" "$ENVS/$1"
@@ -16,4 +17,5 @@ done
 create tracky 3.13 benchmarks/envs/tracky.txt
 uv pip install --quiet --python "$ENVS/tracky" --no-deps --reinstall .  # release build
 create trackeval 3.11 benchmarks/envs/trackeval.txt
+touch "$ENVS/complete"  # reproduce.sh runs this script again without it
 echo "Environments are in $ENVS/"

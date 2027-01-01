@@ -28,6 +28,9 @@ class Dataset:
     weights_sha256: str
     sequences: int
     frames: int
+    sha256: str | None = None
+    """Checksum of the archive. Not used for the MOTChallenge archives, which are read in parts:
+    there, the zip format checks each file."""
     clip: bool = True
     """Whether detections are cut off at the image edge, as the labels are."""
     skipped: Mapping[str, int] = field(default_factory=dict)
@@ -76,6 +79,7 @@ DATASETS: dict[str, Dataset] = {
             weights_sha256="eb18381f365a5a50c5dba734422a95ba2277aea926b1eb1d486ee390ac3e312b",
             sequences=45,
             frames=26970,
+            sha256="35f1c585297426a2ec104f645c6bf8684e7e856c536775b167fe3f2ffd388ac3",
         ),
         Dataset(
             key="mot20",
@@ -103,6 +107,7 @@ DATASETS: dict[str, Dataset] = {
             weights_sha256="f76e036f872a57710d9aebdfad2730e1c0e78bc3805e0526fa4b04a9e3c1d13d",
             sequences=25,
             frames=25508,
+            sha256="90ba30973761ce0b81a9654c11086d87537392475ac8bc666d842e645641277c",
         ),
     )
 }

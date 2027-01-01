@@ -19,7 +19,9 @@ SESSIONS=${SESSIONS:-3}
 cd "$(dirname "$0")/.."
 ENVS=.bench-envs
 OUT=benchmarks/results/rerun
-[ -x "$ENVS/trackeval/bin/python" ] || benchmarks/setup_envs.sh
+[ -f "$ENVS/complete" ] || benchmarks/setup_envs.sh
+# A release build of this copy of the repository, so that changes since the last run count.
+uv pip install --quiet --python "$ENVS/tracky" --no-deps --reinstall .
 
 echo "1/5 Download"
 "$ENVS/tracky/bin/python" -m benchmarks.download "$DATA" "$@"
@@ -51,7 +53,10 @@ for dataset in "$@"; do
     >"$OUT/s1/$dataset.trackeval.log" 2>&1 &
   pids+=($!)
 done
-for pid in "${pids[@]}"; do wait "$pid"; done
+for dataset in "$@"; do
+  wait "${pids[0]}" || { tail -n 20 "$OUT/s1/$dataset.trackeval.log" >&2; exit 1; }
+  pids=("${pids[@]:1}")
+done
 
 echo "5/5 Compare with the published results"
 "$ENVS/tracky/bin/python" -m benchmarks.publish "${folders[@]}" \

@@ -35,8 +35,16 @@ def compare(
     lines: list[str] = []
     matches = True
     for key, ours in rerun["datasets"].items():
-        theirs = published["datasets"][key]
+        theirs = published["datasets"].get(key)
+        if theirs is None:
+            lines.append(f"{ours['name']}: no published results to compare with")
+            matches = False
+            continue
         shared = [name for name in theirs["trackers"] if name in ours["trackers"]]
+        if PRESET not in shared:
+            lines.append(f"{ours['name']}: DIFFERS, {PRESET} is missing")
+            matches = False
+            continue
         gaps = {
             name: ours["trackers"][name]["HOTA"] - theirs["trackers"][name]["HOTA"]
             for name in shared
