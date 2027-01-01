@@ -209,6 +209,19 @@ datasets, so confirmation on unseen videos is still needed.
     `seqlength` in `compare.py`; handle equal times in `frontier()`; publish whether the checkout
     had uncommitted changes; test the detector, download and scoring scripts.
 
+11. [ ] Publish 0.1 on PyPI and make the repository public, after the benchmark rerun (item 9)
+12. [x] Detector adapters: `tracker.update_from(result)` for Ultralytics, supervision, torchvision
+    and Hugging Face results, without new required dependencies
+13. [ ] `tracky.draw` (boxes, labels, trails) and a command line such as
+    `tracky run video.mp4 --model yolo26n.pt --save out.mp4`, as an optional install
+14. [ ] Line counting, zones, time in a zone, and speed from a calibrated view
+15. [ ] Clean up finished videos: fill gaps and smooth tracks. Report it apart from live scores
+16. [ ] Carry keypoints and masks along with each track
+17. [ ] Export to CSV, MOT and COCO formats
+18. [ ] Presets by use case (traffic, sports, drone), each tested on real data first
+19. [ ] GStreamer element in Python for 1.24 and newer, as an optional extra. A prototype gave the same
+    ids as calling tracky directly on one MOT17 video. A Rust plugin only if people ask for it
+
 ### Benchmark & publication protocol (agreed)
 
 Follow the same evaluation protocol as peer-reviewed MOT papers (ByteTrack, OC-SORT, BoT-SORT, Hybrid-SORT, BoostTrack++, TrackTrack), BoxMOT, and Roboflow `trackers`:
