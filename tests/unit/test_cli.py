@@ -4,6 +4,7 @@
 
 import json
 import os
+import platform
 import subprocess
 import sys
 from fractions import Fraction
@@ -745,7 +746,7 @@ def test_output_must_end_in_mp4(
 def test_macos_import_filter_drops_duplicate_avf_lines_only(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
     duplicate = (
         b"objc[123]: Class AVFVideo is implemented in both /a and /b. "
         b"One of the two will be used. Which one is undefined.\n"
@@ -941,7 +942,7 @@ def test_linux_skia_load_failure_names_system_packages(
         return real_import(name, package)
 
     monkeypatch.setattr(cli.importlib, "import_module", fake_import)
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
     code, _, stderr = run(capsys, str(video), "--model", "fake.pt", "--save", str(output))
     assert code in (1, 2)
     assert len(stderr.splitlines()) == 1

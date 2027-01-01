@@ -8,6 +8,7 @@ import importlib
 import itertools
 import math
 import os
+import platform
 import sys
 import tempfile
 import time
@@ -96,7 +97,7 @@ def _parser() -> argparse.ArgumentParser:
 @contextlib.contextmanager
 def _quiet_imports() -> Iterator[None]:
     """Drop duplicate AVF class lines from macOS imports."""
-    if sys.platform != "darwin":
+    if platform.system() != "Darwin":
         yield
         return
     saved = os.dup(2)
@@ -138,7 +139,7 @@ def _import_skia() -> None:
 
 
 def _linux_skia() -> str:
-    if sys.platform.startswith("linux"):
+    if platform.system() == "Linux":
         return _LINUX_SKIA
     return f"skia-python failed to load. {_MISSING_PACKAGES}"
 

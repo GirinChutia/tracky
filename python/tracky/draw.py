@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import math
-import sys
+import platform
 from collections import deque
 from collections.abc import Mapping, Sequence
 from numbers import Integral, Real
@@ -55,7 +55,7 @@ def _skia() -> Any:
 
 
 def _load_error() -> str:
-    if sys.platform.startswith("linux"):
+    if platform.system() == "Linux":
         return (
             "skia-python was found but failed to load. On Linux it needs the system packages "
             "libegl1, libgl1 and libfontconfig1."
