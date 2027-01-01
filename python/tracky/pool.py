@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import as_completed as _as_completed
-from threading import Condition
+from threading import Condition, get_ident
 from types import TracebackType
 from typing import Any, Literal, Self, cast
 
@@ -28,12 +28,14 @@ _Job = tuple[tuple[Any, ...], dict[str, Any], Future[Tracks]]
 class _Stream:
     """One stream's tracker and the frames waiting for it."""
 
-    __slots__ = ("draining", "queue", "tracker")
+    __slots__ = ("callbacks", "draining", "queue", "thread", "tracker")
 
     def __init__(self, tracker: Tracker) -> None:
         self.tracker = tracker
         self.queue: deque[_Job] = deque()
         self.draining = False
+        self.thread: int | None = None
+        self.callbacks = False
 
 
 class StreamPool:
@@ -123,6 +125,7 @@ class StreamPool:
         self._condition = Condition()
         self._closed = False
         self._streams: dict[str, _Stream] = {}
+        self._worker_threads: set[int] = set()
         self._pending_tasks = 0
         self._executor = ThreadPoolExecutor(max_workers=count, thread_name_prefix="tracky-pool")
 
@@ -211,10 +214,37 @@ class StreamPool:
     def remove(self, stream_id: str) -> Tracker:
         """Wait for a stream's queued frames to finish, remove it and return its tracker.
 
+        From a worker thread of the pool, never waits: the stream must be idle, or be
+        this thread's own stream with only its completion callbacks left and no queued
+        frames. Otherwise it raises `RuntimeError` and leaves the pool unchanged.
+
         Raises:
             KeyError: `stream_id` is not in the pool.
+            RuntimeError: called from a worker thread while the stream is busy, or on
+                this thread's own stream before its completion callbacks start or while
+                more frames are queued.
         """
         with self._condition:
+            tid = get_ident()
+            if tid in self._worker_threads:
+                stream = self._streams.get(stream_id)
+                if stream is None:
+                    raise KeyError(stream_id)
+                idle = not stream.draining and not stream.queue
+                own_callbacks = stream.thread == tid and stream.callbacks and not stream.queue
+                if not idle and not own_callbacks:
+                    if stream.thread == tid and stream.callbacks:
+                        raise RuntimeError(
+                            f"cannot remove stream {stream_id!r} from its own completion "
+                            "callback: frames are still queued and waiting for them would "
+                            "deadlock"
+                        )
+                    raise RuntimeError(
+                        f"cannot remove stream {stream_id!r} from a worker thread while it "
+                        "is busy: waiting would deadlock"
+                    )
+                del self._streams[stream_id]
+                return stream.tracker
             stream = self._streams.pop(stream_id, None)
             if stream is None:
                 raise KeyError(stream_id)
@@ -258,6 +288,9 @@ class StreamPool:
             A standard ``Future`` whose ``result()`` is the frame's `Tracks`, or
             raises the error from `Tracker.update`.
 
+        Completion callbacks run on the worker thread. A completion callback must not
+        wait on other futures of this pool.
+
         Raises:
             KeyError: `stream_id` is not in the pool.
             RuntimeError: the pool is closed.
@@ -293,6 +326,7 @@ class StreamPool:
 
     def _drain(self, stream: _Stream) -> None:
         """Track frames of a stream, handing off when another stream waits."""
+        tid = get_ident()
         with self._condition:
             self._pending_tasks -= 1
             if not stream.queue:
@@ -300,22 +334,38 @@ class StreamPool:
                 self._condition.notify_all()
                 return
             args, kwargs, future = stream.queue.popleft()
+            stream.thread = tid
+            self._worker_threads.add(tid)
         while True:
-            if future.set_running_or_notify_cancel():
-                try:
-                    result = stream.tracker.update(*args, **kwargs)
-                except BaseException as error:
-                    future.set_exception(error)
-                else:
-                    future.set_result(result)
+            try:
+                if future.set_running_or_notify_cancel():
+                    try:
+                        result = stream.tracker.update(*args, **kwargs)
+                    except BaseException as error:
+                        stream.callbacks = True
+                        future.set_exception(error)
+                    else:
+                        stream.callbacks = True
+                        future.set_result(result)
+            except BaseException:
+                with self._condition:
+                    stream.callbacks = False
+                    stream.thread = None
+                    self._worker_threads.discard(tid)
+                raise
             with self._condition:
+                stream.callbacks = False
                 if not stream.queue:
+                    stream.thread = None
+                    self._worker_threads.discard(tid)
                     stream.draining = False
                     self._condition.notify_all()
                     return
                 if self._pending_tasks == 0:
                     args, kwargs, future = stream.queue.popleft()
                     continue
+                stream.thread = None
+                self._worker_threads.discard(tid)
                 self._pending_tasks += 1
             try:
                 self._executor.submit(self._drain, stream)
@@ -325,6 +375,8 @@ class StreamPool:
                 with self._condition:
                     self._pending_tasks -= 1
                     args, kwargs, future = stream.queue.popleft()
+                    stream.thread = tid
+                    self._worker_threads.add(tid)
                 continue
 
     def update(
@@ -374,8 +426,17 @@ class StreamPool:
         Args:
             wait: wait for queued frames to finish before returning. With ``False``
                 they keep running on the worker threads.
+
+        Raises:
+            RuntimeError: called with ``wait=True`` from a worker thread of the pool,
+                which would deadlock.
         """
         with self._condition:
+            if wait and get_ident() in self._worker_threads:
+                raise RuntimeError(
+                    "cannot close StreamPool with wait=True from a worker thread: "
+                    "this would deadlock"
+                )
             self._closed = True
         self._executor.shutdown(wait=wait)
 

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -530,3 +531,261 @@ def test_dropped_pool_starts_no_worker_threads() -> None:
     del pools
     after = {t.ident for t in threading.enumerate() if t.name.startswith("tracky-pool")}
     assert after == before
+
+
+def test_callback_can_remove_its_own_stream() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=1)
+        p.add("a", Slow("sort", fps=30))
+        f = p.submit("a", [[0, 0, 10, 10, 0.9, 0]])
+        returned = Event()
+        removed = []
+
+        def done(_):
+            removed.append(p.remove("a"))
+            returned.set()
+
+        f.add_done_callback(done)
+        gate.set()
+        assert returned.wait(timeout=2.0), "remove() in a completion callback did not return"
+        assert f.result(timeout=2.0).ids.tolist() == []
+        assert len(removed) == 1
+        assert "a" not in p
+        p.close()
+        """
+    )
+
+
+def test_callback_can_remove_another_idle_stream() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=2)
+        p.add("a", Slow("sort", fps=30))
+        p.add("b", "sort")
+        f = p.submit("a", [[0, 0, 10, 10, 0.9, 0]])
+        returned = Event()
+        removed = []
+
+        def done(_):
+            removed.append(p.remove("b"))
+            returned.set()
+
+        f.add_done_callback(done)
+        gate.set()
+        assert returned.wait(timeout=2.0), "remove() in a completion callback did not return"
+        assert len(removed) == 1
+        assert "b" not in p
+        assert f.result(timeout=2.0).ids.tolist() == []
+        p.close()
+        """
+    )
+
+
+def test_callback_remove_with_queued_frames_raises_without_changing_pool() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=1)
+        p.add("a", Slow("sort", fps=30))
+        first = p.submit("a", [[0, 0, 10, 10, 0.9, 0]])
+        second = p.submit("a", [[1, 0, 11, 10, 0.9, 0]])
+        errors = []
+        returned = Event()
+
+        def done(_):
+            try:
+                p.remove("a")
+            except RuntimeError as error:
+                errors.append(str(error))
+            finally:
+                returned.set()
+
+        first.add_done_callback(done)
+        gate.set()
+        assert returned.wait(timeout=2.0), "remove() in a completion callback did not return"
+        assert errors and "queued" in errors[0].lower(), errors
+        assert "a" in p
+        assert second.result(timeout=2.0).ids.tolist() == [1]
+        p.remove("a")
+        p.close()
+        """
+    )
+
+
+def test_mutual_remove_from_callbacks_never_deadlocks() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=2)
+        p.add("a", Slow("sort", fps=30))
+        p.add("b", Slow("sort", fps=30))
+        first = p.submit("a", [[0, 0, 10, 10, 0.9, 0]])
+        second = p.submit("b", [[0, 0, 10, 10, 0.9, 0]])
+        entered_a = Event()
+        entered_b = Event()
+        finished_a = Event()
+        finished_b = Event()
+        errors = []
+
+        def make(other, entered, peer, finished):
+            def done(_):
+                try:
+                    entered.set()
+                    assert peer.wait(timeout=2.0)
+                    p.remove(other)
+                except RuntimeError as error:
+                    errors.append(str(error))
+                finally:
+                    finished.set()
+
+            return done
+
+        first.add_done_callback(make("b", entered_a, entered_b, finished_a))
+        second.add_done_callback(make("a", entered_b, entered_a, finished_b))
+        gate.set()
+        assert finished_a.wait(timeout=2.0), "callback a did not return"
+        assert finished_b.wait(timeout=2.0), "callback b did not return"
+        assert 1 <= len(errors) <= 2, errors
+        assert all("deadlock" in error.lower() for error in errors), errors
+        p.close()
+        """
+    )
+
+
+def test_callback_cannot_close_pool_with_wait() -> None:
+    run_script(
+        """
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        p = StreamPool(workers=1)
+        p.add("a", Slow("sort", fps=30))
+        f = p.submit("a", [[0, 0, 10, 10, 0.9, 0]])
+        errors = []
+        returned = Event()
+
+        def done(_):
+            try:
+                p.close()
+            except RuntimeError as error:
+                errors.append(str(error))
+            finally:
+                returned.set()
+
+        f.add_done_callback(done)
+        gate.set()
+        assert returned.wait(timeout=2.0), "close() in a completion callback did not return"
+        assert errors and "deadlock" in errors[0].lower(), errors
+        assert "a" in p
+        p.close()
+        """
+    )
+
+
+def test_remove_pops_stream_before_waiting() -> None:
+    gate = threading.Event()
+
+    class Slow(Tracker):
+        def update(self, *args: Any, **kwargs: Any) -> Tracks:
+            assert gate.wait(timeout=5.0)
+            return super().update(*args, **kwargs)
+
+    good = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+    pool = StreamPool(workers=1, fps=30)
+    try:
+        pool.add("a", Slow("sort", fps=30))
+        first = pool.submit("a", good)
+        removed: list[Tracker] = []
+        remover = threading.Thread(target=lambda: removed.append(pool.remove("a")))
+        remover.start()
+        try:
+            deadline = time.monotonic() + 2.0
+            while "a" in pool and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert "a" not in pool, "remove() kept the stream in the pool while waiting"
+            with pytest.raises(KeyError):
+                pool.submit("a", good)
+        finally:
+            gate.set()
+        remover.join(timeout=2.0)
+        assert not remover.is_alive()
+        assert len(removed) == 1
+        first.result(timeout=2.0)
+    finally:
+        gate.set()
+        pool.close()
+
+
+def test_remove_during_custom_match_raises_and_leaves_stream() -> None:
+    errors: list[str] = []
+    pool: StreamPool
+
+    def probe(tracks: Any, dets: Any, pairs: Any) -> Any:
+        try:
+            pool.remove("a")
+        except RuntimeError as error:
+            errors.append(str(error))
+        return np.ones(len(pairs), dtype=np.float32)
+
+    config = Config(
+        scores=ScoreLevels(strong=0.5, weak=0.5),
+        stages=[Match(similarity=IoU() * Custom(probe), min_similarity=0.2)],
+    )
+    pool = StreamPool(config, workers=1, fps=30)
+    try:
+        pool.add("a")
+        box_a = np.array([[0, 0, 10, 10, 0.9, 0]], dtype=np.float32)
+        box_b = np.array([[1, 0, 11, 10, 0.9, 0]], dtype=np.float32)
+        pool.submit("a", box_a).result(timeout=5.0)
+        pool.submit("a", box_b).result(timeout=5.0)
+        assert errors, "remove() inside update did not raise"
+        assert all("deadlock" in error.lower() for error in errors), errors
+        assert "a" in pool
+    finally:
+        pool.close()
