@@ -204,7 +204,7 @@ def test_embedder_result_in_fortran_order_keeps_its_rows() -> None:
     frame = dets(box(0.0), box(100.0))
     for result in (look, np.asfortranarray(look)):
         subject = Tracker("botsort", fps=30, appearance=True, confirm_hits=1)
-        subject.update(frame, image=IMAGE, embedder=lambda image, boxes: result)
+        subject.update(frame, image=IMAGE, embedder=lambda image, boxes, result=result: result)
         assert [vector.tolist() for _, vector in subject._engine._memory()] == [  # type: ignore[attr-defined]
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -226,7 +226,7 @@ def test_embedder_results_with_other_layouts_keep_their_rows() -> None:
     frame = dets(box(0.0), box(100.0))
     for result in (odd, misaligned, reversed_rows):
         subject = Tracker("botsort", fps=30, appearance=True, confirm_hits=1)
-        subject.update(frame, image=IMAGE, embedder=lambda image, boxes: result)
+        subject.update(frame, image=IMAGE, embedder=lambda image, boxes, result=result: result)
         assert [vector.tolist() for _, vector in subject._engine._memory()] == [  # type: ignore[attr-defined]
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -293,6 +293,35 @@ def test_selective_reid_with_custom_propagates_errors_and_rolls_back() -> None:
 
     recorder.error = None
     assert tracker.update(frame, image=IMAGE, embedder=recorder).ids.tolist() == [1]
+
+
+def test_callback_overflow_is_preserved_and_rolls_back() -> None:
+    tracker = Tracker("botsort", fps=30, appearance=True, appearance_refresh_s=0.0)
+    recorder = Recorder()
+    frame = dets(box(0.0))
+    tracker.update(frame, image=IMAGE, embedder=recorder)
+    saved_state = tracker.to_state()
+    saved_stats = tracker.stats
+
+    def fail(image: Any, boxes: Any) -> np.ndarray:
+        raise OverflowError("model overflow")
+
+    with pytest.raises(OverflowError, match="model overflow"):
+        tracker.update(frame, image=IMAGE, embedder=fail)
+    assert tracker.to_state() == saved_state
+    assert tracker.stats == saved_stats
+
+    def fail_custom(tracks: Any, dets: Any, pairs: Any) -> np.ndarray:
+        raise OverflowError("custom overflow")
+
+    custom = Tracker(custom_selective_config(fail_custom), fps=30)
+    custom.update(frame, image=IMAGE, embedder=Recorder())
+    custom_state = custom._engine._save_state()  # type: ignore[attr-defined]
+    custom_stats = custom.stats
+    with pytest.raises(OverflowError, match="custom overflow"):
+        custom.update(frame, image=IMAGE, embedder=Recorder())
+    assert custom._engine._save_state() == custom_state  # type: ignore[attr-defined]
+    assert custom.stats == custom_stats
 
 
 def test_uncrowded_fresh_track_skips_embedding_until_refresh() -> None:

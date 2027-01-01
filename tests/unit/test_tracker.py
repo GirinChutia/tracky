@@ -291,6 +291,18 @@ def test_timestamps() -> None:
     assert subject.update(dets(), 1_700_000_000.5).age_s.tolist() == [0.5]
 
 
+@pytest.mark.parametrize(
+    "timestamp",
+    [b"1.5", bytearray(b"1.5"), "1.5", [1.5]],
+    ids=["bytes", "bytearray", "str", "list"],
+)
+def test_non_real_timestamps_raise_type_error(timestamp: Any) -> None:
+    subject = Tracker("bytetrack")
+    with pytest.raises(TypeError, match=f"must be real number, not {type(timestamp).__name__}"):
+        subject.update(dets(), timestamp=timestamp)
+    assert subject.stats.frames == 0
+
+
 def test_time_needs_exactly_one_source() -> None:
     with pytest.raises(ValueError, match="needs a timestamp"):
         Tracker("bytetrack").update(dets())

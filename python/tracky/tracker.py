@@ -1,5 +1,6 @@
 """The tracker: checks and converts input, and runs the native engine."""
 
+import math
 import os
 from collections.abc import Callable, Sequence
 from typing import Any, Literal, Self, cast, overload
@@ -543,6 +544,16 @@ class Tracker:
             array, rounded = _convert(dets, boxes, scores, class_ids, self._config.geometry)
         # A missing embedding is reported by the engine, after the detections are checked.
         vectors = None if embeddings is None else _embeddings(embeddings, len(array))
+        # Check the timestamp before the engine call, so only its own overflow is
+        # reported as a bad timestamp and callback errors reach the caller unchanged.
+        # A wrong type is left to the engine, which reports it as before.
+        if timestamp is not None:
+            try:
+                math.isfinite(timestamp)
+            except OverflowError:
+                raise ValueError(
+                    "timestamp must be finite, got a number too large for that"
+                ) from None
         try:
             # The calls without embeddings are as before, so they cost no more.
             if embedder is not None:
@@ -554,8 +565,6 @@ class Tracker:
             if matrix is None:
                 return Tracks(self._engine.update(array, timestamp))
             return Tracks(self._engine.update(array, timestamp, matrix))
-        except OverflowError:
-            raise ValueError("timestamp must be finite, got a number too large for that") from None
         except ValueError as error:
             # The engine saw NaN for a class that float32 would have rounded.
             if rounded is None or not str(error).startswith(f"dets[{rounded[0]}] "):

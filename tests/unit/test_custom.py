@@ -208,7 +208,11 @@ def test_custom_results_with_other_layouts_are_read_in_order() -> None:
     assert reversed_values.strides[0] < 0
     frame = dets([0, 0, 10, 10, 0.9, 0], [100, 0, 110, 10, 0.9, 0])
     for result in (np.asfortranarray(values), reversed_values, odd, misaligned):
-        tracker = Tracker(config(IoU() * Custom(lambda tracks, dets, pairs: result)), fps=30)
+
+        def callback(tracks: Any, dets: Any, pairs: Any, fixed: np.ndarray = result) -> np.ndarray:
+            return fixed
+
+        tracker = Tracker(config(IoU() * Custom(callback)), fps=30)
         tracker.update(frame)
         out = tracker.update(frame)
         assert out.ids.tolist() == [1, 2]
