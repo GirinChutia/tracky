@@ -111,8 +111,20 @@ def anchors(page: Path) -> set[str]:
     }
 
 
+INTERNAL_DOCS = {ROOT / "docs/PLAN.md", ROOT / "docs/STATUS.md"}
+INTERNAL_DOC_DIRS = {ROOT / "docs/decisions"}
+
+
+def _is_internal_doc(page: Path) -> bool:
+    return page in INTERNAL_DOCS or any(parent in INTERNAL_DOC_DIRS for parent in page.parents)
+
+
 def test_links_point_to_files_and_headings_that_exist() -> None:
-    pages = [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), ROOT / "benchmarks/README.md"]
+    pages = [
+        p
+        for p in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), ROOT / "benchmarks/README.md"]
+        if not _is_internal_doc(p)
+    ]
     for page in pages:
         for link, anchor in LINK.findall(page.read_text(encoding="utf-8")):
             if link.startswith(REPOSITORY):
@@ -124,6 +136,7 @@ def test_links_point_to_files_and_headings_that_exist() -> None:
                 assert not link or page != ROOT / "README.md", f"relative link in README: {link}"
                 target = page.parent / link if link else page
             assert target.exists(), f"{page.name}: {link}"
+            assert not _is_internal_doc(target), f"{page.name} links to gitignored doc: {link}"
             if anchor and target.suffix == ".md":
                 assert anchor in anchors(target), f"{page.name}: {link}#{anchor}"
 
@@ -131,6 +144,8 @@ def test_links_point_to_files_and_headings_that_exist() -> None:
 def test_every_guide_is_in_the_docs_index() -> None:
     index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
     for page in ROOT.glob("docs/*.md"):
+        if _is_internal_doc(page):
+            continue
         assert page.name == "README.md" or f"({page.name})" in index, page.name
 
 

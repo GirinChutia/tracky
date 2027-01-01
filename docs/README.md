@@ -30,7 +30,4 @@ Start with the [quickstart](quickstart.md) for detector input, track output, and
 ## For contributors
 
 - [Contributing](../CONTRIBUTING.md): build steps, checks, and rules
-- [Status](STATUS.md): what is done, and what is next
-- [Plan](PLAN.md): historical roadmap (see [Status](STATUS.md) for current work)
-- [Decisions](decisions): the reasons behind each design
 - [Provenance](../PROVENANCE.md): the paper behind each algorithm

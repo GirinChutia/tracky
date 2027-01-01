@@ -53,4 +53,3 @@ nothing.
 - Our [benchmark](benchmark.md) has no rotated boxes, so test the accuracy on your own video.
 
 Every similarity and preference in [Configuration](config.md) works with rotated boxes.
-[Decision 0008](decisions/0008-oriented-boxes.md) explains how each one handles the angle.

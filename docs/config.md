@@ -523,8 +523,7 @@ can match it; while the track is within `max_unseen_s`, stages that take `"lost"
 can also match it. The pan speed is smoothed with time constant `reentry_pan_tau_s`, and
 the away state and smoothed pan speed are saved in tracker state. Without `image_size`,
 `Tracker` does not raise: border re-entry stays off and `Tracker.explain()` notes
-`border re-entry: off (pass image_size to enable)`. [Decision 0010](decisions/0010-tracky-preset-v2.md)
-has the exact pan estimate and filter rule.
+`border re-entry: off (pass image_size to enable)`.
 
 `new_track_max_iou` is Track-Aware Initialization from TrackTrack. When it is below 1,
 unmatched strong detections that would start a track (those above the new-track level)

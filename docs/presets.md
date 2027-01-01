@@ -121,9 +121,7 @@ needs `max_unseen_s` above 0.
   BoT-SORT's distance limit. The stage compares every lost track with every unmatched strong
   detection, so it gets slower with many of both.
 - Fading is off by default. At 10 frames per second in crowds, it narrowly missed our acceptance
-  rule in [decision 0006](decisions/0006-tracky-preset.md).
-
-[Decision 0010](decisions/0010-tracky-preset-v2.md) has the design and the evidence.
+  threshold.
 
 ## `sort` and `bytetrack`
 

@@ -1,10 +1,9 @@
 # Accuracy
 
 > **Historical study:** This page records the earlier MOT17 public-detection (SDP/FRCNN) and
-> moving-camera study. Its `tracky` preset rows use the v1 preset
-> ([decision 0006](decisions/0006-tracky-preset.md)), not the current v2 preset
-> ([decision 0010](decisions/0010-tracky-preset-v2.md)). For the current four-dataset YOLOX-X
-> benchmark, see [Detailed benchmark results](benchmark.md).
+> moving-camera study. Its `tracky` preset rows use the earlier v1 preset, not the current v2
+> preset. For the current four-dataset YOLOX-X benchmark, see
+> [Detailed benchmark results](benchmark.md).
 
 This page reports the accuracy and speed of tracky's presets on MOT17 using the public detections
 that come with the dataset, and records how the defaults were chosen.
@@ -66,7 +65,7 @@ reads them.
 ## Comparison with other packages (MOT17-train, 2026-12-30)
 
 The `tracky` rows in this section and under [Moving cameras](#moving-cameras) use the first version of the
-preset ([decision 0006](decisions/0006-tracky-preset.md)), not the current one. The two sections come from
+preset, not the current one. The two sections come from
 separate runs, so some ID switch counts differ by a few.
 
 All runs are on the seven MOT17 training videos (`MOT17-02`, `-04`, `-05`, `-09`, `-10`,
@@ -332,12 +331,11 @@ The scripts and raw results of this comparison are not in this repository yet.
 
 ## The `tracky` preset
 
-This section describes the first `tracky` preset, from [decision 0006](decisions/0006-tracky-preset.md).
-It was replaced by the four-stage S1 design and then the five-stage S2 design in
-[decision 0010](decisions/0010-tracky-preset-v2.md).
+This section describes the first `tracky` preset (v1), which was later replaced by the four-stage
+S1 design and then the current five-stage S2 design.
 
-`tracky` was run once, with settings chosen on simulated detections beforehand
-([decision 0006](decisions/0006-tracky-preset.md)). With camera motion and SDP it switches
+The v1 `tracky` preset was run once with settings chosen on simulated detections beforehand. With
+camera motion and SDP it switches
 IDs 22% less often than `botsort`, at a slightly higher HOTA. With FRCNN it switches them 7% less often,
 but HOTA is 0.6 lower. FRCNN misses more people, so tracks are unseen more often, and a track that
 has faded is harder to find again. Nothing was changed because of these scores.
@@ -348,8 +346,7 @@ We had used MOT17 before this run: we found the cause of the ID switches by look
 ## MOT17 and the defaults
 
 This section is about the presets that come from papers. We did not fit their settings to MOT17. The current
-`tracky` preset is different: we chose its settings on MOT17, MOT20, DanceTrack and SportsMOT
-([decision 0010](decisions/0010-tracky-preset-v2.md)). The motion settings were
+`tracky` preset is different: we chose its settings on MOT17, MOT20, DanceTrack, and SportsMOT. The motion settings were
 [chosen on other videos](motion-noise.md). But we had seen MOT17, and the
 first results changed how we chose the settings of `bytetrack` and `ocsort`.
 
@@ -379,9 +376,9 @@ as we read it, with a flat bonus per pair. That bonus was our mistake. That vers
 gives SDP 53.8 (1,452) and FRCNN 47.3 (967).
 
 The first MOT17 result is what made us look for the problem. We found the cause and chose
-the value on made-up crowds
+the value on synthetic crowds
 ([`benchmarks/direction_shift.py`](../benchmarks/direction_shift.py)), by a rule fixed
-beforehand. See [ADR 0003](decisions/0003-motion-trackers.md).
+beforehand.
 
 We scored `cbiou` and `sfsort` once, with their papers' settings and our fixed
 choices, and changed nothing afterward.

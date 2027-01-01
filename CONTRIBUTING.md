@@ -1,10 +1,8 @@
 # Contributing to tracky
 
-The plan is in [`docs/PLAN.md`](docs/PLAN.md), where milestones run in order and each starts only after the previous one passes its gate.
-
 ## Write code from scratch
 
-- Work from papers and the plan. Do not open, copy, or translate source code from
+- Work from papers and specifications. Do not open, copy, or translate source code from
   other trackers, whatever its license.
 - Record each algorithm in [`PROVENANCE.md`](PROVENANCE.md).
 - Coding agents follow the same rules. We run a code-similarity scan before each
@@ -17,7 +15,7 @@ The plan is in [`docs/PLAN.md`](docs/PLAN.md), where milestones run in order and
 
 ## Definition of done for each pull request
 
-1. It covers one focused change, or one checklist item from `docs/PLAN.md`.
+1. It covers one focused change.
 2. Rust and Python tests pass, and lint and strict type checks pass.
 3. Changes to `core`, `engine`, or `camera` include before-and-after benchmarks,
    with no slowdown beyond noise.

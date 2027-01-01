@@ -28,3 +28,8 @@ __pycache__/
 
 # Pinned benchmark environments (benchmarks/setup_envs.sh)
 /.bench-envs/
+
+# Internal planning, status, and design decision records
+/docs/PLAN.md
+/docs/STATUS.md
+/docs/decisions/

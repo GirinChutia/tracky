@@ -361,7 +361,7 @@ Unedited output with default settings. These clips are not part of the benchmark
 
 Every algorithm in tracky is implemented from its paper, recorded in [`PROVENANCE.md`](https://github.com/GirinChutia/tracky/blob/main/PROVENANCE.md), and checked with an automated code-similarity scan before release.
 
-[CONTRIBUTING.md](https://github.com/GirinChutia/tracky/blob/main/CONTRIBUTING.md) covers build steps and checks, and [Status](https://github.com/GirinChutia/tracky/blob/main/docs/STATUS.md) lists what is next. If a video gives bad tracks, [open an issue](https://github.com/GirinChutia/tracky/issues) with the detector and settings you used.
+[CONTRIBUTING.md](https://github.com/GirinChutia/tracky/blob/main/CONTRIBUTING.md) covers build steps, checks, and contribution rules. If a video gives bad tracks, [open an issue](https://github.com/GirinChutia/tracky/issues) with the detector and settings you used.
 
 ## License
 

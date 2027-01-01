@@ -107,7 +107,6 @@ without an embedding. A stored appearance is stale when `now - last_embedded > a
 the default is 1.0 second. Set `appearance_refresh_s=0` to embed every selected detection in every
 frame. For oriented boxes, overlap and the boxes passed to the embedder use each box's axis-aligned
 bounding box (AABB), not the rotated polygon; AABB overlap can differ from polygon overlap.
-[Decision 0009](decisions/0009-selective-reid.md) has the exact rule.
 
 ## Compute the embeddings yourself
 
@@ -286,6 +285,3 @@ weight instead, as Deep OC-SORT sets it.
 `AppearanceFloor` and `AppearanceBonus` only choose among pairs whose boxes already overlap enough.
 `Appearance` has no spatial gate. Tracks and detections of different classes never match by looks
 unless you set `same_class=False`; `same_class` applies to `Appearance` too.
-
-The reasons behind these rules are in decisions [0005](decisions/0005-appearance.md),
-[0007](decisions/0007-appearance-only-reid.md) and [0009](decisions/0009-selective-reid.md).
