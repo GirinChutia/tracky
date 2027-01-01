@@ -367,9 +367,7 @@ class CacheWriter:
             if not math.isfinite(timestamp_value):
                 raise ValueError(f"frame {frame}: timestamp must be finite, got {timestamp!r}")
         present_time = timestamp_value is not None
-        if self._timestamps_present is None:
-            self._timestamps_present = present_time
-        elif present_time != self._timestamps_present:
+        if self._timestamps_present is not None and present_time != self._timestamps_present:
             raise ValueError(
                 f"frame {frame}: timestamp presence changed; every frame must have one or none may"
             )
@@ -378,13 +376,15 @@ class CacheWriter:
 
         # An empty frame may omit embeddings even when the sequence has them.
         embeddings_value: npt.NDArray[np.float32] | None = None
+        embeddings_present = self._embeddings_present
+        embedding_dim = self._embedding_dim
         if embeddings is None:
             if rows > 0:
                 if self._embeddings_present is True:
                     raise ValueError(
                         f"frame {frame}: embeddings are missing; earlier frames have them"
                     )
-                self._embeddings_present = False
+                embeddings_present = False
         else:
             checked_embeddings = _frame_embeddings(embeddings, rows, self._embedding_dim, frame)
             if checked_embeddings is not None:
@@ -398,19 +398,23 @@ class CacheWriter:
                         f"frame {frame}: embeddings width changed from "
                         f"{self._embedding_dim} to {columns}"
                     )
-                self._embeddings_present = True
-                self._embedding_dim = columns
+                embeddings_present = True
+                embedding_dim = columns
 
         gt = _frame_gt(gt_ids, gt_boxes, self._box_columns, frame)
         present_gt = gt is not None
-        if self._gt_present is None:
-            self._gt_present = present_gt
-        elif present_gt != self._gt_present:
+        if self._gt_present is not None and present_gt != self._gt_present:
             raise ValueError(
                 f"frame {frame}: ground truth presence changed; every frame must have it "
                 "or none may"
             )
 
+        if self._timestamps_present is None:
+            self._timestamps_present = present_time
+        self._embeddings_present = embeddings_present
+        self._embedding_dim = embedding_dim
+        if self._gt_present is None:
+            self._gt_present = present_gt
         self._frames.append((dets, timestamp_value, camera_value, embeddings_value, gt))
 
     def build(self) -> SequenceCache:  # noqa: PLR0912

@@ -512,6 +512,35 @@ def test_writer_rejects_changed_presence() -> None:
         other.append(np.zeros((1, 6), dtype=np.float32))
 
 
+def test_rejected_append_leaves_writer_unchanged() -> None:
+    detections = [[0, 0, 10, 10, 0.9, 0]]
+
+    writer = CacheWriter(fps=30)
+    with pytest.raises(ValueError, match="camera must have shape"):
+        writer.append(detections, timestamp=0.0, camera=[[1, 0]])
+    writer.append(detections)
+    cache = writer.build()
+    assert len(cache) == 1
+    assert not cache.has_timestamps
+    assert not cache.has_cameras
+
+    writer = CacheWriter(fps=30)
+    with pytest.raises(ValueError, match="given together"):
+        writer.append(detections, embeddings=[[1, 0, 0]], gt_ids=[1])
+    writer.append(detections)
+    cache = writer.build()
+    assert not cache.has_embeddings
+    assert cache.embedding_dim is None
+
+    writer = CacheWriter(fps=30)
+    with pytest.raises(ValueError, match="given together"):
+        writer.append(detections, embeddings=[[1, 0]], gt_ids=[1])
+    writer.append(detections, embeddings=[[1, 0, 0]])
+    cache = writer.build()
+    assert cache.has_embeddings
+    assert cache.embedding_dim == 3
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
