@@ -118,4 +118,21 @@ fn sizes_that_overflow_are_memory_errors_and_allocate_nothing() {
         crops_into(image, &[0.0, 0.0, 1.0, 1.0], 1 << 40, 1, &mut out),
         Err(Error::Output)
     );
+    // The image size overflows before it can be compared with the data length.
+    let huge = Image {
+        data: &[],
+        height: usize::MAX,
+        width: 2,
+    };
+    assert_eq!(crops_into(huge, &[], 1, 1, &mut out), Err(Error::Image));
+    // The gathered scratch buffer is `BLOCK * width`, checked before it is sized.
+    let tiny = Image {
+        data: &[0, 0, 0],
+        height: 1,
+        width: 1,
+    };
+    assert_eq!(
+        crops_into(tiny, &[], 1, usize::MAX / 4, &mut out),
+        Err(Error::Memory)
+    );
 }

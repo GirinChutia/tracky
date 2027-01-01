@@ -263,7 +263,8 @@ struct Scratch {
 impl Scratch {
     fn new(width: usize) -> Result<Self, Error> {
         let mut gathered = Vec::new();
-        fit(&mut gathered, BLOCK * width, [0.0; 3])?;
+        let gathered_len = BLOCK.checked_mul(width).ok_or(Error::Memory)?;
+        fit(&mut gathered, gathered_len, [0.0; 3])?;
         Ok(Self {
             horizontal: Axis::default(),
             vertical: Axis::default(),
@@ -302,20 +303,20 @@ impl Scratch {
         };
         self.mix_rows(image, height)?;
         self.mix_columns(height, width)?;
-        self.write_rows(height, width, dst);
-        Ok(())
+        self.write_rows(height, width, dst)
     }
 
     /// Vertical pass, in blocks of output rows. Each row is mixed over the window of input
     /// columns. Its pixels then go into `turned`, where the rows of a block are a run of
     /// each column.
     fn mix_rows(&mut self, image: Image<'_>, height: usize) -> Result<(), Error> {
-        let stride = image.width * 3;
+        let stride = image.width.checked_mul(3).ok_or(Error::Image)?;
         let (columns, col_lo) = (self.columns, self.col_lo);
-        let window = columns * 3;
+        let window = columns.checked_mul(3).ok_or(Error::Memory)?;
         let turned_len = columns.checked_mul(height).ok_or(Error::Memory)?;
         fit(&mut self.turned, turned_len, [0.0; 3])?;
-        fit(&mut self.block, BLOCK * columns, [0.0; 3])?;
+        let block_len = BLOCK.checked_mul(columns).ok_or(Error::Memory)?;
+        fit(&mut self.block, block_len, [0.0; 3])?;
         for first_row in (0..height).step_by(BLOCK) {
             let rows = BLOCK.min(height - first_row);
             for k in 0..rows {
@@ -401,8 +402,8 @@ impl Scratch {
 
     /// Turns the output back, a block of rows at a time: each output column gives a run of
     /// the block, and then each row is rounded to bytes.
-    fn write_rows(&mut self, height: usize, width: usize, dst: &mut [u8]) {
-        let wide = width * 3;
+    fn write_rows(&mut self, height: usize, width: usize, dst: &mut [u8]) -> Result<(), Error> {
+        let wide = width.checked_mul(3).ok_or(Error::Memory)?;
         for first_row in (0..height).step_by(BLOCK) {
             let rows = BLOCK.min(height - first_row);
             for (j, column) in self.resized.chunks_exact(height).take(width).enumerate() {
@@ -418,6 +419,7 @@ impl Scratch {
                 );
             }
         }
+        Ok(())
     }
 }
 
@@ -439,7 +441,11 @@ pub fn crops_into(
     width: usize,
     out: &mut [u8],
 ) -> Result<(), Error> {
-    if image.height == 0 || image.width == 0 || image.data.len() != image.height * image.width * 3 {
+    let image_size = image
+        .height
+        .checked_mul(image.width)
+        .and_then(|pixels| pixels.checked_mul(3));
+    if image.height == 0 || image.width == 0 || image_size != Some(image.data.len()) {
         return Err(Error::Image);
     }
     if height == 0 || width == 0 {
