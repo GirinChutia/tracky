@@ -42,11 +42,13 @@ from tracky.tracker import Tracker
 from tracky.tracks import Stats, Track, Tracks
 
 if TYPE_CHECKING:
-    from tracky import adapters, cache, debug, draw, tune
+    from tracky import adapters, cache, debug, draw, export, tune
     from tracky import eval as eval  # noqa: A004
     from tracky.eval import evaluate
 
-_LAZY_SUBMODULES: frozenset[str] = frozenset({"adapters", "cache", "debug", "draw", "eval", "tune"})
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {"adapters", "cache", "debug", "draw", "eval", "export", "tune"}
+)
 
 
 def __getattr__(name: str) -> object:
@@ -101,6 +103,7 @@ __all__ = [
     "draw",
     "eval",
     "evaluate",
+    "export",
     "hybridsort",
     "presets",
     "tracktrack",
