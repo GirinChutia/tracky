@@ -37,6 +37,11 @@ def write_ground_truth(source: Path, target: Path, sequences: Sequence[dict[str,
         (folder / "gt.txt").write_text("\n".join(kept) + "\n")
 
 
+def benchmark_rules(dataset: str) -> str:
+    """The TrackEval benchmark whose rules apply. MOT20 ignores one more class than the others."""
+    return "MOT20" if dataset == "mot20" else "MOT17"
+
+
 def score(results: Path, ground_truth: Path) -> dict[str, Any]:
     """TrackEval's per-sequence counts for every tracker in ``results``."""
     import trackeval  # type: ignore[import-not-found]  # noqa: PLC0415
@@ -51,6 +56,7 @@ def score(results: Path, ground_truth: Path) -> dict[str, Any]:
             quiet
             | {
                 "GT_FOLDER": folder,
+                "BENCHMARK": benchmark_rules(report["dataset"]),
                 "TRACKERS_FOLDER": str(results / "tracks"),
                 "TRACKER_SUB_FOLDER": "",
                 "TRACKERS_TO_EVAL": trackers,

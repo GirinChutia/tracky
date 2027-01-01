@@ -62,6 +62,9 @@ APPEARANCE_PRESETS: frozenset[str] = frozenset(
 DISTRACTOR_CLASSES: frozenset[int] = frozenset({2, 7, 8, 12})
 """MOTChallenge classes that are removed from evaluation and whose overlaps are dropped."""
 
+MOT20_DISTRACTOR_CLASSES: frozenset[int] = DISTRACTOR_CLASSES | {6}
+"""MOT20 also ignores vehicles without a motor."""
+
 CONSTANT_EMBEDDING_DIM = 128
 """Width of the neutral embedding given to deepocsort when appearance is off."""
 
@@ -118,6 +121,7 @@ class SequenceData:
     embeddings: list[NDArray[np.float32] | None] | None = None
     timestamps: list[float] | None = None
     geometry: str = "axis_aligned"
+    distractors: frozenset[int] = DISTRACTOR_CLASSES
 
     @property
     def frames(self) -> int:
@@ -260,8 +264,8 @@ def _positive_float(value: str | None) -> float | None:
 def _sequence_bounds(
     info: Mapping[str, str],
 ) -> tuple[int | None, float | None, tuple[float, float] | None]:
-    """Read seqLength, frameRate and (width, height) from seqinfo."""
-    raw_length = info.get("seqLength")
+    """Read seqLength, frameRate and (width, height) from seqinfo, whose keys are lower case."""
+    raw_length = info.get("seqlength")
     length: int | None = None
     if raw_length:
         try:
@@ -1121,14 +1125,14 @@ def _prepare_mot_frames(
         boxes = np.asarray(pred_boxes, dtype=np.float64).reshape(-1, 4)
         keep = np.ones(len(ids), dtype=bool)
         if preprocess_gt and raw_rows and len(ids):
-            has_distractor = any(row.class_id in DISTRACTOR_CLASSES for row in raw_rows)
+            has_distractor = any(row.class_id in sequence.distractors for row in raw_rows)
             if has_distractor:
                 scores = _iou_matrix(_mot_boxes(raw_rows), boxes)
                 scores = np.where(scores >= 0.5 - eps, scores, 0.0)
                 for gt_index, pred_index in _match_max(scores):
                     if (
                         scores[gt_index, pred_index] > eps
-                        and raw_rows[gt_index].class_id in DISTRACTOR_CLASSES
+                        and raw_rows[gt_index].class_id in sequence.distractors
                     ):
                         keep[pred_index] = False
         if preprocess_gt:
@@ -1500,6 +1504,9 @@ def run_benchmark(  # noqa: PLR0912, PLR0915
             half_val=bool(args.half_val),
             need_images=need_images,
         )
+        if args.dataset == "mot20":
+            for sequence in sequences:
+                sequence.distractors = MOT20_DISTRACTOR_CLASSES
     if not sequences:
         raise SystemExit("no sequences to evaluate")
 
