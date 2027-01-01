@@ -7,7 +7,7 @@
 
 ## 1. Goal
 
-Build the best object tracking package in **efficiency, design and speed**.
+Build an object tracking package with a configurable design and low per-frame processing time.
 
 1. **We decide scope on our own terms.** What other packages include doesn't add or remove anything here. Other packages appear only in benchmarks, because "fastest" has to be measured.
 2. **Everything is implemented from scratch** and stays cleanly MIT/Apache.
@@ -111,7 +111,7 @@ Nothing adapts silently. Any automatic change shows up in `tracker.stats`.
 
 ### 3.1 What a prototype showed
 
-A throwaway single-threaded C++ prototype on an Apple M5 ran one association step: predict, overlap, match, correct. It isn't a complete tracker: it has one match stage, no lifecycle and no Python call. Times are medians on random synthetic scenes.
+A single-threaded C++ prototype on an Apple M5 ran one association step: predict, overlap, match, correct. It isn't a complete tracker: it has one match stage, no lifecycle and no Python call. Times are medians on random synthetic scenes.
 
 | Tracks x detections | All-pairs overlap | Sorted gating |
 |---|---:|---:|

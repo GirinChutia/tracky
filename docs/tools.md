@@ -7,7 +7,7 @@ tracky ships five tools around the tracker, plus drawing and a command line:
 | `tracky.eval` | HOTA, CLEAR MOT and IDF1 scores |
 | `tracky.cache` | Saves a sequence and replays it through any tracker |
 | `tracky.export` | Writes tracks to CSV, MOT or COCO files |
-| `tracky.tune` | Searches config fields for accuracy against speed |
+| `tracky.tune` | Searches for config values that balance accuracy and speed |
 | `tracky.debug` | Traces every match, miss, removal and ID switch |
 | `tracky.draw` | Draws boxes, labels and trails on frames |
 | `tracky` command | Tracks and draws or exports a video with Ultralytics |
@@ -28,8 +28,8 @@ from tracky.tune import FloatRange, IntRange, apply_overrides, tune
 
 ## Evaluating: `tracky.eval`
 
-`tracky.eval.evaluate(gt, pred)` scores one sequence. Each frame is an
-`(ids, boxes)` pair; a `pred` frame may also be a `Tracks` object returned by
+`tracky.eval.evaluate(gt, pred)` scores one sequence. `gt` and `pred` hold one
+`(ids, boxes)` pair per frame; a `pred` frame may also be a `Tracks` object returned by
 `Tracker.update()`. Axis-aligned boxes are `[N, 4]` (`x1, y1, x2, y2`) and
 oriented boxes are `[N, 5]` (`cx, cy, w, h, angle`), selected with
 `geometry="oriented"`. `iou_threshold` (default `0.5`) is the minimum IoU for
@@ -72,7 +72,7 @@ print(result.tp, result.fp, result.fn, result.idsw)
 | Counts | `gt_dets`, `pred_dets`, `gt_ids`, `pred_ids` |
 
 `evaluate_sequences` combines several sequences as TrackEval's combined summary
-does: counts are summed, and HOTA association and localisation are weighted by
+does: it sums the counts and weights HOTA association and localization by
 each sequence's HOTA true positives.
 
 ```python
@@ -86,9 +86,9 @@ print(combined.tp, combined.gt_dets)
 
 `evaluate_mot(gt_path, pred_path)` reads MOTChallenge text files directly.
 Each row is `frame,id,x,y,w,h,conf,...`, with 1-based frames and `[x, y, w, h]`
-boxes. Ground truth in the 8-column MOT format follows TrackEval's pedestrian
-preprocessing: zero-marked and non-pedestrian rows are ignored, and tracker
-boxes matched to distractor classes are removed.
+boxes. For ground truth in the 8-column MOT format, it applies TrackEval's pedestrian
+preprocessing: it ignores zero-marked and non-pedestrian rows and removes
+tracker boxes matched to distractor classes.
 
 ```python
 Path("gt.txt").write_text(
@@ -111,8 +111,8 @@ print(from_files.hota)
 
 `CacheWriter` collects frames, and `writer.save(path)` writes them to one NumPy
 `.npz` file and returns a `SequenceCache`. `load_cache(path)` reads it back.
-The file holds plain numeric arrays and strict JSON metadata. It is always read
-with `allow_pickle=False`, and every array, shape and offset is checked.
+The file holds plain numeric arrays and strict JSON metadata. `load_cache`
+always reads it with `allow_pickle=False` and checks every array, shape and offset.
 
 ```python
 writer = CacheWriter(fps=30, image_size=(640, 480), metadata={"video": "clip"})
@@ -131,20 +131,21 @@ print(len(replayed), len(loaded[5].detections))
 12 0
 ```
 
-- `CacheWriter(geometry=..., fps=..., image_size=..., metadata=...)` takes
+- On a `CacheWriter(geometry=..., fps=..., image_size=..., metadata=...)`, call
   `append(detections, timestamp=..., camera=..., embeddings=..., gt_ids=...,
-  gt_boxes=...)` for each frame.
-- Timestamps, embeddings and ground truth are all-or-none across a sequence:
-  once a frame supplies one, the other frames must too (an empty frame may omit
-  embeddings). A camera matrix is optional per frame.
+  gt_boxes=...)` once for each frame.
+- Supply timestamps, embeddings and ground truth for every frame of a sequence
+  or for none (an empty frame may omit embeddings). A camera matrix is optional
+  for each frame.
 - `loaded[i]`, or a loop over `loaded`, gives a `CachedFrame` with `detections`,
   `timestamp`, `camera`, `embeddings`, `gt_ids` and `gt_boxes`.
 - `loaded.replay(tracker)` calls `tracker.update` for every frame, passing
   timestamps, camera matrices and embeddings when present.
   `loaded.ground_truth()` returns `(ids, boxes)` pairs ready for
   `tracky.eval.evaluate`.
-- `save_cache(cache, path)` and `SequenceCache.load(path)` do the same as the
-  methods; `compressed=True` writes with `np.savez_compressed`.
+- `save_cache(cache, path)` does the same as `cache.save(path)`, and
+  `SequenceCache.load(path)` the same as `load_cache(path)`. Saving with
+  `compressed=True` uses `np.savez_compressed`.
 
 ## Exporting: `tracky.export`
 
@@ -152,26 +153,26 @@ print(len(replayed), len(loaded[5].detections))
 overwrite=False)` writes one frame per `append(tracks, time=...)` call, in order,
 including frames with no tracks. The first frame is number 1 in all three
 formats. Every track the tracker returned is written, including tentative and
-lost tracks. `names` maps class ids to names, or is a sequence from class id 0
-onward. `time` is in seconds and must be given on every frame or on none, be
-finite and increase.
+lost tracks. `names` maps class IDs to names, or lists the names in order from class ID 0.
+`time` is in seconds. Pass it on every frame or on none; the values must be
+finite and increasing.
 
 `format` is `"csv"`, `"mot"` or `"coco"`; `None` picks it from the suffix
 `.csv`, `.txt` or `.json`. The writer writes to a temporary file beside `path`
 and renames it on `close()`, or when a `with` block ends normally. Leaving the
-block because of an exception, or calling `discard()`, leaves no output. An
-existing `path` is refused unless `overwrite=True`. An `append` that is refused
-changes nothing, and errors name the frame number.
+block because of an exception, or calling `discard()`, leaves no output. The
+writer refuses to replace an existing file unless `overwrite=True`. A refused
+`append` changes nothing, and error messages give the frame number.
 
 | Format | Suffix | Boxes | What it writes |
 |---|---|---|---|
 | CSV | `.csv` | axis-aligned and rotated | A header row and one row per track: `frame,time_s,track_id,class_id,class_name,score`, then `x1,y1,x2,y2` or `cx,cy,w,h,angle`, then `state`. `time_s` and `class_name` are empty when unknown. Names starting with `=`, `+`, `-`, `@`, tab or carriage return get a leading apostrophe so spreadsheets do not read them as formulas. |
-| MOT | `.txt` | axis-aligned only | No header. `frame,id,left,top,width,height,score,-1,-1,-1`, as the MOTChallenge result format. Rotated boxes are refused. The file reads back through `tracky.eval.evaluate_mot` with a perfect score against itself. |
-| COCO | `.json` | axis-aligned and rotated | One JSON object with `videos` (one entry from `video`, a name or dict), `images` (every frame, including empty ones), `annotations` (ids from 1) and `categories`. `image_size` is required. Category ids are the class ids unchanged, including 0, and classes without a name are called `class 7`. Rotated boxes keep `area = w * h`, an upright `bbox` around the four corners and a `segmentation` polygon of the four corners, with the width axis `(cos a, -sin a)`. |
+| MOT | `.txt` | axis-aligned only | No header. `frame,id,left,top,width,height,score,-1,-1,-1`, the MOTChallenge result format. Rotated boxes are refused. The file reads back through `tracky.eval.evaluate_mot` with a perfect score against itself. |
+| COCO | `.json` | axis-aligned and rotated | One JSON object with `videos` (one entry from `video`, a name or dict), `images` (every frame, including empty ones), `annotations` (IDs from 1) and `categories`. `image_size` is required. Category IDs are the class IDs unchanged, including 0, and classes without a name are called `class 7`. Rotated boxes keep `area = w * h`, an upright `bbox` around the four corners and a `segmentation` polygon of the four corners, with the width axis `(cos a, -sin a)`. |
 
-Box numbers are written as shortest float32 decimals that read back to the same
-float32 value, without scientific notation in CSV or MOT. COCO is strict valid
-UTF-8 JSON with no `NaN` or `Infinity`.
+The writer writes each box number as the shortest float32 decimal that reads back as
+the same float32 value, without scientific notation in CSV or MOT. COCO output is
+strict UTF-8 JSON with no `NaN` or `Infinity`.
 
 ```python
 with TrackWriter("tracks.csv", names={0: "person"}) as writer:
@@ -185,7 +186,7 @@ print(Path("tracks.csv").read_text(encoding="utf-8").splitlines()[0])
 frame,time_s,track_id,class_id,class_name,score,x1,y1,x2,y2,state
 ```
 
-The command line writes the same files with repeatable `--export`:
+On the command line, repeat `--export` to write the same files:
 
 ```sh
 tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt --export tracks.json
@@ -196,14 +197,13 @@ tracky run video.mp4 --model yolo26n.pt --export tracks.csv --export tracks.txt 
 `tune(base, sequences, space, ...)` searches config fields. `base` is a `Config`
 or a preset name, with preset options as extra keywords. `sequences` is one
 `SequenceCache` or a list of them; each needs ground truth and a time source
-(timestamps or `fps`). A space entry is a plain list of values, a `Choice`, an
+(timestamps or `fps`). Each entry in `space` is a list of values, a `Choice`, an
 `IntRange`, or a `FloatRange`.
 
 With only discrete entries and no `trials`, `tune` evaluates the whole grid in
-deterministic order. With `trials=N`, or any `FloatRange`, it draws `N`
-deterministic random candidates from `seed` (`trials` counts draws, not valid
-trials). Invalid candidates are skipped; if none is valid, `tune` raises
-`ValueError`.
+deterministic order. With `trials=N`, it draws `N` random candidates using `seed`, so a run can be
+repeated. A `FloatRange` requires `trials`. Invalid candidates are skipped and
+still count toward `N`; if none is valid, `tune` raises `ValueError`.
 
 Field paths are dotted, with `[index]` for lists: `scores.strong`,
 `stages[0].min_similarity`, `stages[0].similarity[0].buffer`,
@@ -239,14 +239,15 @@ True
 ```
 
 `TuneResult` holds `best` (a `Trial`), `trials` (every valid trial in search
-order), `pareto` (the non-dominated trials, sorted by ascending time per frame),
+order), `pareto` (the trials that no other trial beats on both the metric and speed,
+fastest first),
 `metric`, `.config` (the best `Config`) and `.save(path)`. Each `Trial` has
 `params`, `config`, `metrics` (an `EvalResult`), `ms_per_frame` and `objective`.
 `metric` is one of `"hota"`, `"mota"`, `"idf1"`, `"deta"` or `"assa"`, default
-`"hota"`. `max_ms_per_frame` sets a speed budget for the selected best trial.
+`"hota"`. `max_ms_per_frame` limits `best` to trials within that time per frame.
 
-`tuned.save(path)` writes an ordinary `Config` TOML or JSON file, the same as
-`Config.save`, so `Config.load(path)` reads it back equal.
+`tuned.save(path)` writes the best config to a TOML or JSON file, as
+`Config.save` does, so `Config.load(path)` returns a config equal to it.
 
 ```python
 sampled = tune(
@@ -280,8 +281,8 @@ print(changed.scores.strong, changed.stages[0].min_similarity)
 `trace(config_or_preset, sequence, ground_truth=None, ...)` replays a sequence
 through a tracker that returns tentative, confirmed and lost tracks, and records
 every event. `sequence` is a `SequenceCache` or an iterable of detection frames.
-For a cache with ground truth, the cached ground truth is used when
-`ground_truth` is omitted. The trace is built from the returned tracks in
+If you omit `ground_truth`, `trace` uses the ground truth in the cache, if it has
+any. The trace is built from the returned tracks in
 Python and NumPy, so the normal `Tracker.update()` path is unchanged.
 
 ```python
@@ -313,7 +314,7 @@ IdSwitch(frame=7, gt_id=1, old_track_id=1, new_track_id=2, reason='track_removed
   in frame order), and the totals `total_matches`, `total_misses`, `total_starts`,
   `total_recoveries` and `total_removals`.
 - `Trace.summary(max_switches=10)` returns a short report.
-  `Trace.switches_by_reason()` counts switches per reason, in canonical order.
+  `Trace.switches_by_reason()` counts switches per reason, in a fixed order.
 - `Trace.to_dict()` returns plain dicts, lists, numbers, strings and booleans.
   `Trace.to_json()` is `json.dumps(trace.to_dict(), allow_nan=False)`.
 - Each `FrameTrace` has `frame`, `timestamp`, `matches`, `misses`, `removals` and
@@ -348,19 +349,20 @@ True
 ## Drawing and the command line
 
 `tracky.draw.Drawer` draws boxes, labels and trails with skia-python. Install the
-optional packages with `pip install "tracky[video]"`; the command line also needs
+optional packages with `pip install "tracky[video] @ git+https://github.com/GirinChutia/tracky"`; the command line also needs
 `pip install ultralytics`. Ultralytics has its own license (AGPL-3.0). On Linux,
 skia-python needs the system packages `libegl1`, `libgl1` and `libfontconfig1`.
 
 `Drawer(*, names=None, trail_s=2.4, boxes=True, labels=True, brightness=0.86,
-color_order="bgr")` takes names as a mapping or sequence from class id to name. A
+color_order="bgr")` takes names as a mapping or sequence from class ID to name. A
 label is `person 12`, or `12` without a name. `drawer.draw(image, tracks, time)`
 takes a `[height, width, 3]` uint8 image in the chosen color order, a `Tracks`
 object and the time in seconds, which must not go backwards. It returns a new
-array in the same color order and never changes `image`. Trails are smoothed,
-taper and fade from the bottom center of a box, and fade out when a track is no
-longer returned. Rotated `[M, 5]` boxes are drawn turned with the angle, with an
-upright label above the highest corner and a trail from the center. Labels stay
+array in the same color order and never changes `image`. A trail starts at the
+bottom center of a box, is smoothed, and tapers and fades with age. It fades out
+when the track is no longer returned. Rotated `[M, 5]` boxes are drawn at their
+angle, with an upright label above the highest corner and a trail from the
+center. Labels stay
 inside the image. `drawer.reset()` forgets the trails.
 
 ```python
@@ -388,7 +390,7 @@ The output has the input's size, padded by one pixel when a side is odd, and the
 input's own frame times, including variable frame rate. Rotation metadata is
 applied so phone videos come out upright. Colors are converted to BT.709 limited
 range and tagged, and sound is left out. For small or distant objects,
-`--imgsz 1280` usually helps most, and is slower.
+`--imgsz 1280` usually helps most, but runs slower.
 
 ```sh
 tracky run video.mp4 --model yolo26n.pt --save out.mp4
@@ -400,21 +402,21 @@ tracky --version
 ```
 
 `--tracker` defaults to `tracky` and takes a preset name or a path to a `.toml` or
-`.json` config file from `Config.save`. A tracker that needs appearance vectors,
-such as `deepocsort`, is refused before the model loads because the command line
-does not support appearance yet. `--imgsz` sets the model input size, a whole
-number of at least 32; by default the model's own default is used. `--conf`
-defaults to `0.1`; `--classes` keeps only the listed class ids, `--no-trails` and
-`--no-labels` leave those drawings out, and `--device` passes a device to
+`.json` config file from `Config.save`. The command line does not
+support appearance yet, so it rejects a tracker that needs appearance vectors,
+such as `deepocsort`, before loading the model. `--imgsz` sets the model input size, a whole
+number of at least 32; without it, the model uses its own size. `--conf`
+defaults to `0.1`; `--classes` keeps only the listed class IDs, `--no-trails` and
+`--no-labels` turn off trails and labels, and `--device` passes a device to
 Ultralytics. `--save` is optional; at least one of `--save` and `--export` is
 required. Without `--save` nothing is drawn or encoded and skia is not needed.
-OUT must end in `.mp4`. Repeat `--export` for `.csv`, `.txt` or `.json` files;
+The `--save` file must end in `.mp4`. Repeat `--export` for `.csv`, `.txt` or `.json` files;
 exports use the detector's names, the frame times and the video's size after
-rotation, and rotated boxes cannot be written to a `.txt` MOT file. All outputs
-are written to temporary files next to their targets and renamed only when the
-whole run succeeds, so a failure or Ctrl-C leaves no broken output. Existing
-outputs are refused unless `--force` is given, and outputs may not be the same
-file as VIDEO or as each other. Progress goes to stderr only on a terminal, and
+rotation. A `.txt` MOT file cannot hold rotated boxes. The command
+writes each output to a temporary file next to its target and renames it only when
+the whole run succeeds, so a failure or Ctrl-C leaves no broken output. It refuses
+to overwrite a file unless you pass `--force`, and no output may be the same file
+as VIDEO or as another output. Progress goes to stderr only on a terminal, and
 one short summary at the end gives the frames, objects seen, tracker name, time
 and every saved path. Expected failures print one line on stderr and return exit
 code 1 or 2.

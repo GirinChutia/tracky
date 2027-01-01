@@ -15,15 +15,15 @@ import tracky
 ## How a frame is processed
 
 1. The tracker checks your input and the time. A rejected frame changes nothing.
-2. The [motion model](#motion-models) says where each track is now. By default it
-   keeps moving and resizing at the same speed.
-3. It sorts detections by score into **strong**, **weak** and **ignored**. When an
-   embedder is given, it next chooses which strong detections need an embedding (see
+2. The [motion model](#motion-models) predicts where each track is now. By default a
+   track keeps moving and resizing at the same speed.
+3. The tracker sorts detections by score into **strong**, **weak** and **ignored**. If
+   you pass an embedder, it then chooses which strong detections need an embedding (see
    [Selective ReID](#selective-reid)).
 4. It runs the **match stages** in order. A stage compares the tracks' boxes with
    detections and picks pairs, one detection per track, so that the total
    similarity is as high as possible. The next stage only sees what is left over.
-5. Matched tracks move towards their detections.
+5. Matched tracks move toward their detections.
 6. Unmatched tracks change state (see below).
 7. Strong detections that are still unmatched start new tracks.
 
@@ -39,16 +39,15 @@ A track is in one of three states:
 | confirmed | matched in the latest frame | becomes lost |
 | lost | confirmed before, not matched now | removed once unseen for more than `max_unseen_s` |
 
-A lost track that is matched again becomes confirmed, with the same id. By
+A lost track that is matched again becomes confirmed, with the same ID. By
 default, results hold only confirmed tracks.
 
 ## Which setting to change
 
-Change one thing at a time and compare on your own video. These changes were
-tried on small made-up scenes, not on real video, so treat them as things to
-try.
+Change one thing at a time and compare on your own video. We tried these changes
+on small made-up scenes, not on real video, so treat them as suggestions.
 
-The table below is for `sort` and `bytetrack` and their settings. For the other
+The table covers `sort`, `bytetrack` and their settings. For the other
 presets and what they add, see [Which preset](#which-preset).
 
 Options such as `min_iou` are passed to a preset:
@@ -58,21 +57,21 @@ name, such as `IoU` or `ConstantVelocity`, need
 
 | Symptom | Try | Why it helps | Cost or limit |
 |---|---|---|---|
-| Ids swap between objects in a crowd | Match confirmed tracks first, then the rest ([example](#confirmed-tracks-first)) | A track that has been missing for a while can no longer take the box of a track seen in the last frame | No gain where detected boxes were very steady |
-| Ids swap in a crowd, and boxes are accurate | Raise `min_iou` to 0.3 or 0.4 | Pairs that overlap only a little are refused | No gain when boxes are noisy; fast objects lose ids more easily |
-| Ids swap, and hidden objects get lower scores | Multiply the first stage's similarity by `Score()` | Between two similar overlaps, the higher score wins | Small gain; none if scores do not drop |
-| Ids are lost after an object is hidden | Raise `max_unseen_s` | The track is still there when the object returns | A new object nearby is more likely to get the old id |
-| Ids are lost when an object stops while hidden | Give lost tracks their own stage with `IoU(buffer=0.5)` to `IoU(buffer=1.0)` ([example](#wider-search-for-lost-tracks)) | The prediction kept moving; larger boxes can still overlap the object | Does not cover long gaps or fast objects; slightly more swaps in very crowded scenes |
-| Fast objects get a new id in every frame | Lower `min_iou`, for example to 0.05, or set `IoU(buffer=0.5)` | A new track does not know its speed yet, so its first match needs the old and new box to overlap enough | A buffer also works when the boxes do not touch; both allow more wrong matches |
-| Ids are lost after the camera drops frames | Pass `timestamp` instead of `fps` | With `fps` the tracker cannot know that frames are missing | None |
-| `sort` gives a new id after every missed detection | Set `max_unseen_s` above 0, or use `bytetrack` | `sort` removes a track at its first miss | As for `max_unseen_s` above |
-| A new object takes the id of one that left | Lower `max_unseen_s` | The old track is removed before the new object appears | Ids are lost after shorter hiding |
-| Ids are lost when scores drop, for example behind glass | Lower `weak_score` | Very low scores then still keep a track going | More false detections can attach to tracks |
+| IDs swap between objects in a crowd | Match confirmed tracks first, then the rest ([example](#confirmed-tracks-first)) | A track that has been missing for a while can no longer take the box of a track seen in the last frame | No gain where detected boxes were very steady |
+| IDs swap in a crowd, and boxes are accurate | Raise `min_iou` to 0.3 or 0.4 | Pairs that overlap only a little are refused | No gain when boxes are noisy; fast objects lose IDs more easily |
+| IDs swap, and hidden objects get lower scores | Multiply the first stage's similarity by `Score()` | Between two similar overlaps, the higher score wins | Small gain; none if scores do not drop |
+| IDs are lost after an object is hidden | Raise `max_unseen_s` | The track is still there when the object returns | A new object nearby is more likely to get the old ID |
+| IDs are lost when an object stops while hidden | Give lost tracks their own stage with `IoU(buffer=0.5)` to `IoU(buffer=1.0)` ([example](#wider-search-for-lost-tracks)) | The prediction kept moving; larger boxes can still overlap the object | Does not cover long gaps or fast objects; slightly more swaps in very crowded scenes |
+| Fast objects get a new ID in every frame | Lower `min_iou`, for example to 0.05, or set `IoU(buffer=0.5)` | A new track does not know its speed yet, so its first match needs the old and new box to overlap enough | A buffer also works when the boxes do not touch; both allow more wrong matches |
+| IDs are lost after the camera drops frames | Pass `timestamp` instead of `fps` | With `fps` the tracker cannot know that frames are missing | None |
+| `sort` gives a new ID after every missed detection | Set `max_unseen_s` above 0, or use `bytetrack` | `sort` removes a track at its first miss | The same cost as raising `max_unseen_s` |
+| A new object takes the ID of one that left | Lower `max_unseen_s` | The old track is removed before the new object appears | IDs are lost after shorter hiding |
+| IDs are lost when scores drop, for example behind glass | Lower `weak_score` | Very low scores then still keep a track going | More false detections can attach to tracks |
 | False tracks appear briefly | Set `confirm_hits=3` | A detection must be matched in three frames in a row | Tracks appear two frames later |
 | False tracks come from medium scores | Raise `new_track_score`, for example to 0.8 | Those detections can no longer start a track | Real objects with low scores start late or never |
 | Tracks start late | Lower `strong_score` (in `sort`, `min_score`) or `new_track_score`, or `confirm_hits` | A track starts at a lower score, or is confirmed sooner | More false tracks |
 | You want to see tracks before they are confirmed | `include=("tentative",)` on the tracker | They are returned at once | Some of them will vanish |
-| One object has two ids because its class label flickers | Set `same_class=False` | A track can then match a detection of another class | `class_id` in the results still flickers; take the most frequent value yourself |
+| One object has two IDs because its class label flickers | Set `same_class=False` | A track can then match a detection of another class | `class_id` in the results still flickers; take the most frequent value yourself |
 | Boxes jitter | Raise `ConstantVelocity.detection_noise`, for example to 0.15 | The tracker trusts its prediction more | Boxes overshoot more when an object stops or turns |
 | Boxes vanish for a frame or two | `include=("lost",)` on the tracker | The predicted box is returned while the object is missing | It is a guess, with `det_index` -1 |
 | Some objects never get a track in busy scenes | If `stats.tracks_refused` is above 0, raise `Lifecycle.max_tracks` | There is room for more tracks | More memory |
@@ -95,33 +94,33 @@ tracker = tracky.Tracker(config, fps=30)
 | `cbiou` | Yang et al., "Hard to Track Objects with Irregular Motions and Similar Appearances? Make It Easier by Buffering the Matching Space", 2023 |
 | `sfsort` | Morsali et al., "SFSORT: Scene Features-based Simple Online Real-Time Tracker", 2024 |
 | `botsort` | Aharon et al., "BoT-SORT: Robust Associations Multi-Pedestrian Tracking", 2022, with appearance as an option |
-| `tracky` | Ours, not published: S2 preset with HIoU, weak, tentative, enlarged rescue and camera-gated border re-entry stages, score-scaled measurement noise and frozen lost sizes, see [decision 0010](decisions/0010-tracky-preset-v2.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
+| `tracky` | Ours, not published: the S2 preset from [decision 0010](decisions/0010-tracky-preset-v2.md); `reid=True` adds appearance-only re-identification, see [decision 0007](decisions/0007-appearance-only-reid.md) |
 | `hybridsort` | Yang et al., "Hybrid-SORT: Weak Cues Matter for Online Multi-Object Tracking", AAAI 2024 (arXiv 2308.00783), with appearance as an option |
 | `boosttrack` | Stanojevic and Todorovic, "BoostTrack++", MVA 2024 (arXiv 2408.13003), with appearance as an option |
 | `tracktrack` | Shim et al., "Focusing on Tracks for Online Multi-Object Tracking", CVPR 2025 (arXiv 2411.15838), with appearance as an option |
 
-By default they need only boxes, scores and classes; appearance (`botsort(appearance=True)`,
-`deepocsort`, `hybridsort(appearance=True)`, `boosttrack(appearance=True)`,
-`tracktrack(appearance=True)` and `tracky(reid=True)`) also needs `embeddings=`. `botsort` and
-`tracky` also take the camera's motion as `camera=` in `update`; see
-[Moving cameras](quickstart.md#moving-cameras). Every preset also takes
-`geometry="axis_aligned"` or `geometry="oriented"`; see [Oriented boxes](#oriented-boxes).
+The presets need only boxes, scores and classes, unless they use appearance: `deepocsort`
+always does, and `botsort(appearance=True)`, `hybridsort(appearance=True)`,
+`boosttrack(appearance=True)`, `tracktrack(appearance=True)`, `tracky(appearance=True)` and
+`tracky(reid=True)` do when asked. Those also need `embeddings=`. Every preset takes the
+camera's motion as `camera=` in `update` (see [Moving cameras](quickstart.md#moving-cameras)),
+and `geometry="axis_aligned"` or `geometry="oriented"` (see [Oriented boxes](#oriented-boxes)).
 
 ### Which preset
 
 This table says what each preset does differently. It does not say which one is
-more accurate on your video, so compare them there.
+more accurate on your video, so compare them on that video.
 
 | If | Consider | Because | Keep in mind |
 |---|---|---|---|
-| You have no particular tracker in mind | `tracky` | Five stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, an enlarged-box rescue stage and a camera-gated border re-entry stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Measurement noise scales with detection score, and lost boxes stop resizing. Its S2 layout was #1 on MOT20, DanceTrack and SportsMOT and #2 on MOT17 in our boxes benchmark ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. The settings are tuned on the same benchmark splits, so the margins are optimistic; pass `image_size` to enable border re-entry |
-| Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More id switches in crowds |
-| You want a published method | `bytetrack` | Weak detections can keep a track going | It has two score levels to suit to your detector |
-| You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new id |
+| You have no particular tracker in mind | `tracky` | Five stages on `IoU() * HeightOverlap()`: confirmed and lost tracks on strong detections, weak detections only on confirmed tracks, tentative tracks last, an enlarged-box rescue stage and a camera-gated border re-entry stage; lost tracks are kept 1.5 s and new tracks are suppressed on top of live ones. Measurement noise scales with detection score, and lost boxes stop resizing. Its S2 layout was #1 on MOT20, DanceTrack and SportsMOT and #2 on MOT17 in our boxes benchmark ([decision 0010](decisions/0010-tracky-preset-v2.md)) | Ours, not a published method. We tuned the settings on the same benchmark data, so expect smaller margins on other videos; pass `image_size` to enable border re-entry |
+| Your detector often misses objects | `botsort` | Lost tracks keep their full weight, so they are found again more easily | More ID switches in crowds |
+| You want a published method | `bytetrack` | Weak detections can keep a track going | Adjust its two score levels for your detector |
+| You want the fewest rules | `sort` | One stage, and a track is removed at its first miss | A missed detection gives a new ID |
 | Objects stop, turn or change speed while hidden | `ocsort` | It also looks where a track was last seen, and it corrects the track's speed when the track is found again | One score level: detections at or below `min_score` are ignored |
-| The camera pans, zooms or turns | `botsort` with `camera=` | Tracks move with the camera before they are predicted | Without `camera=`, it is `bytetrack` with a higher bar for new tracks |
+| The camera pans, zooms or turns | `botsort` with `camera=` | Tracks move with the camera before they are predicted | Without `camera=`, it is `bytetrack` with a higher score needed to start a track |
 | Objects move irregularly, so predicted and detected boxes barely overlap | `cbiou` | Boxes are enlarged before comparing, a little first and then more | Larger boxes also overlap more wrong detections |
-| The number of objects varies a lot, or you do not want a motion model | `sfsort` | Its score levels and first limit change with the number of objects | A track stays where it was last seen, so a hidden object that moves on may not be matched again |
+| The number of objects varies a lot, or you do not want a motion model | `sfsort` | Its score levels and first-stage similarity limit change with the number of objects | A track stays where it was last seen, so a hidden object that moves on may not be matched again |
 | You want a published method with weak detections and vertical overlap | `hybridsort` | Strong and weak detections are matched on IoU times height overlap, with confidence and direction preferences | Optional appearance is Deep OC-SORT's bonus, not Hybrid-SORT's own appearance model |
 | Detected box shapes vary, or predicted boxes are uncertain | `boosttrack` | `Shape` and `Mahalanobis` rank overlapping pairs in one stage over strong and weak detections | Optional appearance is Deep OC-SORT's bonus |
 | New tracks should not start on top of objects already tracked | `tracktrack` | Confirmed tracks match first, and `new_track_max_iou` suppresses new tracks that overlap non-lost tracks | A low threshold can suppress a genuine new object beside an existing one |
@@ -157,8 +156,8 @@ the paper.
 
 Two stages: strong detections first, then weak ones against the tentative and confirmed tracks left over (confirmed only when `confirm_hits=1`). Weak detections never revive lost tracks. New tracks that overlap a live track by more than `new_track_max_iou` are suppressed.
 
-In `sort`, `bytetrack` and `ocsort` the motion noise is [ours](motion-noise.md). Two further things
-differ from the papers. The motion model tracks width and height, where the SORT
+In `sort`, `bytetrack` and `ocsort` the motion noise is [ours](motion-noise.md). These presets also
+differ from the papers in other ways. The motion model tracks width and height, where the SORT
 paper tracks area and a fixed aspect ratio. Pairs below the minimum IoU are left
 out before matching, not rejected afterwards. The defaults are also not the
 settings released by the ByteTrack authors.
@@ -182,19 +181,19 @@ settings released by the ByteTrack authors.
 | `appearance_keep` | 0.9 | 0 to 1 | paper: the weight of a track's old embedding against a new one |
 | `appearance_refresh_s` | 1.0 | finite, 0 or more, seconds | ours: how long a stored appearance stays fresh for selective ReID; see [Selective ReID](#selective-reid) |
 
-The `appearance_` options have no effect without `appearance=True`, and passing one
-with another value is an error.
+The `appearance_` options have no effect without `appearance=True`, so changing one from
+its default without it is an error.
 
 Two stages, as in `bytetrack`, with the weak stage matching only tentative and confirmed tracks (confirmed only when `confirm_hits=1`). The motion noise is [ours](motion-noise.md). With
 `appearance=True` the first stage also prefers pairs whose embeddings are similar, and
 `update` then takes `embeddings=`. See [Appearance](#appearance).
 
 The camera's motion is not a tracker option. Pass it to `update` as `camera=`, as described in
-[Moving cameras](quickstart.md#moving-cameras). Without it, `botsort` is `bytetrack` with a
-new track needing a score above 0.7 instead of 0.6, so the two differ only in new tracks.
+[Moving cameras](quickstart.md#moving-cameras). Without it, `botsort` differs from `bytetrack` only in
+that a new track needs a score above 0.7 instead of 0.6.
 
-`CameraMotion` has one option of its own, `size` (default 640): the longer side, in pixels,
-that its images are shrunk to before they are measured. It takes 64 to 4096.
+`CameraMotion` has one option of its own, `size` (default 640): before measuring, it
+shrinks each image until its longer side is at most this many pixels. It takes 64 to 4096.
 
 ### `tracky`
 
@@ -204,7 +203,7 @@ appearance-only re-identification. Strong detections first match confirmed and l
 tracks; weak detections then match confirmed tracks; strong detections left over match
 tentative tracks; a rescue stage matches tentative and confirmed tracks on boxes enlarged
 by `rescue_buffer`; and when `reentry_unseen_s` is above 0, a re-entry stage matches
-away lost tracks on their last-seen box enlarged by 0.3 at minimum similarity 0.05.
+*away* tracks (lost at an image border while the camera panned) on their last-seen box enlarged by 0.3 at minimum similarity 0.05.
 Measurement noise is scaled by detection score (`noise_by_score=True`,
 `noise_score_scale=2.5`, `noise_score_floor=0.25`) and lost width and height stop
 resizing (`freeze_lost_size=True`); the motion has `position_noise=0.25`. New tracks are
@@ -245,7 +244,7 @@ The border re-entry stage is enabled only when `image_size=(width, height)` is p
 | `reid` | `False` | `True`, `False` | ours: find lost people again by their looks alone, even in another place; adds a final `Appearance` stage for lost tracks to strong detections; needs `embeddings=` and `max_unseen_s` above 0 |
 | `reid_min_similarity` | 0.75 | 0 to below 1 | ours: the cosine a re-identification pair must exceed; 0.75 is BoT-SORT's `1 - 0.25` cosine distance |
 
-The stages follow the lifecycle. When `max_unseen_s` is 0, the first stage matches only confirmed tracks. When `confirm_hits` is 1, there is no tentative stage and the rescue stage matches only confirmed tracks. `weak_score` equal to `strong_score` removes the weak stage, and `rescue_buffer=0` removes the rescue stage.
+Which stages exist depends on the lifecycle options. When `max_unseen_s` is 0, the first stage matches only confirmed tracks. When `confirm_hits` is 1, there is no tentative stage and the rescue stage matches only confirmed tracks. `weak_score` equal to `strong_score` removes the weak stage, and `rescue_buffer=0` removes the rescue stage.
 
 The camera's motion is given to `update` as `camera=`, as with `botsort`.
 
@@ -260,26 +259,26 @@ leave it at 0.5. `reid_min_similarity` needs `reid=True`, and `reid=True` needs
 - The S2 layout and its values were chosen on the MOT17, MOT20, DanceTrack and SportsMOT
   boxes splits, so the margins are optimistic. In the diagnosis report S2 scored HOTA 61.45
   on MOT17 (#2), 71.53 on MOT20 (#1), 56.45 on DanceTrack (#1) and 80.93 on SportsMOT
-  (#1) with the same settings on every dataset. Only the MOT20 lead cleared zero in the
-  paired bootstrap over sequences.
+  (#1) with the same settings on every dataset. In a paired bootstrap over
+  sequences, only the lead on MOT20 was clearly above zero.
 - The MOT17 score is too low, because boxes were cut off at the image edge. With that corrected
   every tracker scores higher and S2 is first; see [Detailed benchmark results](benchmark.md#correction-to-earlier-mot17-results).
-  On public detections it scored 54.61 on SDP and 48.62
+  On public detections the preset scored 54.61 on SDP and 48.62
   on FRCNN, close to `tracktrack`, though those videos overlap the MOT17 half-val split.
-- `confirm_hits=2` reports a new object one frame later than the old 1, and `fade_s=0`
-  means lost tracks are no longer faded by default. Fading remains available as an option.
+- `confirm_hits=2` reports a new object one frame later than `confirm_hits=1`, and lost
+  tracks are not faded by default (`fade_s=0`). Fading remains available as an option.
 - Border re-entry needs `image_size` and a panning camera above `reentry_min_pan`; without
-  either it stays off. Without the pan gate, keeping border losses longer lost about 0.6
+  either it stays off. Without the pan gate, keeping tracks lost at the border for longer cost about 0.6
   HOTA on MOT20 and 0.5 on MOT17 in the diagnosis.
 - With fading on, the limits of [decision 0006](decisions/0006-tracky-preset.md) still
-  apply: at 10 frames per second on crowds the rule was missed by 0.05 HOTA in the worst
-  detector quality, and with `max_unseen_s=3` people hidden for 2.5 s kept their id about
+  apply: at 10 frames per second on crowds the preset missed that decision's acceptance rule by 0.05
+  HOTA at the worst detector quality, and with `max_unseen_s=3` people hidden for 2.5 s kept their ID about
   half the time.
 - `reid=True` only sees unmatched lost tracks and unmatched strong detections, and is still
   bounded by `max_unseen_s` (`edge_unseen_s` near the edge) and by predictions that leave the
   usable coordinate range. It compares every such pair, so cost grows with lost tracks times
-  strong detections times the embedding size. Its 0.75 default is BoT-SORT's cosine distance,
-  not measured for re-identification.
+  strong detections times the embedding size. Its 0.75 default comes from BoT-SORT's cosine
+  distance and has not been measured for re-identification.
 
 ### `ocsort`
 
@@ -303,13 +302,13 @@ second compares the detections left over with where each track was
 on.
 
 `direction_min_shift` is ours, not the paper's. Raise it if people who stand still keep
-changing id. On made-up crowds, 0 gave about 3.2 times the id switches of the default 1,
+changing ID. On made-up crowds, 0 gave about 3.2 times the ID switches of the default 1,
 and `direction_weight=0` gave slightly fewer in total, so compare both on your own video
 (see [`benchmarks.direction_shift`](../benchmarks/README.md)).
 
 ### `deepocsort`
 
-It is `ocsort` with appearance. The first stage also gives a bonus to pairs whose embeddings
+`deepocsort` is `ocsort` with appearance. The first stage also gives a bonus to pairs whose embeddings
 stand out, and each track's embedding is updated with a weight that depends on the score of the
 detection (paper, 3.3 and 3.4). The second stage still uses boxes only, as in the paper, and the
 final rescue stage of `ocsort` follows it. `update` needs `embeddings=`. See [Appearance](#appearance).
@@ -370,10 +369,9 @@ With `adapt_to_crowd`, three limits change with the number of objects in the
 frame. For every tenfold increase, `strong_score` goes down by 0.10,
 `new_track_score` up by 0.10 and `min_similarity` up by 0.05. So with 10
 detections a strong one is above 0.72, and a new track needs a score above 0.8.
-That is why `new_track_score` may be below `strong_score` here: the level in use
+The configured `new_track_score` may be below `strong_score`, because the level in use
 is never below the strong one. With `adapt_to_crowd=False`, a `new_track_score` below
-`strong_score` is raised to it, so the level in use is never below the strong one
-there either.
+`strong_score` is raised to it.
 
 `sfsort` treats tracks lost near the edge of the picture differently, so it needs
 the size of your frames in pixels. Without it, you get a `ConfigError`. Pass
@@ -416,7 +414,7 @@ and [`Confidence`](#confidence), then weak detections on the same product with
 [`ConstantVelocity`](#constantvelocity) with `replay_gaps=True`. The direction uses the
 default `min_shift` of 1 box size. Equal `weak_score` and `strong_score` means there is no
 weak stage, and `rescue_buffer=0` removes the rescue stage. The `appearance_` options have
-no effect without `appearance=True`, and passing one with another value is an error;
+no effect without `appearance=True`, so changing one from its default without it is an error;
 `appearance=True` uses Deep OC-SORT's bonus and score-weighted memory, not a separate
 model, and `update` then needs `embeddings=`.
 
@@ -445,8 +443,8 @@ minimum `min_iou`, preferring [`Shape`](#shape) and [`Mahalanobis`](#mahalanobis
 either weight to 0 turns that cue off. Motion is [`ConstantVelocity`](#constantvelocity)
 without gap replay. With `appearance=True`, the stage also prefers pairs by
 `AppearanceBonus`, and each track's memory is updated by the score of the detection
-(`keep` 0.95); `update` then needs `embeddings=`, and the other `appearance_` options must
-be left at their defaults unless `appearance=True` is set.
+(`keep` 0.95); `update` then needs `embeddings=`. Without `appearance=True`, leave the other
+`appearance_` options at their defaults.
 
 ### `tracktrack`
 
@@ -473,8 +471,8 @@ creates tentative tracks, and `max_unseen_s` above 0 keeps lost tracks). Every s
 are suppressed by [`Lifecycle.new_track_max_iou`](#lifecycle), as in TrackTrack's
 Track-Aware Initialization. With `appearance=True`, the confirmed and leftover stages
 prefer pairs by `AppearanceFloor`, and only strong detections change the memory (`keep` 0.9);
-`update` then needs `embeddings=`, and the other `appearance_` options must be left at
-their defaults unless `appearance=True` is set.
+`update` then needs `embeddings=`. Without `appearance=True`, leave the other
+`appearance_` options at their defaults.
 
 ## Oriented boxes
 
@@ -482,7 +480,7 @@ their defaults unless `appearance=True` is set.
 `[x1, y1, x2, y2]`, and `"oriented"` uses `[cx, cy, w, h, angle]`. It is independent of
 the preset: all eleven presets accept `geometry="oriented"` through `Tracker(...)` or
 their `tracky.presets` function. See [decision 0008](decisions/0008-oriented-boxes.md)
-for the geometry, overlap, angle filter and block details.
+for the geometry, overlap and angle filter, and how each block handles rotated boxes.
 
 ```python
 rotated = tracky.Tracker("bytetrack", geometry="oriented", fps=30)
@@ -509,7 +507,7 @@ other detections. All similarity and preference blocks work with oriented boxes,
 oriented `IoU`, `BBSI`, `HeightOverlap`, `Direction`, `Shape`, `Mahalanobis`,
 `new_track_max_iou` and `Custom`; decision 0008 describes each one. `Config.geometry`
 cannot be changed in `reconfigure()`; it needs a new tracker. Config files use schema 4,
-which adds `appearance.refresh_s` to schema 3's `geometry`; schema 3, schema 2 and schema
+which adds `appearance.refresh_s` to schema 3, the version that added `geometry`; schema 3, schema 2 and schema
 1 files still load, as described under [Save and load](#save-and-load).
 
 ## Appearance
@@ -527,8 +525,8 @@ There are two ways to use appearance:
   among the pairs whose boxes already overlap enough and never change which pairs may match.
   A hidden person who reappears somewhere else is not found. The rules are in
   [`docs/decisions/0005-appearance.md`](decisions/0005-appearance.md).
-- **By looks alone.** `Appearance()` is a similarity with no spatial gate. It compares a
-  track's memory with a detection's embedding wherever the boxes are, and `min_similarity`
+- **By looks alone.** `Appearance()` is a similarity that ignores where the boxes
+  are. It compares a track's memory with a detection's embedding, and `min_similarity`
   decides which pairs match. `tracky(reid=True)` adds a final stage that matches lost tracks
   to strong detections this way. The rules are in
   [`docs/decisions/0007-appearance-only-reid.md`](decisions/0007-appearance-only-reid.md).
@@ -549,13 +547,13 @@ A config with appearance does three things:
   applies, and `Appearance() * Score()` works. An `Appearance` stage does not fade, and cannot
   use `AppearanceFloor` or `AppearanceBonus`.
 
-Rules for the input. The embeddings have one row for each row of `dets`, in the same order, and
+The embeddings have one row for each row of `dets`, in the same order, and
 the same number of values in every call until `reset()`, from 1 to 8192. Each row is scaled to
 length 1 inside tracky. A value that is not finite is an error that names `embeddings`, and nothing
 changes then. A config with appearance (including `tracky(reid=True)`) needs embeddings in every
 call with detections, and a config without it refuses them, so that a missing embedding never
-passes silently. A frame without
-detections takes `[0, D]` or an empty list, and nothing else. If you compute embeddings only for strong
+passes silently. For a frame without
+detections, pass `[0, D]` or an empty list. If you compute embeddings only for strong
 detections, give the others rows of zeros: with the presets only detections above `strong_score` (0.6)
 are read, so those rows are never used.
 
@@ -566,8 +564,8 @@ stage compares every selected track with every selected detection; in `tracky(re
 every unmatched lost track with every unmatched strong detection. Computing the embeddings is
 usually the largest cost, and it is not counted here.
 
-Memory. Each track with a vector takes one of `D` numbers at 4 bytes: tracks x D x 4 bytes, so
-32 KB per track at `D` 8192, and removing a track frees its memory for the next one. A frame copies
+Memory. Each track with a vector stores `D` numbers of 4 bytes each: tracks x D x 4 bytes in all,
+or 32 KB per track at `D` 8192, and removing a track frees its memory for the next one. A frame copies
 its embeddings, dets x D x 4 bytes, for the time of the call only.
 
 ### Selective ReID
@@ -598,9 +596,9 @@ print(selective.stats.embedder_calls, selective.stats.embedded_boxes)
 1 1
 ```
 
-`embedder(image, boxes)` is called at most once per frame, with the boxes of only the selected
-detections as `float32 [K, 4]` (`x1, y1, x2, y2`, in input order), and returns `[K, D]`
-embeddings. `image` is handed to it unchanged. `StreamPool.submit(...)` and
+The tracker calls `embedder(image, boxes)` at most once per frame, passing `image`
+unchanged and the boxes of only the selected detections as `float32 [K, 4]`
+(`x1, y1, x2, y2`, in input order). It returns `[K, D]` embeddings. `StreamPool.submit(...)` and
 `StreamPool.update(...)` accept `image=` and `embedder=` too. `image=` and `embedder=` must be
 given together, cannot be combined with `embeddings=`, and need a config that uses appearance.
 When nothing is selected, the embedder is not called.
@@ -620,28 +618,28 @@ passed to the embedder use the tight cached axis-aligned bounding box `[x1, y1, 
 rule is in [decision 0009](decisions/0009-selective-reid.md).
 
 `AppearanceMemory.refresh_s` is how long a stored appearance stays fresh. It defaults to `1.0`
-second, must be finite and 0 or more, and uses the same strict limit: a uniquely overlapping
+second, must be finite and 0 or more, and is a strict limit: a uniquely overlapping
 non-lost track is embedded again only when `now - last_embedded > refresh_s`. `0` embeds on every
 selected frame. On presets that use appearance, set it with `appearance_refresh_s=`; on `tracky` it
 is allowed with `appearance=True` or `reid=True`. `Stats.embedder_calls` counts calls to the
 embedder and `Stats.embedded_boxes` counts boxes passed to it; both stay after `reset()` and are
 saved in state.
 
-A failed embedder or bad embedding output rolls the whole frame back: tracks, time, stats and
+If the embedder fails or returns bad output, the tracker rolls the whole frame back: tracks, time, stats and
 last-embedded times stay as they were, and a Python exception from the embedder is raised
 unchanged. With `embeddings=` or a motion-only tracker, the regular path is unchanged and
 selective ReID adds no overhead. Configs are saved as schema 4, which adds
 `appearance.refresh_s`; schema 3 and older files load with the default `1.0`. Saved state uses
 `TRKYSTAT` format version 2; see [Save and load](#save-and-load).
 
-`python -m benchmarks.selective_reid` measures both scenes. With `refresh_s=1.0` and 128-number
+`python -m benchmarks.selective_reid` measures an uncrowded and a crowded scene. With `refresh_s=1.0` and 128-number
 embeddings, the uncrowded scene made 96.7% fewer embedder calls (5 against 150 calls; 30 against
 900 boxes) with HOTA unchanged at 0.9609 on both `tracky(reid=True)` and
-`botsort(appearance=True)`. The crowded scene, reported separately, still called on every frame
+`botsort(appearance=True)`. In the crowded scene, reported separately, the tracker still called the embedder on every frame
 (150 against 150) but embedded 7.15% fewer boxes (6,922 against 7,455), with HOTA unchanged
 (0.7871 and 0.7852).
 
-What appearance gained on made-up crowds. `python -m benchmarks.appearance` plays crowds of 40 people
+To measure what appearance gains, `python -m benchmarks.appearance` simulates crowds of 40 people
 who cross and hide, for 300 frames, four crowds per noise level, with embeddings of 128 values
 whose noise is 0.3, 0.7 or 1.5 times the length of the object's look. ID switches:
 
@@ -652,12 +650,12 @@ whose noise is 0.3, 0.7 or 1.5 times the length of the object's look. ID switche
 | `ocsort` (`deepocsort` without appearance) | 258 | 258 | 258 | 774 |
 | `deepocsort` | 237 | 241 | 241 | 719 |
 
-On these crowds the gain is small: 2 % fewer switches for `botsort`, none at the highest noise,
-and 7 % fewer for `deepocsort`. These are made-up crowds. Real video has not been measured, so
+On these crowds the gain is small: 2% fewer switches for `botsort`, none at the highest noise,
+and 7% fewer for `deepocsort`. We have not measured real video, so
 compare the two on your own video, counting ID switches with your own labels.
 
-Time of one update with 512 values per embedding, the median of 20 updates, on an Apple silicon Mac
-at a load of about 2. The embeddings are made before the time is taken:
+Time of one update with 512 values per embedding (the median of 20 updates, on an Apple silicon
+Mac at a system load of about 2), not counting the time to compute the embeddings:
 
 | Preset | 100 boxes | 500 boxes |
 |---|---|---|
@@ -665,7 +663,7 @@ at a load of about 2. The embeddings are made before the time is taken:
 | `botsort` with appearance | 0.039 ms | 0.19 ms |
 | `deepocsort` | 0.38 ms | 8.3 ms |
 
-Before the storage and the speed-up of the appearance steps, `botsort` with appearance took 0.07 ms
+Before we made appearance storage and matching faster, `botsort` with appearance took 0.07 ms
 and 0.36 ms, and `deepocsort` 0.42 ms and 9.0 ms. Removing a track used to move the `D` numbers of every
 later track. With 1,000 boxes and a full table, eviction took 31 ms at `D` 512 and 462 ms at `D` 8192,
 now 2.2 ms and 4.8 ms. The cost of `deepocsort` is in the bonus, which compares every pair.
@@ -716,7 +714,7 @@ wide_for_lost = dataclasses.replace(
 )
 ```
 
-Here is the difference it makes. An object moves right, is hidden for half a
+In this example, an object moves right, is hidden for half a
 second, and reappears where it was hidden:
 
 ```python
@@ -752,8 +750,8 @@ print(ids_used(tracky.presets.ocsort()))
 
 ### Parts of different presets
 
-The parts that the presets are made of can be combined. This is `bytetrack` with
-another motion model, and with less patience near the edge of the picture:
+You can combine the parts of different presets. This is `bytetrack` with another
+motion model that also drops lost tracks sooner near the edge of the picture:
 
 ```python
 mixed = dataclasses.replace(
@@ -798,7 +796,7 @@ and `class_ids` (int32). `tracks.boxes` are the stage's track boxes: predicted, 
 seen with `IoU(track_box="last_seen")`. `pairs` is int32 `[K, 2]`: column 0 is a row
 into `tracks` and column 1 a column into `dets`.
 
-The return value must become a 1D float32 array of length `K`, finite and in `[0, 1]`.
+The return value must convert to a 1D float32 array of length `K`, finite and in `[0, 1]`.
 Each factor multiplies its pair's similarity; 0 removes the pair, and the final value
 still has to pass `min_similarity`. If the callback raises or returns a bad shape or
 value, the frame is rejected with that error (`ValueError` for a bad result), and the
@@ -820,8 +818,8 @@ leaves the engine unchanged.
 ## Every setting
 
 All types take keyword arguments and check them when created. A wrong value raises
-`tracky.ConfigError`, which is a `ValueError`. All limits mean "above", never
-"equal to".
+`tracky.ConfigError`, which is a `ValueError`. Where a value must be "above" a limit, a value equal to the limit
+does not pass.
 
 ### `Config`
 
@@ -845,7 +843,7 @@ at least one stage must take weak detections. A stage must also be able to find 
 
 ### `ScoreLevels`
 
-These depend on your detector. Detectors differ in how high their scores are.
+Set these to suit your detector, because detectors differ in how high their scores are.
 
 | Field | Unit and range | Default | Effect |
 |---|---|---|---|
@@ -878,16 +876,16 @@ Weak detections can keep a track going but never start one.
 |---|---|---|---|---|
 | `IoU` | `buffer` | fraction of box width or height, 0 to 100 | 0.0 | grows each side of both boxes before comparing, so near misses still overlap |
 | | `track_box` | `"predicted"`, `"last_seen"` | `"predicted"` | compare with where the motion model puts the track, or with its latest matched detection |
-| `BBSI` | none | | | IoU that also compares widths, heights and centres |
+| `BBSI` | none | | | IoU that also compares widths, heights and centers |
 | `HeightOverlap` | none | | | multiplies by the vertical overlap along `y`: intersection over union, 0 to 1 |
 | `Appearance` | none | | | cosine of the track's memory and the detection's embedding, clamped to 0 to 1; no spatial gate |
 | `Score` | none | | | multiplies by the detection's score |
-| `Custom` | `fn` | callable | — | calls `fn(tracks, dets, pairs)` once per stage and frame and multiplies by its factors in 0 to 1; see [Custom similarity blocks](#custom-similarity-blocks) |
+| `Custom` | `fn` | callable | required | calls `fn(tracks, dets, pairs)` once per stage and frame and multiplies by its factors in 0 to 1; see [Custom similarity blocks](#custom-similarity-blocks) |
 
 `HeightOverlap` is HIoU: the length of the boxes' intersection along `y` divided by the
 length of their union along `y`, 0 when they do not overlap vertically. `IoU() *
 HeightOverlap()` multiplies IoU by it; `Score()` can be multiplied in too, in any order
-(the product keeps the measure first, then `HeightOverlap`, then `Score`). It only lowers
+(the product keeps the measure first, then `HeightOverlap`, then `Score`). `HeightOverlap` only lowers
 a similarity, so `min_similarity` applies to the final product. It uses the same track box
 as the spatial measure, so `IoU(track_box="last_seen") * HeightOverlap()` compares the
 last-seen box. It cannot be combined with `Appearance`, which has no boxes, and a product
@@ -895,16 +893,16 @@ can hold only one `HeightOverlap`; either raises `ConfigError`.
 
 `track_box="last_seen"` helps when an object stopped or turned while it was
 hidden and the prediction went elsewhere. It does not follow an object that kept
-moving, so it is used as a later stage.
+moving, so use it in a later stage.
 
 `BBSI` separates boxes that have about the same overlap but differ in shape or
-centre. Boxes that do not overlap never match, and `min_similarity` must be at
+center. Boxes that do not overlap never match, and `min_similarity` must be at
 least 1/3.
 
 `Appearance` compares the track's [appearance memory](#appearancememory) with the detection's
 embedding, both scaled to length 1: `max(0, clamp(dot(a, b), -1, 1))`. A pair must be strictly
 above `min_similarity`; a missing vector on either side, a zero row or a track without a memory,
-never matches. `same_class` still applies. It does not fade, and cannot be used with
+never matches. `same_class` still applies. `Appearance` does not fade, and cannot be used with
 `AppearanceFloor` or `AppearanceBonus` in `prefer`. `Appearance() * Score()` multiplies the
 cosine by the detection's score. See [Appearance](#appearance).
 
@@ -915,8 +913,8 @@ those measures; it cannot be used alone.
 
 ### `Direction`
 
-Given as `Match(prefer=[tracky.Direction()])`. It never allows a pair that
-`min_similarity` refuses. It only lowers the value of allowed pairs. Any angle above 0
+Given as `Match(prefer=[tracky.Direction()])`. It only lowers the value of pairs that
+`min_similarity` already allows. Any angle above 0
 lowers a pair, and a larger angle lowers it more: each counts `max(similarity -
 per_radian * angle, similarity / 1000)`, where `angle`, 0 to pi, is between the way the
 track was heading and the way to the detection. With an angle of 0 it changes nothing.
@@ -924,7 +922,7 @@ A track matched only once has no direction, and neither does one that moved less
 `min_shift`; they count as if the angle were 0.
 
 On our made-up crowds the direction did not help in total. Turning it off gave 3,119 ID
-switches against 3,125 with the default, and no more in any cell. `direction_weight=0` in
+switches against 3,125 with the default, and no more in any single test setting. `direction_weight=0` in
 `ocsort` (or no `prefer`) turns it off, so compare the two on your own video.
 
 | Field | Unit and range | Default | A higher value means |
@@ -1019,8 +1017,8 @@ Given as `Match(prefer=[tracky.AppearanceBonus()])`. It never changes which pair
 | `boost` | 0 to 2 | 0.5 | the largest gap in appearance that counts |
 
 A pair grows by `(weight + (zt + zd) / 2) * max(c, 0)`. `zt` is the gap between the track's best and
-second best cosine over the detections, at most `boost`: how clearly the track has one favourite. It
-raises every pair of the track, not only the favourite pair. `zd` is the same for the detection over
+second best cosine over the detections, at most `boost`: how clearly one detection stands out for the track. `zt`
+raises every pair of the track, not only the best one. `zd` is the same for the detection over
 the tracks. Both values are Deep OC-SORT's (section 3.4, for its MOT benchmark settings). The `max(c, 0)`
 is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an allowed pair.
 
@@ -1039,11 +1037,11 @@ is ours: Deep OC-SORT's Eq. 6 has no `max`, and a negative cosine would lower an
 | `reentry_unseen_s` | seconds, finite and 0 or more | 0.0 (off) | a lost track flagged away at a border during a camera pan expires after this instead of `max_unseen_s` / `edge_unseen_s`; 0 turns border re-entry off. Needs `image_size` to act |
 | `reentry_margin` | fraction of the image, at least 0 and below 0.5 | 0.0 | width of the border a lost box must cross to be flagged away; 0 means the box edge crosses outside the image |
 | `reentry_min_pan` | box heights per second, finite and 0 or more | 0.35 | camera pan speed above which a border loss is flagged away |
-| `reentry_pan_tau_s` | seconds, finite and above 0 | 3.0 | time constant of the pan speed EMA |
+| `reentry_pan_tau_s` | seconds, finite and above 0 | 3.0 | time constant of the pan speed's exponential moving average (EMA) |
 
-The edge settings help when a new object takes the id of one that just left the
+The edge settings help when a new object takes the ID of one that just left the
 picture: set `edge_unseen_s` below `max_unseen_s`. A lost track is near the edge
-if the centre of its last detection is within `edge_margin` of the width from the
+if the center of its last detection is within `edge_margin` of the width from the
 left or right side, or of the height from the top or bottom. An object hidden near
 the edge is also forgotten sooner. With `edge_margin` above 0, `Tracker` needs
 `image_size`.
@@ -1099,7 +1097,7 @@ cameras. For a camera that never moves, [other values](motion-noise.md) work bet
 | `noise_score_floor` | above 0 and finite | 0.25 | lowest multiplier of the measurement variance when `noise_by_score=True`; ours. The floor keeps detections with score 1 from getting no smoothing |
 | `freeze_lost_size` | `True`, `False` | `False` | if `True`, a track missed on the previous frame keeps its width and height velocities at 0 while lost, so its box stops resizing |
 
-`noise_by_score` scales `r_scale` identically for axis-aligned and oriented boxes. Both
+`noise_by_score` scales the measurement noise the same way for axis-aligned and oriented boxes. Both
 `noise_score_scale` and `noise_score_floor` are still validated when the switch is off.
 With `freeze_lost_size=False` nothing extra runs per frame.
 
@@ -1134,10 +1132,10 @@ These change input and output, not tracking, so they are not saved in a config.
 | `include` | `"tentative"`, `"lost"` | empty | states returned besides confirmed |
 | `image_size` | `(width, height)` in pixels, both above 0 | none | needed if `edge_margin` is above 0, as in `sfsort`; border re-entry (`reentry_unseen_s` above 0) stays off without it and is noted by `explain()` |
 
-`update(dets, ..., embeddings=None, image=None, embedder=None)` takes the embeddings of the
-appearance rules, one row per detection, including for `tracky(reid=True)`, or the image and
-embedder of [Selective ReID](#selective-reid). See [Appearance](#appearance). Input arrays must
-not be written to until `update` returns.
+`update(dets, ..., embeddings=None, image=None, embedder=None)` takes either
+`embeddings`, one row per detection (see [Appearance](#appearance)), or `image` and
+`embedder` (see [Selective ReID](#selective-reid)). `tracky(reid=True)` needs one of the
+two. Do not write to input arrays until `update` returns.
 
 ## Per-class settings and class groups
 
@@ -1197,7 +1195,7 @@ True
 
 `to_dict` and `Config.from_dict` do the same with a dictionary. Loading is strict:
 a missing or unknown field is an error, except for fields added after schema 4 was first
-written. Tables carry `schema: 4`, which adds `appearance.refresh_s` to schema 3. A schema
+written. Tables have `schema: 4`, which adds `appearance.refresh_s` to schema 3. A schema
 3 table has no `refresh_s`; it loads with `1.0`. A schema 2 table also has no `geometry`;
 it loads with `"axis_aligned"`. A schema 1 table also lacks `per_class` and `class_groups`;
 it loads with both empty and with `"axis_aligned"`. Schema 1 to 4 files without the
@@ -1227,8 +1225,8 @@ print(loaded.to_state() == data)
 True
 ```
 
-A restored tracker continues bit for bit: later `update` calls return the same `Tracks`
-fields byte for byte and the same `stats` as the original, and `to_state()` matches.
+A restored tracker behaves exactly like the original: later `update` calls return
+byte-identical `Tracks` fields and the same `stats`, and `to_state()` matches.
 This holds mid-stream for every preset, with appearance, camera matrices, skipped
 frames, `reset()` and `reconfigure()`, because the state includes the config, preset
 name and options, tracker options (`fps`, `invalid`, `on_bad_time`, `include`,
@@ -1247,7 +1245,7 @@ whose config is schema 3 or older loads with `refresh_s=1.0` and any older defau
 metadata without `geometry` restores as axis-aligned, and an axis-aligned state cannot be
 restored into an oriented tracker. Schema 4 metadata without the P2 fields loads with
 their defaults. The native state also stores each track's `away` flag and the smoothed
-pan speed, so border re-entry resumes bit-identically. No pickling is used: the JSON holds
+pan speed, so border re-entry resumes bit-identically. tracky does not use pickle, and the JSON holds
 no code.
 
 A config with `Custom` cannot be saved to dict, TOML, JSON or tracker state. `to_state()`
@@ -1399,8 +1397,7 @@ Streams:
   Duplicate IDs or a missing default config raise `ValueError`.
 - `remove(stream_id)` waits for that stream's queued frames to finish, removes it and
   returns its `Tracker`; `tracker(stream_id)` returns it without removing it.
-- `streams` is the sorted tuple of stream IDs; `len(pool)` and `stream_id in pool` work as
-  expected.
+- `streams` is the sorted tuple of stream IDs; `len(pool)` and `stream_id in pool` work too.
 
 Frames:
 

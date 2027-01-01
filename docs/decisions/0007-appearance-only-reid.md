@@ -79,6 +79,6 @@ an error, because it would do nothing.
 - A track only gets a memory from strong matches, and a zero embedding never matches. A
   person first seen with a zero row, or only through weak detections, cannot be
   re-identified by looks.
-- The 0.75 default is BoT-SORT's cosine distance for its spatial stage, not a value
+- The 0.75 default comes from BoT-SORT's cosine distance for its spatial stage, not a value
   measured for re-identification. There is no real-video measurement yet; compare
   `reid_min_similarity` on your own video.

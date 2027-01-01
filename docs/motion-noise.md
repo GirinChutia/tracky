@@ -1,12 +1,12 @@
 # Motion noise
 
 The motion settings (`ConstantVelocity`) say how much real objects drift and change
-speed, and how wrong detections are. This page says where the defaults come from,
+speed, and how inaccurate detections are. This page says where the defaults come from,
 and which values to use for a camera that never moves.
 
 ## A camera that never moves
 
-These values predict better if the camera is fixed:
+With a fixed camera, these values predict boxes more accurately:
 
 ```python
 import dataclasses
@@ -28,10 +28,10 @@ objects more often.
 ## How the defaults were chosen
 
 The data is [MEVA](https://mevadata.org), videos from fixed security cameras with
-hand-made boxes of people and vehicles, under a licence that allows commercial use
+hand-made boxes of people and vehicles, under a license that allows commercial use
 (CC BY 4.0).
 
-1. Take windows of 4 seconds in which an object moves, half of them with fast ones.
+1. Take windows of 4 seconds in which an object moves, half of them with fast objects.
 2. Copy each window as seen by a moving camera: random pans of about 5 degrees per
    second and tilts of about 2.
 3. Add detection errors of 5% of the box size, and hide the object for half a second.
@@ -60,11 +60,11 @@ for fixed cameras on the other days, 0, 0.1 and 0.5, scores 0.8035. We kept the 
 pick, as in the first section.
 
 `detection_noise` (0.05) is an assumption, not a measurement: MEVA has no detector. It
-means that the centre and size of a detected box are typically off by 5% of the box
+means that the center and size of a detected box are typically off by 5% of the box
 size. The detection noise of a track is scaled by its predicted size, as in the engine.
-With 0.03 and 0.08 the choice for fixed cameras was the same. For fixed and moving cameras
+With a `detection_noise` of 0.03 or 0.08, the choice for fixed cameras was the same. For fixed and moving cameras
 together the rule picks 0.5, 1.5 and 2 with 0.03, and 0.35, 0.75 and 1 with 0.08. `start_position_noise`
-equals it, because a track starts from a detection.
+equals `detection_noise`, because a track starts from a detection.
 
 ## Limits
 

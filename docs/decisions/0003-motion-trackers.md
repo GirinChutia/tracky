@@ -52,7 +52,7 @@ with the centre and size at fraction `i / (n + 1)` of the straight line from `o[
 the new detection. Then predict by `dt` and correct with the new detection. Sizes scale
 the noise as in normal frames. Matching has already happened with the usual prediction.
 If any of the 20 numbers of the replayed state (the filter's state and covariance of
-`cx, cy, w, h`) is not finite as float32, which happens over absurd gaps, the track keeps
+`cx, cy, w, h`) is not finite as float32, which can happen over very long time gaps, the track keeps
 its ordinary prediction, and the new detection is applied as an ordinary correction.
 
 **`IoU(track_box="last_seen")`** compares detections with `o[0]` instead of the predicted
@@ -176,9 +176,9 @@ The rule was fixed before the last run: keep 0.3 unless its total is more than 2
 the best other value. The total for 0.3 was 3,226, which is 3.2% above the best other
 value, 1 (3,125). So the default is 1.
 
-The result is not what we hoped for. In total, no direction gave fewer ID switches than
-any setting, and the best setting, 1, gave 3,125 against 3,119. Cell by cell, no direction
-was never worse than the default: the two differ only at speed 3, by 2 and 4 switches.
+The result is not what we hoped for. In total, turning the direction off gave fewer ID
+switches than any setting, and the best setting, 1, gave 3,125 against 3,119. Cell by cell,
+turning it off was never worse than the default: the two differ only at speed 3, by 2 and 4 switches.
 Some other settings did better than no direction in single cells, but none in total. The
 crowds are made up, so check the choice on your own video, comparing it with
 `direction_weight=0`.

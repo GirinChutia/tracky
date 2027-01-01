@@ -30,7 +30,7 @@ config = tracky.presets.bytetrack(max_unseen_s=2.0)
 tracker = tracky.Tracker(config, fps=30)
 ```
 
-**Your own pipeline** uses the same types that the presets are made of:
+To define a custom pipeline, use the same types as the presets:
 
 ```python
 config = tracky.Config(

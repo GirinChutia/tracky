@@ -9,13 +9,13 @@ same scoring tool, on one computer. This page has all the results, the method an
   <img alt="Accuracy (HOTA) against time per frame for tracky's default preset and 14 other trackers on MOT17, SportsMOT, MOT20 and DanceTrack." src="assets/accuracy-latency-light.svg">
 </picture>
 
-## Read this first
+## Limits of this benchmark
 
 This benchmark covers one narrow case: boxes only, default settings, and people. Keep these limits
 in mind when you compare trackers:
 
-- We made tracky and chose its default settings on these four datasets. The other trackers were not
-  tuned for them, which favors tracky.
+- We made tracky and chose its default settings on these four datasets. We did not tune the other
+  trackers for them, which favors tracky.
 - Matching by appearance and camera motion are off for every tracker. Several of the other trackers
   are designed to use them. BoxMOT, for example, publishes higher MOT17 scores than the ones here.
 - The differences in accuracy between the best trackers are small. See
@@ -179,26 +179,27 @@ highest HOTA on each dataset:
 | MOT20 | Roboflow BoT-SORT | +0.18 | +0.07 to +0.42 | 4 of 4 |
 | DanceTrack | BoxMOT HybridSORT | +1.67 | −1.21 to +4.39 | 16 of 25 |
 
-The likely range is a 95% interval from a paired bootstrap: we drew the videos at random 10,000
-times, with repeats, and recalculated the difference each time. On MOT17, SportsMOT and DanceTrack
+The likely range is a 95% interval from a paired bootstrap: we drew a random set of videos, with
+repeats, 10,000 times and recalculated the difference for each set. On MOT17, SportsMOT and DanceTrack
 the range includes 0, so these results do not show which tracker is more accurate. On MOT20 the
 range is above 0, but it rests on only four videos.
 
 ## Method
 
-- The boxes come from YOLOX-X at 800 x 1440, scores from 0.01, non-maximum suppression at 0.7. Boxes are
+- The boxes come from YOLOX-X at 800 x 1440, with a minimum score of 0.01 and non-maximum
+  suppression at 0.7. Boxes are
   cut off at the image edge, except on MOT17, where the labels continue past it.
 - The scores come from TrackEval commit `12c8791`. `tracky.eval` agrees with it to within 0.006 points
   on every tracker and dataset. TrackEval reads boxes rounded to two decimals.
-- We measured times on one thread of an Apple M5, on mains power. The first 30 frames of each video are not
+- We measured times on one thread of an Apple M5, plugged in. The first 30 frames of each video are not
   timed. Each number is the middle of three runs; tracky's own time varied by up to 48% between
   them on MOT17, where a frame takes 3 to 5 µs.
-- tracky `deepocsort` needs appearance vectors. It got constant ones, so appearance has no effect.
+- tracky `deepocsort` needs appearance vectors. We gave it constant ones, so appearance has no effect.
 - [`benchmarks/results.json`](benchmarks/results.json) has every number, with versions.
 
 ## Correction to earlier MOT17 results
 
 Until 2026-12-31 our documents gave tracky 61.45 HOTA and BoxMOT OccluBoost 62.01 on MOT17 with these
-boxes. Those numbers were too low for every tracker: our detector script cut boxes off at the image
+boxes. Every tracker's score was too low: our detector script cut boxes off at the image
 edge, but 17% of MOT17's labels continue past it. We also used one extra frame per video. The
 results with the public MOT17 boxes in [Accuracy](accuracy.md) are not affected.

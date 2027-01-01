@@ -160,7 +160,7 @@ First release.
   optical flow and a robust fit. Its `[2, 3]` matrix goes to `Tracker.update(..., camera=matrix)`,
   which works with every preset and moves the tracks before they are predicted. Without
   `camera=` nothing is computed.
-- The `botsort` preset. Without `camera=` it is `bytetrack` with a higher bar for new tracks.
+- The `botsort` preset. Without `camera=` it is `bytetrack` with a higher score threshold for new tracks.
   With `appearance=True` its first stage also prefers pairs with similar embeddings.
 - The `tracky` preset: `botsort` with fading of lost tracks, `Lifecycle.fade_s` and `fade_to`,
   and optional appearance-only re-identification with `reid=True`. It is ours, not a published

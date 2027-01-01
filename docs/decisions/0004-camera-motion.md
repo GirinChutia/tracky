@@ -88,7 +88,7 @@ class CameraMotion:
 - `boxes`, `[N, 4]` as `x1, y1, x2, y2` in image pixels: objects that may move by themselves.
   No corners are taken within 4 shrunk pixels of them (see step 3).
 - The first call, and the first after `reset()`, return the identity with `ok` False. So does
-  a call that finds too little to go on. Images of another size raise `ValueError`.
+  a call with insufficient matching background features. Images of another size raise `ValueError`.
 - The same images give the same result on the same platform. The random choices use a fixed seed.
 - The interpreter lock is held while the image is read and shrunk, and released while the rest works.
   One object serves one video; simultaneous

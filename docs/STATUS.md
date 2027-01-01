@@ -2,12 +2,12 @@
 
 <!-- BENCH-XREF: YOLOX-X and CameraMotion headline numbers synced with README.md and docs/accuracy.md -->
 
-As of 2026-12-30, work paused. What is done, what we learned, what is next. The full roadmap is in
+Work paused on 2026-12-30. This page lists what is done, what we learned and what is next. The full roadmap is in
 [`PLAN.md`](PLAN.md), the reasons for each design in [`decisions/`](decisions/).
 
 **Priorities:** 1. build the package, 2. research and add new techniques.
 
-**In one paragraph:** tracky has eleven trackers for upright and rotated boxes, camera motion,
+**Summary:** tracky has eleven trackers for upright and rotated boxes, camera motion,
 appearance matching and looks-only re-identification, all on one Rust engine. It also has tools:
 HOTA, CLEAR MOT and IDF1 evaluation, a sequence cache, a config tuner and a debug trace. On
 shared YOLOX-X detections without camera motion, the `tracky` preset has the highest HOTA among 25
@@ -30,7 +30,7 @@ All are configs of the same engine, so their parts can be mixed.
 | `sfsort` | SFSORT, 2024 | needs `image_size` |
 | `botsort` | BoT-SORT, 2022 | appearance is optional |
 | `deepocsort` | Deep OC-SORT, 2023 | needs embeddings |
-| `tracky` | our own | 5-stage HMIoU + rescue + camera-gated re-entry + NSA noise ([decision 0010](decisions/0010-tracky-preset-v2.md)); optional appearance and `reid=True` |
+| `tracky` | our own | 5 HMIoU stages, including rescue and camera-gated re-entry, with NSA noise ([decision 0010](decisions/0010-tracky-preset-v2.md)); optional appearance and `reid=True` |
 | `hybridsort` | Hybrid-SORT, 2024 | weak detections and height overlap; appearance is optional |
 | `boosttrack` | BoostTrack++, 2024 | shape and Kalman motion cues; appearance is optional |
 | `tracktrack` | TrackTrack, 2025 | confirmed-first stages; suppresses new tracks overlapping live ones |
@@ -87,8 +87,8 @@ All five are documented in [docs/tools.md](tools.md).
 ### How it is tested
 
 - A slow, plain Python version of the tracker, written from the design, has to agree with the Rust engine on random videos.
-- New features are also tested by planting mistakes, to show that the tests notice them.
-- Fuzz tests, a 100,000-frame endurance test, and no memory allocation per frame after warm-up.
+- We also plant mistakes in new features to check that the tests catch them.
+- There are fuzz tests, a 100,000-frame endurance test and a check that no frame allocates memory after warm-up.
 - Every larger change is reviewed separately. The reviews found real bugs each time.
 
 ### Joint review fixes
@@ -132,8 +132,8 @@ Median time of one update on an Apple M5, one thread, at default settings, on ba
 
 ### Accuracy
 
-MOT17 training videos with the detections that come with them, everyone at default settings with camera
-motion on and no appearance. These are the ten best of the 20 trackers we ran, by HOTA with SDP. Not comparable with published scores.
+MOT17 training videos with the detections that come with them, every tracker at default settings with camera
+motion on and no appearance. These are the ten best of the 20 trackers we ran, by HOTA with SDP. These scores are not comparable with published ones.
 
 | Tracker | HOTA, SDP | ID switches, SDP | HOTA, FRCNN | ID switches, FRCNN |
 |---|---:|---:|---:|---:|
@@ -157,22 +157,22 @@ datasets, so confirmation on unseen videos is still needed.
 
 ### About tracking
 
-1. **Camera motion matters most.** On videos from moving cameras it did more than any matching rule: HOTA of `botsort` rose by 1.4 (SDP) and 1.2 (FRCNN), and id switches fell by 22% and 36%.
-2. **Why ids switch.** In about half of the cases with SDP detections, and a third with FRCNN, another track, often one that has lost its own person, takes the detection of someone who is still being tracked. In about a quarter to a third, a track jumps to a neighbour or to a partial box.
+1. **Camera motion matters most.** On videos from moving cameras it did more than any matching rule: HOTA of `botsort` rose by 1.4 (SDP) and 1.2 (FRCNN), and ID switches fell by 22% and 36%.
+2. **Why IDs switch.** In about half of the cases with SDP detections, and a third with FRCNN, another track, often one that has lost its own person, takes the detection of someone who is still being tracked. In about a quarter to a third, a track jumps to a neighbor or to a partial box.
 3. **Trusting lost tracks less over time helps,** if the detector rarely misses people. With a detector that misses many it can hurt, because the tracker cannot tell "missed for a moment" from "gone".
-4. **A paper's rule can fail when read literally.** OC-SORT's direction rule multiplied id switches for people who stand or walk slowly: over three frames their direction is mostly detector noise.
+4. **A paper's rule can fail when read literally.** OC-SORT's direction rule multiplied ID switches for people who stand or walk slowly: over three frames their direction is mostly detector noise.
 5. **Ideas that did not work:** matching tracks that are still followed before lost ones, letting the speed of lost tracks fade, a higher minimum overlap, and no new track on top of another.
 6. **Appearance as in these papers does not find people again.** It only helps to choose between boxes that already overlap a track. Finding a lost person by looks alone needs a separate stage with no spatial gate: `Appearance()` and `tracky(reid=True)`.
-7. **Part of a low id-switch count is reporting less.** A tracker that reports people later, or leaves out hard ones, switches less.
+7. **A low ID-switch count can come from reporting less.** A tracker that reports people later, or leaves out hard ones, switches less.
 
 ### About testing
 
-1. **Good news needs the hardest check.** The first test of the id-switch fix looked better than it was: our loader dropped most of the MEVA boxes. One of the three fixes turned out not to help at all.
+1. **Check improvements carefully.** The first test of the ID-switch fix looked better than it was: our loader dropped most of the MEVA boxes. One of the three fixes turned out not to help at all.
 2. **Fix the pass rule before seeing results,** and confirm once on data nobody has looked at.
-3. **MOT17 is only a test.** Settings are chosen on MEVA and made-up scenes. Where a MOT17 result made us look for a problem, `accuracy.md` says so.
-4. **Compare like with like.** We looked best until the other packages had their camera compensation on too.
-5. **A test that cannot fail is worse than none.** Planting mistakes found several.
-6. **Simulated detectors are too kind.** Ours did not include one that misses about half the people, and that is where the preset failed.
+3. **Keep test data apart.** We chose the settings of the presets that come from papers on MEVA and made-up scenes, and used MOT17 only as a test. The current `tracky` preset is an exception: we chose its settings on the benchmark datasets, so its results need confirming on other videos.
+4. **Turn on the same features for every tracker.** We looked best until the other packages had their camera compensation on too.
+5. **Check that each test can fail.** Planting mistakes found several that could not.
+6. **Our simulated detectors were too easy.** None missed about half the people, and that is the case where the preset failed.
 
 ## Known limits
 
@@ -188,7 +188,7 @@ datasets, so confirmation on unseen videos is still needed.
 1. [x] Finish the fixes from the joint review
 2. [x] Find lost people again by their looks alone, even in another place, as an option of `tracky`
 3. [x] Make `CameraMotion` faster; the goal is to beat 1.0 ms at full HD
-4. [x] Test appearance on MOT17 with a real model whose licence allows it (`osnet_x0_25.onnx`, MIT)
+4. [x] Test appearance on MOT17 with a real model whose license allows it (`osnet_x0_25.onnx`, MIT)
 5. [x] Presets `hybridsort`, `boosttrack`, `tracktrack`
 6. [ ] Repeat the speed comparison on Linux (done plugged in on the M5)
 7. [x] Put the reproducible multi-package benchmark pipeline (`benchmarks/compare.py`) into the repository, so that others can repeat every benchmark (fading experiment still separate)
@@ -198,7 +198,7 @@ datasets, so confirmation on unseen videos is still needed.
    - `benchmarks/detect.py` does not apply the ImageNet mean and standard deviation. On 23 to 77
      labelled frames per dataset, adding them raised detection AP50 on all four: MOT17 88.19 to
      89.54, MOT20 93.77 to 94.95, SportsMOT 99.47 to 99.93, DanceTrack 94.24 to 96.35.
-   - `benchmarks/yolox.py` uses a batch normalisation `eps` of 1e-5. The official value is
+   - `benchmarks/yolox.py` uses a batch normalization `eps` of 1e-5. The official value is
      believed to be 1e-3; confirm it first, because the test results were mixed.
    - Score MOT20 with TrackEval's MOT20 rules (`BENCHMARK`, and class 6 as a distractor in
      `benchmarks/compare.py`). In a test the top 12 trackers rose by 0.02 to 0.04 HOTA.
@@ -223,7 +223,7 @@ datasets, so confirmation on unseen videos is still needed.
 17. [x] Export to CSV, MOT and COCO formats
 18. [ ] Presets by use case (traffic, sports, drone), each tested on real data first
 19. [ ] GStreamer element in Python for 1.24 and newer, as an optional extra. A prototype gave the same
-    ids as calling tracky directly on one MOT17 video. A Rust plugin only if people ask for it
+    IDs as calling tracky directly on one MOT17 video. A Rust plugin only if people ask for it
 
 ### Benchmark & publication protocol (agreed)
 
@@ -255,5 +255,5 @@ others use, and a closer look at related work. Fading trust alone is too small a
 
 - [ ] Official trademark search for "tracky"
 - [ ] When to publish 0.1 on PyPI and make the repository public. Until then the name is not reserved
-- [ ] An appearance model and its licence, for testing
+- [ ] An appearance model and its license, for testing
 - [ ] A Linux machine for speed tests, if there is one

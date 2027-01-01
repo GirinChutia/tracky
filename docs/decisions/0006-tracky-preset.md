@@ -54,6 +54,6 @@ a higher minimum IoU (worse), a stronger fade down to 0 (more gain, but people h
 - MOT17, run once afterwards with camera motion, against `botsort`: with SDP detections 22% fewer id switches and HOTA +0.2; with FRCNN, which
   misses many more people, 7% fewer and HOTA -0.6. By the rule above it passes with SDP and fails with FRCNN. Nothing was changed because of it.
 - So the preset suits detectors that rarely miss an object. Telling "missed for a moment" from "gone" is open.
-- At 10 frames per second on crowds the rule was missed by 0.05 HOTA in the worst quality.
+- At 10 frames per second on crowds the result fell short of the acceptance threshold by 0.05 HOTA at the lowest detector quality.
 - With `max_unseen_s=3`, people hidden for 2.5 s kept their id about half the time, against 91 to 100% without fading.
 - `new_track_score` 0.7 instead of 0.6 costs 4 to 7% of the correct boxes in the simulation, and gives fewer false tracks.

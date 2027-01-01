@@ -1,10 +1,9 @@
 # Quickstart
 
-This guide is for you if you have detections from an object detector and want
-each object to keep the same id across video frames. You need Python and NumPy.
-Install tracky with `pip install tracky` once it is on PyPI. It is not published
-yet, so until the first release, build it from a copy of the repository; see
-[Install](../README.md#install).
+This guide shows how to give each object that a detector finds the same ID
+across video frames. You need Python and NumPy.
+tracky is not on PyPI yet. Until the first release, build it from the
+repository, as [Install](../README.md#install) shows.
 
 The Python examples run in order, as one program.
 
@@ -20,8 +19,8 @@ with one row per box:
 | 4 | score (the detector's confidence), 0 to 1 |
 | 5 | class, a whole number |
 
-The shape is `[N, 6]`. `N` can be 0. A contiguous `float32` array is used as it
-is. Other number types and layouts are converted. tracky never changes your array.
+The shape is `[N, 6]`. `N` can be 0. tracky uses a contiguous `float32` array as it
+is and converts other number types and layouts. It never changes your array.
 
 ## Your first tracker
 
@@ -47,9 +46,9 @@ frame. A track is one object followed over time. `bytetrack` uses
 `confirm_hits=2`, so the first call starts its tracks as tentative and the second
 call confirms and returns them.
 
-`"bytetrack"` is a preset, a ready-made set of settings. The other presets are
+`"bytetrack"` is a preset, a ready-made set of settings. Other presets include
 `"sort"`, `"ocsort"`, `"cbiou"`, `"sfsort"` and `"tracky"`, our own preset.
-[Configuration](config.md#presets) explains them, and [which preset](config.md#which-preset)
+[Configuration](config.md#presets) lists them all and says [which preset](config.md#which-preset)
 to pick.
 
 `"sfsort"` also needs the size of your frames in pixels, as in
@@ -66,8 +65,8 @@ Pass a detector's result directly with `update_from`:
 | torchvision and Hugging Face | a mapping with `"boxes"`, `"scores"` and `"labels"` |
 | A list or tuple from a detector | exactly one result; call once per frame |
 
-`update_from` converts with the tracker's geometry. Rotated results need
-`geometry="oriented"`. This example uses a mapping, so it needs no detector:
+`update_from` reads boxes according to the tracker's geometry, so rotated results
+need `geometry="oriented"`. This example uses a mapping, so it needs no detector:
 
 ```python
 result = {
@@ -125,16 +124,15 @@ for track in tracks:
 | `age_s` | `age_s` | seconds since the track started |
 | `unseen_s` | `unseen_s` | seconds since the track was last matched |
 
-Ids can have gaps. A track that never gets confirmed still uses up a number.
+IDs can have gaps. A track that never gets confirmed still uses up a number.
 
 A `Tracks` result keeps its own arrays. Later calls do not change them.
 
 ## Match results to your detections
 
-Tracks come in id order, not in the order of your input, and some detections have
-no track. Use `det_index` to find the input row behind each track. This is how
-you carry along data that tracky does not take, such as names, masks or
-keypoints.
+Tracks come in ID order, not in the order of your input, and some detections have
+no track. Use `det_index` to find the input row behind each track, for example to
+attach names, masks or keypoints, which tracky does not take.
 
 ```python
 names = np.array(["bus", "person"])
@@ -165,13 +163,13 @@ last row", so filter those out first with `tracks.det_index >= 0`.
 
 The tracker needs to know how much time passed between frames. It uses this to
 predict where each object has moved, and to decide when to forget an object.
-There are two ways, and you must pick one. There is no default, because a wrong
+Give it a frame rate or timestamps. There is no default, because a wrong
 guess would give wrong results without any error.
 
 **A fixed frame rate.** Pass `fps`, as above. Then call `update` for every frame,
-also the empty ones and the ones where the detector found nothing. Each call
-moves time forward by `1 / fps`. If you skip a call, the tracker thinks no time
-passed.
+including the ones where the detector found nothing. Each call
+moves time forward by `1 / fps`. If you skip a call, the tracker undercounts elapsed
+time.
 
 ```python
 empty = np.zeros((0, 6), dtype=np.float32)
@@ -207,9 +205,9 @@ the error and move on, pass an empty array in place of the bad frame.
 
 ## Convert your detector's output
 
-Plain NumPy is enough. Here are the common cases.
+You can convert the common formats with plain NumPy.
 
-Boxes given as centre and size, `cx, cy, w, h`:
+Boxes given as center and size, `cx, cy, w, h`:
 
 ```python
 xywh = np.array([[120.0, 90.0, 40.0, 80.0]])
@@ -234,7 +232,7 @@ print(boxes)
 [[100.  50. 140. 130.]]
 ```
 
-Separate arrays for boxes, scores and classes need no joining. `class_ids` is
+You can also pass boxes, scores and classes as separate arrays. `class_ids` is
 optional and is 0 if you leave it out.
 
 ```python
@@ -255,9 +253,8 @@ width and `y` by the image height. If your scores are percentages, divide them b
 100.
 
 tracky also takes anything that `np.asarray` can read, including many tensors
-held in CPU memory. A tensor on a GPU, or one that records gradients, has to be
-turned into a plain CPU array first. In PyTorch that is
-`tensor.detach().cpu().numpy()`.
+held in CPU memory. Turn a tensor on a GPU, or one that records gradients, into a plain CPU array
+first. In PyTorch, use `tensor.detach().cpu().numpy()`.
 
 ## Invalid input
 
@@ -267,7 +264,7 @@ A detection is invalid if:
 - `x2 <= x1` or `y2 <= y1`,
 - a coordinate is beyond 1,000,000 pixels in either direction,
 - the score is outside 0 to 1, or
-- the class is not a whole number of at most 16,777,216 in size.
+- the class is not a whole number, or its absolute value is above 16,777,216.
 
 By default `update` raises `ValueError` and nothing changes. The message names the
 first bad row.
@@ -297,7 +294,8 @@ print(tracks.det_index, forgiving.stats.invalid_boxes)
 [] 1
 ```
 
-The valid box starts a tentative track, so it is not returned yet; `invalid_boxes` is 1.
+The valid box only starts a tentative track, so `det_index` is empty. The 1 is
+`stats.invalid_boxes`, which counts the bad row.
 An array with the wrong shape always raises.
 
 ## Show lost tracks
@@ -319,7 +317,7 @@ for track in tracks:
 1 lost -1 0.033
 ```
 
-The box of a lost track is a prediction, not something the detector saw.
+A lost track's box is the predicted box for the current frame.
 
 `include` can also hold `"tentative"`: new tracks that have not yet been matched
 often enough to be confirmed. `sort` has these, and `bytetrack` has them because it
@@ -334,7 +332,7 @@ A tracker remembers the objects of one video stream. Make one tracker for each
 video or camera. Do not feed frames from two videos into the same tracker.
 
 To reuse a tracker for a new video, call `reset()`. It forgets all tracks and the
-time. Ids and stats carry on, so ids stay unique across both videos.
+time but keeps counting IDs and stats, so IDs stay unique across both videos.
 
 ```python
 tracker.reset()
@@ -347,14 +345,14 @@ print(tracks.ids)
 [3 4]
 ```
 
-Different trackers can run in different threads. One tracker cannot be shared: a
-call made while another thread is inside the same tracker raises `RuntimeError`.
+Different trackers can run in different threads. Two threads cannot use one tracker at once:
+a call made while another thread is inside it raises `RuntimeError`.
 
 ## Moving cameras
 
 If the camera pans, zooms or turns, the background moves in the image, and so do the
 objects in it. A track predicted from the last frame is then in the wrong place, and a
-fast pan can take its id away. `tracky.CameraMotion` measures how the background moved
+fast pan can make the object lose its ID. `tracky.CameraMotion` measures how the background moved
 between two images. Pass its matrix to `update` as `camera=`, and the tracks move with
 the background before they are predicted. The `botsort` preset is built for this, and
 `camera=` works with every preset.
@@ -389,29 +387,30 @@ for pan in (0, 20, 40):
 The first frame has nothing to compare with, so `ok` is False and the matrix is the
 identity. After that, `matrix[0, 2]` is the 20 pixels the background moved right.
 
-Keep these rules:
+Follow these rules:
 
 - Call `motion_camera.update` once for each frame you pass to `tracker.update`, in the
   same order, and pass its matrix to that same call. Each matrix goes from the image of
   the previous call to this one, so an image you leave out breaks the chain.
 - The boxes are in pixels of the image you pass to `camera.update`. Pass the detections'
-  boxes, so that no corners are taken on objects that move on their own. If you scale the
+  boxes: `CameraMotion` follows corner points in the image and skips those on boxed objects,
+  which may move on their own. If you scale the
   image for the camera, scale the boxes the same way. A box with `x2 < x1` or `y2 < y1` raises
   in `camera.update`, even if the tracker uses `invalid="drop"`.
 - If `tracker.update` raises and you try again, reuse the matrix. `camera.update` has
   already taken the image, and measuring the same image again gives no motion, which is
   the identity.
-- `ok` says whether the last `update` measured a motion. It is False for the first image,
+- `ok` says whether the last `update` measured camera motion. It is False for the first image,
   after `reset()`, and when too few corners agree. With a still camera and a textured
   background, `ok` is True and the matrix is very nearly the identity.
 
 **Use the matrix only where the background has texture.** On a blank background, such as a
-plain wall, empty sky or fog, a moving object can be taken for the camera: `ok` is True and
+plain wall, empty sky or fog, a moving object can be mistaken for camera motion: `ok` is True and
 the matrix moves the tracks by the object's motion. Without objects in view, `ok` is False.
-On such scenes do not pass the matrix to `tracker.update`; call it without `camera=`.
+In such scenes, call `tracker.update` without `camera=`.
 
-`CameraMotion(size=640)` shrinks each image to that longer side before it measures, which
-is fine for most video.
+`CameraMotion(size=640)` shrinks each image until its longer side is at most `size` pixels,
+then measures. That size is fine for most video.
 
 If you already know the motion, from a gimbal, an IMU or another library, pass the matrix
 yourself. The matrix is `[[a, b, tx], [c, d, ty]]`, in pixels. It maps a point `(x, y)` of
@@ -431,23 +430,22 @@ print(tracks.ids)
 [1]
 ```
 
-Without `camera=`, the same object would get a new id.
+Without `camera=`, the same object would get a new ID.
 
-A still camera needs nothing: leave `camera` out, and it costs nothing. The matrix is in
-the pixels of the frames you pass in, so scale it too if you resize them. A matrix that is
-not allowed raises `ValueError` and changes nothing. It must be `[2, 3]` with finite
+With a still camera, leave `camera` out; it then costs nothing. The matrix is in
+the pixels of the frames you pass in, so scale it too if you resize them. An invalid matrix
+raises `ValueError` and changes nothing. It must be `[2, 3]` with finite
 values, must not mirror or flatten the image (`a d - b c` above 0), and each stretch
-must be between 0.01 and 100. The shifts must be at most 1,000,000 pixels. The matrix of
-a frame skipped with `on_bad_time="skip"` is kept for the next frame. If the kept matrix
-and the next one combine to a matrix outside these limits, `update` raises and the frame
-changes nothing. Send `camera=None` to track with the motion kept so far, or call `reset()`.
+must be between 0.01 and 100. The shifts must be at most 1,000,000 pixels. When
+`on_bad_time="skip"` skips a frame, the tracker keeps its matrix and combines it with the
+next one. If the result is outside these limits, `update` raises and nothing changes. Pass
+`camera=None` to track with the motion kept so far, or call `reset()`.
 
 ## Appearance
 
-A tracker with appearance also needs one row of numbers for each detection: an embedding from
-any model you choose. Each object keeps the same look from frame to frame, so the numbers
-of one person should be close from frame to frame and far from those of others. The numbers
-here are made up.
+A tracker that matches by appearance also needs an embedding for each detection: one row of
+numbers from any model you choose, describing how the object looks. One person's rows should
+be similar from frame to frame and different from other people's. The numbers here are made up.
 
 ```python
 import numpy as np
@@ -467,12 +465,13 @@ print(tracks.ids)
 ```
 
 Rows are scaled to length 1 for you. A row of zeros means "no embedding" for that detection.
-Leave `embeddings=` out and the tracker says so: the config needs it. Pass it to a tracker
-without appearance and it refuses it. Read [Appearance](config.md#appearance) for what it does
-and what it costs, and [Appearance embeddings](reid.md) for `tracky.reid`, which supplies crops
-and an ONNX embedder (no model weights are included).
+`update` raises an error if a tracker with appearance gets no `embeddings=`, or if a
+tracker without appearance gets them. Read [Appearance](config.md#appearance) for what it does
+and what it costs, and [Appearance embeddings](reid.md) for `tracky.reid`, which cuts out the
+image crops and runs your ONNX model on them (no model weights are included).
 
-To find a lost person who reappears somewhere else, use `tracky(reid=True)`. Its last stage
+To find a lost person who reappears somewhere else, use the `tracky` preset with
+`reid=True` (re-identification). Its last stage
 compares lost tracks with strong detections by their embeddings alone, with no box overlap
 needed:
 
@@ -494,8 +493,8 @@ print(reid.update(far, embeddings=look).ids)
 [1]
 ```
 
-The lost track keeps its id when the same look appears far away. Embeddings are needed in
-every call with detections, and `max_unseen_s` must be above 0.
+The lost track keeps its ID when the same look appears far away. Pass embeddings in
+every call that has detections, and keep `max_unseen_s` above 0.
 
 ## Find problems with stats
 
@@ -514,11 +513,11 @@ Stats(frames=1, skipped_frames=0, invalid_boxes=1, ignored_boxes=0, tracks_start
 | `frames` | frames processed | if it is lower than your frame count, frames are not reaching the tracker |
 | `skipped_frames` | frames with a time that did not move forward | your timestamps: repeated, out of order or in the wrong unit |
 | `invalid_boxes` | bad rows dropped with `invalid="drop"` | your box format, for example `x, y, w, h` passed as corners |
-| `ignored_boxes` | scores at or below the weak level (0.1 in `bytetrack`, 0.5 in `sort`) | the score column and the score settings |
-| `tracks_started` | new tracks, confirmed or not | far more than the objects in the video means ids keep changing, or false detections |
+| `ignored_boxes` | boxes with scores at or below the weak level (0.1 in `bytetrack`, 0.5 in `sort`) | the score column and the score settings |
+| `tracks_started` | new tracks, confirmed or not | far more than the number of objects in the video means IDs keep changing, or there are false detections |
 | `tracks_evicted` | lost tracks removed to make room | `max_tracks` is too small |
 | `tracks_refused` | new tracks not created for lack of room | `max_tracks` is too small |
 
-The last two do not raise an error, so look at them if objects go missing in busy
-scenes. [Configuration](config.md#which-setting-to-change) lists symptoms and the
+`tracks_evicted` and `tracks_refused` do not raise errors, so check them if objects go
+missing in busy scenes. [Configuration](config.md#which-setting-to-change) lists symptoms and the
 settings that help.

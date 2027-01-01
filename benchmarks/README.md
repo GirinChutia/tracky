@@ -33,9 +33,9 @@ once instead of three times.
 | 5. Compare | `benchmarks.check_results` | `matches` or `DIFFERS` for each dataset |
 
 Step 3 runs one tracker at a time, because parallel runs would disturb the times. Close other
-programs and connect the power first. If you stop the script, run it again: it keeps finished
+programs and plug in the computer first. If you stop the script, run it again: it keeps finished
 downloads and boxes, and repeats the tracking.
-Boxes that were made with other detector settings are found again.
+It also redoes any boxes made with other detector settings.
 
 ### What it downloads
 
@@ -55,25 +55,20 @@ non-commercial use, so read their terms first.
 
 A dataset matches if the HOTA of all 25 trackers is within 0.3 points of ours. Boxes vary slightly
 between GPUs, so a small difference in one tracker is normal. If a tracker is missing, look in
-`benchmarks/results/rerun/s1/<dataset>/report.md` for the reason. The script never fails on speed. It
+`benchmarks/results/rerun/s1/<dataset>/report.md` for the reason. A speed difference never makes a dataset fail. It
 prints how many times faster tracky is than the fastest other tracker, for your computer and ours.
 
 ### Draw the plot
 
-This needs no videos. It redraws the README plot from the published results:
+This command needs no videos. It redraws the plot in `docs/benchmark.md` from the published results:
 
 ```sh
 .bench-envs/tracky/bin/python -m benchmarks.render_figures docs/benchmarks/results.json --out-dir docs/assets
 ```
 
-Times one `update()` call per frame on synthetic scenes.
-
-To time the parts of one association step in the Rust core alone, run
-`cargo run --release -p tracky-core --example step`.
-
 ## Multi-package accuracy & speed benchmarks (`benchmarks.compare`)
 
-`python -m benchmarks.compare` runs all 11 tracky presets against every detected
+`python -m benchmarks.compare` runs all 11 tracky presets against every installed
 competitor package on MOTChallenge data or `SequenceCache` files, scores every tracker
 with `tracky.eval.evaluate_sequences`, and writes a Markdown report, a JSON report and
 per-tracker MOT result files.
@@ -85,9 +80,9 @@ split, `--half-val`, `--mode`, warm-up and timed frame count).
 
 Outputs in `--output-dir` (default `benchmarks/results`):
 
-- `report.md` — copy-pasteable Markdown tables and the provenance header
-- `results.json` — the same data, including per-sequence metrics and timings
-- `tracks/<tracker>/<sequence>.txt` — MOTChallenge result files for external TrackEval
+- `report.md`: Markdown tables you can paste, and the provenance header
+- `results.json`: the same data, including per-sequence metrics and timings
+- `tracks/<tracker>/<sequence>.txt`: MOTChallenge result files for external TrackEval
 
 ### MOT17
 
@@ -134,7 +129,7 @@ python -m benchmarks.compare \
 
 ### DanceTrack
 
-Use the full `val` split because it has ground truth. If `det/det.txt` is present it is used;
+Use the full `val` split because it has ground truth. The benchmark uses `det/det.txt` if it is present;
 otherwise pass external detections with `--dets-dir`.
 
 ```sh
@@ -151,9 +146,9 @@ python -m benchmarks.compare \
 
 ### SportsMOT
 
-SportsMOT `val` has `gt/gt.txt` and `img1/`; detections are supplied with
-`--dets-dir`. `seqinfo.ini` is optional: missing frame rate defaults to 30 and the
-sequence length is read from the detection/GT files. Images are only needed for
+SportsMOT `val` has `gt/gt.txt` and `img1/`; you supply detections with
+`--dets-dir`. `seqinfo.ini` is optional: a missing frame rate defaults to 30, and the
+benchmark reads the sequence length from the detection and ground truth files. Images are only needed for
 `--mode camera`, `appearance` and `selective`.
 
 ```sh
@@ -167,8 +162,8 @@ python -m benchmarks.compare \
 ### SequenceCache files
 
 `--cache` accepts one or more `.npz` files made by `tracky.cache.CacheWriter` or
-`SequenceCache.save`, and they must contain ground truth. This is the easiest way to
-benchmark on pre-decoded frames, stored embeddings or a saved camera-motion sequence.
+`SequenceCache.save`, and they must contain ground truth. A cache is the easiest way to
+benchmark on stored detections, embeddings or camera motion.
 
 ```sh
 python -m benchmarks.compare \
@@ -201,9 +196,8 @@ writer.save("seq.npz")
 
 ### Competitors and `--env`
 
-Installed competitor packages (`boxmot`, `trackers`, `supervision`, `norfair`,
-`similari`) are detected automatically. Each is imported lazily and only through its
-public Python API; no competitor source is inspected. If a package lives in another
+The benchmark detects installed competitor packages (`boxmot`, `trackers`, `supervision`,
+`norfair`, `similari`) and uses only their public Python APIs. If a package lives in another
 virtual environment (for example because it needs a different NumPy version), pass
 `--env PACKAGE=PYTHON`; the benchmark runs a small subprocess worker in that
 interpreter and reads back the tracks and per-frame times.
@@ -232,7 +226,7 @@ run a subset, for example
 ### Modes and trackers
 
 - `--mode boxes` (default): detections only. All 11 tracky presets plus all competitor
-  trackers. `tracky-deepocsort` needs embeddings by construction, so it gets constant
+  trackers. `tracky-deepocsort` always needs embeddings, so it gets constant
   128-D ones embeddings (its appearance bonus is zero).
 - `--mode camera`: `tracky.CameraMotion()` is run once per frame and shared by all
   tracky presets; its time is added to each preset's frame time. Competitors with a
@@ -273,6 +267,10 @@ The 11 tracky CLI names are
 
 ## Run
 
+`python -m benchmarks run` times one `update()` call per frame on synthetic scenes. To time
+the parts of one association step in the Rust core alone, run
+`cargo run --release -p tracky-core --example step`.
+
 From the repository root, with NumPy installed:
 
 ```sh
@@ -296,7 +294,7 @@ python -m benchmarks compare old.json new.json --threshold 0.10
 
 ## Read the results
 
-`crowded-200` has 200 objects but delivers far fewer detections per frame,
+`crowded-200` has 200 objects but far fewer detections per frame,
 because occlusion hides some and makes others easier to miss.
 
 | Column | Meaning |
@@ -308,7 +306,7 @@ because occlusion hides some and makes others easier to miss.
 | spread | (highest - lowest repeat median) / median. High spread means a noisy machine |
 
 The `noop` adapter shows the cost of the harness itself. Times close to it say
-little, and its spread is high because of timer resolution. `greedy-iou` is an example that gives the rig work to do. It is not a
+little, and its spread is high because of timer resolution. `greedy-iou` is an example that gives the harness work to do. It is not a
 tracker to compare against.
 
 The `tracky-...` adapters are tracky's presets at their default
@@ -340,7 +338,7 @@ the comparison.
 ## Accuracy
 
 `benchmarks.accuracy` scores the presets on a dataset in MOTChallenge format. Tracking
-and scoring are separate steps, because TrackEval needs NumPy below 1.24 and so its
+and scoring are separate steps, because TrackEval needs NumPy below 1.24 and so needs its
 own environment:
 
 ```sh
@@ -354,17 +352,17 @@ uv pip install --python .venv-eval --no-deps \
 ```
 
 Results are in [`docs/accuracy.md`](../docs/accuracy.md). Do not tune defaults on
-MOT17: its licence is non-commercial, and it would no longer be a test.
+MOT17: its license is non-commercial, and tuning on it would stop it being a test.
 
-`benchmarks.camera_accuracy` makes the results with `CameraMotion()` on every frame, for
-`botsort`, `bytetrack` and `ocsort`. It reads the MOT17 images, with Pillow (`pip install
+`benchmarks.camera_accuracy` tracks `botsort`, `bytetrack`, `ocsort` and `tracky` with
+`CameraMotion()` on every frame. It reads the MOT17 images, with Pillow (`pip install
 pillow`), which tracky does not need:
 
 ```sh
 python -m benchmarks.camera_accuracy IMAGES/train MOT17/train results --detector SDP
 ```
 
-`benchmarks.accuracy score` then takes the folders it writes, with `--tracker botsort+camera`
+To score the folders it writes, run `benchmarks.accuracy score` with `--tracker botsort+camera`
 and the others.
 
 `benchmarks.motion_noise` repeats the [choice of the motion

@@ -8,8 +8,8 @@ the one engine: every preset and block works on both, and the default stays as i
 
 ## `Config.geometry`
 
-`Config.geometry` is `"axis_aligned"` (the default) or `"oriented"`. It is orthogonal
-to the preset. All eleven presets (`sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`,
+`Config.geometry` is `"axis_aligned"` (the default) or `"oriented"`. The geometry is independent
+of the preset. All eleven presets (`sort`, `bytetrack`, `ocsort`, `cbiou`, `sfsort`,
 `botsort`, `deepocsort`, `tracky`, `hybridsort`, `boosttrack` and `tracktrack`) accept
 `geometry=`:
 
@@ -130,7 +130,7 @@ a'     = a + k * pi/2
 ```
 
 So the angle innovation lies in `[-pi/4, pi/4]`. A 90-degree detector flip (`k` odd)
-swaps width and height and lands on the same box with no velocity spike; a 180-degree
+swaps width and height to represent the same box without a velocity spike; a 180-degree
 flip (`k` even) changes nothing after normalization. The same alignment is used by the
 Kalman correction, gap replay, average velocity, `Shape` and `Mahalanobis`.
 

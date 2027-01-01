@@ -3,23 +3,23 @@
 The plan is in [`docs/PLAN.md`](docs/PLAN.md). Milestones run in order. Each one
 starts only after the one before passes its gate.
 
-## From scratch
+## Write code from scratch
 
 - Work from papers and the plan. Do not open, copy or translate source code from
-  other trackers, whatever its licence.
+  other trackers, whatever its license.
 - Record each algorithm in [`PROVENANCE.md`](PROVENANCE.md).
-- Coding agents follow the same rules. A code-similarity scan runs before each
-  release. Anything it flags is rewritten.
+- Coding agents follow the same rules. We run a code-similarity scan before each
+  release and rewrite anything it flags.
 - Never commit or ship benchmark data: no videos, images, labels, boxes or tracks. Scores and
   times, such as `docs/benchmarks/results.json`, are fine. Check the terms of every dataset and any
   model weights before use.
-- A new dependency needs a good reason and a compatible licence. Add it to
+- A new dependency needs a good reason and a compatible license. Add it to
   `THIRD_PARTY_NOTICES.md` if it ends up in a wheel.
 
 ## Definition of done for each pull request
 
 1. It covers one checklist item.
-2. Rust and Python tests pass, and lint and strict type checks are clean.
+2. Rust and Python tests pass, and lint and strict type checks pass.
 3. Changes to `core`, `engine` or `camera` include before-and-after benchmarks,
    with no slowdown beyond noise.
 4. New options have validation, a default, documentation and a test.
@@ -30,7 +30,8 @@ starts only after the one before passes its gate.
 
 ## Checks
 
-Set up once as described in the [README](README.md), then run:
+Set up once: install [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Python 3.11 or
+later, create and activate a virtual environment, and run `uv pip install --group dev .`. Then run:
 
 ```sh
 cargo fmt --all --check

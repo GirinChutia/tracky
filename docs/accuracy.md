@@ -1,13 +1,12 @@
 # Accuracy
 
-Accuracy and speed of tracky's presets. For the benchmark in the
-README, see [Detailed benchmark results](benchmark.md). This page uses MOT17 with the boxes that
-come with the dataset, and records how the defaults were chosen.
+This page reports the accuracy and speed of tracky's presets on MOT17, using the boxes that
+come with the dataset, and records how the defaults were chosen. For the benchmark in the
+README, see [Detailed benchmark results](benchmark.md).
 
-**Read this first.** These are the seven *training* videos of MOT17, scored on our
-machine, with the detections that come with the dataset. Most published MOT17
-results use the hidden test videos, a stronger detector, or both. Do not compare
-them with this table.
+**Do not compare this table with published MOT17 results.** It covers the seven *training*
+videos, scored on our machine with the detections that come with the dataset. Most published
+MOT17 results use the hidden test videos, a stronger detector, or both.
 
 | Tracker | Detections | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -27,14 +26,14 @@ them with this table.
 | `tracky` | FRCNN | 47.8 | 45.4 | 50.6 | 49.5 | 54.7 | 844 |
 
 Higher is better, except for ID switches. HOTA weighs finding objects (DetA) and
-keeping their ids (AssA) equally. The third set of MOT17 detections, DPM, is left
-out: its scores are not between 0 and 1, which tracky requires.
+keeping their IDs (AssA) equally. We leave out the third set of
+MOT17 detections, DPM, because tracky requires scores between 0 and 1 and DPM's are not.
 
 ## Moving cameras
 
 These are the same videos, with `CameraMotion()` at its default settings on every frame,
-given the boxes of all detections of that frame. The settings were fixed before the run,
-and it was run once. Each camera row is the tracker of its name with `camera=`:
+given the boxes of all detections of that frame. We fixed the settings before the run
+and ran it once. Each camera row is the tracker of its name with `camera=`:
 
 | Tracker | Detections | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -55,18 +54,22 @@ on -11 and from 47.9 to 50.2 on -13. With FRCNN it went from 45.9 to 46.4, from 
 from 54.7 to 55.6 and from 43.6 to 50.0. The three videos from fixed cameras, -02, -04 and -09,
 change by at most 0.1.
 
-The measurement gave up in at most 11 of the 837 frames of one video. It needs the MOT17
-images, not only the labels: [`benchmarks/camera_accuracy.py`](../benchmarks/camera_accuracy.py)
+In the worst video, `CameraMotion` could not measure 11 of the 837 frames. These runs need
+the MOT17 images, not only the labels: [`benchmarks/camera_accuracy.py`](../benchmarks/camera_accuracy.py)
 reads them.
 
 ## Comparison with other packages (MOT17-train, 2026-12-30)
 
+The `tracky` rows in this section and under [Moving cameras](#moving-cameras) use the first version of the
+preset ([decision 0006](decisions/0006-tracky-preset.md)), not the current one. The two sections come from
+separate runs, so some ID switch counts differ by a few.
+
 All runs are on the seven MOT17 training videos (`MOT17-02`, `-04`, `-05`, `-09`, `-10`,
 `-11`, `-13`), with 5,316 frames per detector, run once each at default settings. The
 detections are the ones that come with the dataset (SDP and FRCNN); DPM is left out because
-its scores are not between 0 and 1. Scores were computed with `tracky.eval.evaluate_mot` per
-video and combined with `tracky.eval.evaluate_sequences`. All 94 tracker x profile x detector
-combined entries were cross-checked with TrackEval (commit `12c8791`): the maximum absolute
+its scores are not between 0 and 1. We scored each video with `tracky.eval.evaluate_mot`
+and combined the scores with `tracky.eval.evaluate_sequences`. We cross-checked all 94
+combined entries (tracker, camera setting and detector) with TrackEval (commit `12c8791`): the maximum absolute
 difference was `2.84e-14` for HOTA, DetA and AssA, and 0 for MOTA, IDF1, IDSW, FP and FN.
 
 **Packages and versions**
@@ -86,8 +89,8 @@ difference was `2.84e-14` for HOTA, DetA and AssA, and 0 for MOTA, IDF1, IDSW, F
 - `norfair 2.3.0` (BSD-3-Clause; NumPy 1.26.4, SciPy 1.17.1): IoU tracker. No camera switch.
 - `similari-trackers-rs 0.26.12` (Apache-2.0; NumPy 2.6.0): SORT. No camera switch.
 
-Ultralytics was not run: its documentation only documents tracking through `model.track()` with
-a YOLO model, not plain detections.
+We did not run Ultralytics: its documentation describes tracking only through `model.track()`
+with a YOLO model, not from plain detections.
 
 **Conditions**
 
@@ -99,9 +102,9 @@ a YOLO model, not plain detections.
   packages. `tracky`'s `CameraMotion()` is given the detection boxes (`boxes=dets[:, :4]`) and
   estimates motion once per frame for all 11 presets; its time is added to each preset's
   per-frame time. BoxMOT and Roboflow take the whole frame in their `update`.
-- `tracky-deepocsort` needs embeddings by construction. MOT17 `det.txt` has none, so it was run
-  with constant 128-D `ones` embeddings: every pair has the same cosine, so the appearance bonus
-  is zero. Treat it as Deep OC-SORT's box-only behaviour, not a real appearance benchmark.
+- `tracky-deepocsort` always needs embeddings. MOT17 `det.txt` has none, so we gave it
+  constant 128-D `ones` embeddings: every pair has the same cosine, so the appearance bonus
+  is zero. Treat it as Deep OC-SORT's box-only behavior, not a real appearance benchmark.
 - Detection scores are not all 1 (SDP 0.40 to 1.0, FRCNN 0.05 to 1.0), so each package's own
   score threshold changes which detections it uses.
 - MOT17 is licensed for non-commercial use, and none of its data is in this repository.
@@ -231,8 +234,8 @@ matrices on every frame.
 Trace totals can differ from the scored ID switches because `trace` includes tentative and lost
 tracks and does not apply the distractor-removal preprocessing that `tracky.eval` and TrackEval
 apply to predictions. Presets with `confirm_hits > 1` (`tracktrack` 2, `boosttrack` 3)
-therefore have larger trace totals than scored ID switches; `tracky` and `hybridsort` use
-`confirm_hits = 1`.
+therefore have larger trace totals than scored ID switches. In this comparison `tracky` and
+`hybridsort` used `confirm_hits = 1`; both now default to 2.
 
 | Detections | Camera | Preset | Total switches | `track_removed_before_reappear` | `stolen_by_lost_track` | `stolen_by_active_track` | `missed_and_new_track` | other |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -253,35 +256,35 @@ therefore have larger trace totals than scored ID switches; `tracky` and `hybrid
 | FRCNN | on | `boosttrack` | 617 | 168 | 176 | 202 | 71 | 0 |
 | FRCNN | on | `tracktrack` | 543 | 192 | 49 | 193 | 109 | 0 |
 
-What the trace causes say:
+The causes, by preset:
 
-- `tracky` on SDP without camera is dominated by `stolen_by_active_track` (386, 36.5%), then
+- For `tracky` on SDP without camera, the largest cause is `stolen_by_active_track` (386, 36.5%), then
   `missed_and_new_track` (299, 28.2%) and `stolen_by_lost_track` (258, 24.4%);
   `track_removed_before_reappear` is only 113 (10.7%). With camera,
   `stolen_by_lost_track` falls from 258 to 219 and `missed_and_new_track` from 299 to 166. On
   FRCNN `stolen_by_lost_track` falls from 144 to 106 and `missed_and_new_track` from 252 to 86,
   while `stolen_by_active_track` remains the largest cause.
 - `hybridsort` has the most `stolen_by_lost_track` (503 on SDP, 215 on FRCNN) of the four.
-  Camera cuts FRCNN `stolen_by_lost_track` to 182 and SDP `missed_and_new_track` from 478 to
+  Camera motion cuts FRCNN `stolen_by_lost_track` to 182 and SDP `missed_and_new_track` from 478 to
   156.
 - `boosttrack` has heavy `stolen_by_lost_track` (564 on SDP, 185 on FRCNN) and
-  `track_removed_before_reappear` (271 on SDP, 174 on FRCNN). Camera reduces
+  `track_removed_before_reappear` (271 on SDP, 174 on FRCNN). Camera motion reduces
   `stolen_by_lost_track` on SDP to 498, but leaves removals high.
 - `tracktrack` has far fewer `stolen_by_lost_track` switches (103 on SDP, 50 on FRCNN without
   camera) but the most `track_removed_before_reappear` (361 on SDP, 196 on FRCNN). Its
   `new_track_max_iou` suppression plus `confirm_hits=2` means tracks disappear before a valid
-  new track is born, so the remaining switches are mostly tracks removed before the object
-  reappears.
+  new track starts, so a larger share of its switches than of the other presets' comes from tracks
+  removed before the object reappears.
 
-### Key takeaways
+### Conclusions
 
 1. **The best tracky preset without camera is `tracktrack`.** On SDP it gets HOTA 54.31 (DetA
    54.70, AssA 54.07, MOTA 63.75, IDF1 64.40, 769 ID switches), against 54.21 (IDF1 64.00,
    1,058 switches) for `tracky`: +0.10 HOTA and 289 fewer switches. On FRCNN it gets 48.03
    (DetA 44.92, AssA 51.61, MOTA 49.30, IDF1 55.31, 578 switches), against 47.82 (IDF1 54.69,
    844 switches): +0.21 HOTA and 266 fewer switches.
-2. **`hybridsort` is close on HOTA but noisy on identity, and `boosttrack` is not an accuracy
-   win at its defaults.** Box-only SDP: `hybridsort` 53.97 HOTA with 1,420 switches;
+2. **`hybridsort` is close on HOTA but switches IDs more often, and `boosttrack` is less
+   accurate at its defaults.** Box-only SDP: `hybridsort` 53.97 HOTA with 1,420 switches;
    `boosttrack` 52.83 with 1,075. Box-only FRCNN: `hybridsort` 47.92 with 974 switches;
    `boosttrack` 47.23 with 620. The extra Shape/Mahalanobis stages of `boosttrack` and the
    weak-cue stage of `hybridsort` do not beat the simpler `tracktrack` and `tracky` configs on
@@ -294,16 +297,17 @@ What the trace causes say:
    tracky's presets) and `tracky-tracky` 48.58 (547 switches). Camera compensation cuts
    `tracky`'s switches from 1,058 to 764 on SDP and from 844 to 547 on FRCNN; `tracktrack` goes
    from 769 to 585 and from 578 to 453.
-4. **Against other packages, tracky is competitive but not the top HOTA.** Box-only SDP is led
+4. **tracky comes close to the best HOTA of the other packages but does not reach it.** Box-only SDP is led
    by `boxmot-occluboost` and `boxmot-botsort` at 54.76, with `tracky-tracktrack` third at
    54.31. Box-only FRCNN is led by `boxmot-occluboost` 48.51, then `boxmot-botsort` 48.23,
    `supervision-bytetrack` 48.10, `trackers-botsort` 48.04 and `tracky-tracktrack` 48.03. With
    camera, `boxmot-occluboost` and `boxmot-botsort` lead both detectors (56.57 and 56.11 on
    SDP; 49.46 and 49.31 on FRCNN); the best tracky preset is third on both (`tracky-hybridsort`
-   55.60 on SDP, `tracky-botsort` 49.28 on FRCNN). `tracky-tracktrack` beats every non-boxmot
-   competitor except `trackers-botsort` and `supervision-bytetrack` by a small margin on FRCNN,
-   and beats all Roboflow, supervision, norfair and similari trackers on SDP.
-5. **Speed is where tracky wins decisively.** Box-only, tracky presets run at 0.0020 to 0.0078
+   55.60 on SDP, `tracky-botsort` 49.28 on FRCNN). On FRCNN, only
+   `supervision-bytetrack` and `trackers-botsort` among the non-boxmot competitors score higher
+   than `tracky-tracktrack`, both by a small margin. On SDP it beats all Roboflow, supervision,
+   norfair and similari trackers.
+5. **Speed is tracky's largest advantage.** Box-only, tracky presets run at 0.0020 to 0.0078
    ms/frame (median; `deepocsort` is the slowest because of the constant embedding array),
    against 0.1336 ms/frame for the fastest competitor (`boxmot-sfsort`) and 0.15 to 1.23
    ms/frame for the other boxmot, Roboflow, supervision, norfair and similari trackers: about
@@ -313,15 +317,14 @@ What the trace causes say:
    and OC-SORT: still about 1 to 8 times faster end to end. The camera estimate costs about
    0.73 ms/frame on this machine (1920 x 1080 images resized inside `CameraMotion`), now about
    99% of tracky's per-frame camera time.
-6. **Trace says the remaining `tracky` errors are mostly association conflicts, not removals.**
+6. **Most of the remaining `tracky` ID switches are matching conflicts, not removals.**
    The two largest causes are `stolen_by_active_track` and `missed_and_new_track`; camera
    compensation reduces the missed/new share sharply (SDP 299 to 166, FRCNN 252 to 86). For
-   `tracktrack`, `track_removed_before_reappear` is the distinctive cost of its aggressive
-   new-track suppression (361 on SDP without camera), the tradeoff for its much lower
-   `stolen_by_lost_track` count (103 against 258 for `tracky`).
+   `tracktrack`, its aggressive new-track
+   suppression costs `track_removed_before_reappear` switches (361 on SDP without camera) and
+   saves `stolen_by_lost_track` switches (103 against 258 for `tracky`).
 
-The scripts and raw results of this comparison are in `/tmp/tracky-bench-results/` on the machine
-that ran it, not in this repository yet.
+The scripts and raw results of this comparison are not in this repository yet.
 
 ## The `tracky` preset
 
@@ -331,18 +334,20 @@ It was replaced by the four-stage S1 design and then the five-stage S2 design in
 
 `tracky` was run once, with settings chosen on simulated detections beforehand
 ([decision 0006](decisions/0006-tracky-preset.md)). With camera motion and SDP it switches
-ids 22% less often than `botsort`, at a slightly higher HOTA. With FRCNN it is 7% less often,
+IDs 22% less often than `botsort`, at a slightly higher HOTA. With FRCNN it switches them 7% less often,
 but HOTA is 0.6 lower. FRCNN misses more people, so tracks are unseen more often, and a track that
 has faded is harder to find again. Nothing was changed because of these scores.
 
-MOT17 did play a part before: we found the cause of the id switches by looking at where
-`botsort` fails on these videos. The remedy and its values were then chosen without them.
+We had used MOT17 before this run: we found the cause of the ID switches by looking at where
+`botsort` fails on these videos. We then chose the fix and its values without them.
 
 ## MOT17 and the defaults
 
-No setting was fitted to MOT17. The motion settings were
-[chosen on other videos](motion-noise.md). But MOT17 was not unseen either, and the
-first results changed what we did next.
+This section is about the presets that come from papers. We did not fit their settings to MOT17. The current
+`tracky` preset is different: we chose its settings on MOT17, MOT20, DanceTrack and SportsMOT
+([decision 0010](decisions/0010-tracky-preset-v2.md)). The motion settings were
+[chosen on other videos](motion-noise.md). But we had seen MOT17, and the
+first results changed how we chose the settings of `bytetrack` and `ocsort`.
 
 `bytetrack` was scored three times:
 
@@ -360,22 +365,22 @@ SDP, 874 of its 1,310 ID switches are in the four videos from moving cameras, wh
 fewer people than the other three. The [moving cameras](#moving-cameras) section has the
 results with camera motion.
 
-The defaults score about the same as the placeholders. What changed is that there
-is now a reason for them.
+The defaults score about the same as the placeholders, but we now have a reason
+for them.
 
 `ocsort` was scored three times too. The first version used the paper's direction rule
-as we read it, with a flat bonus per pair. That bonus was our mistake. It gave SDP 50.2
+as we read it, with a flat bonus per pair. That bonus was our mistake. That version gave SDP 50.2
 (2,392 ID switches) and FRCNN 47.1 (1,011). With `min_shift` 0.3, still with the bonus, it gave SDP 53.5
 (1,422) and FRCNN 47.3 (979). The shipped version, a pure penalty with `min_shift` 1.0,
 gives SDP 53.8 (1,452) and FRCNN 47.3 (967).
 
-The first MOT17 result is what made us look for the problem. The cause was found, and
-the value chosen, on made-up crowds
+The first MOT17 result is what made us look for the problem. We found the cause and chose
+the value on made-up crowds
 ([`benchmarks/direction_shift.py`](../benchmarks/direction_shift.py)), by a rule fixed
 beforehand. See [ADR 0003](decisions/0003-motion-trackers.md).
 
-`cbiou` and `sfsort` were scored once, at the settings of their papers and our fixed
-choices, and nothing was changed after it.
+We scored `cbiou` and `sfsort` once, with their papers' settings and our fixed
+choices, and changed nothing afterward.
 
 ## Reproduce
 
