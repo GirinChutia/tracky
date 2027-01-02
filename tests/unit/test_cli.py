@@ -162,6 +162,7 @@ class Recorder:
         self.weights: str | None = None
         self.oriented = oriented
         self.empty = empty
+        self.names = {0: "person"}
         self.fail_at: int | None = None
         self.interrupt_at: int | None = None
 
@@ -192,7 +193,7 @@ class Recorder:
                     x = 10.0 + 5.0 * index
                     rows = np.array([[x, 10, x + 20, 40, 0.9, 0]], dtype=np.float32)
                     boxes = SimpleNamespace(xyxy=rows[:, :4], conf=rows[:, 4], cls=rows[:, 5])
-                    result = SimpleNamespace(boxes=boxes, obb=None, names={0: "person"})
+                    result = SimpleNamespace(boxes=boxes, obb=None, names=recorder.names)
                 return [result]
 
         return FakeYOLO
@@ -387,6 +388,7 @@ def test_conf_classes_and_device_are_passed_to_the_detector(
     output = tmp_path / "out.mp4"
     write_video(video, count=2)
     recorder = Recorder()
+    recorder.names = {0: "person", 2: "car"}
     install_detector(monkeypatch, recorder)
     code, _, _ = run(
         capsys,
@@ -1489,4 +1491,44 @@ def test_outputs_may_not_differ_only_in_case_or_unicode_form(
     code, _, stderr = run(capsys, str(video), "--model", "fake.pt", *exports, "--force")
     assert code == 1
     assert "outputs must not be the same file" in stderr
+    assert_no_temp_files(tmp_path, {"clip.mp4"})
+
+
+def test_long_library_errors_print_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Failing:
+        def __init__(self, weights: str) -> None:
+            pass
+
+        def __call__(self, image: np.ndarray, **kwargs: Any) -> list[Any]:
+            raise ValueError("Invalid device=banana\n  requested.\n\ntorch: False\nSee a page.\n")
+
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    module = ModuleType("ultralytics")
+    module.YOLO = Failing  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+    export = str(tmp_path / "t.csv")
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", "--export", export)
+    assert code == 1
+    assert stderr == "tracky: frame 0: Invalid device=banana requested.\n"
+
+
+@pytest.mark.parametrize("classes", [["999"], ["0", "999"]])
+def test_classes_the_model_does_not_have_are_an_error(
+    classes: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    install_detector(monkeypatch, Recorder())
+    export = str(tmp_path / "t.csv")
+    code, _, stderr = run(
+        capsys, str(video), "--model", "fake.pt", "--export", export, "--classes", *classes
+    )
+    assert code == 2
+    assert stderr == "tracky: the model has no class 999; its class IDs are 0 to 0\n"
     assert_no_temp_files(tmp_path, {"clip.mp4"})

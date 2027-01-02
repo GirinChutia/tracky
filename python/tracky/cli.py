@@ -171,6 +171,25 @@ def _resolve_tracker(value: str) -> tuple[Config, bool]:
     return PRESETS[value](), False
 
 
+def _one_line(message: str) -> str:
+    """The first paragraph of a message on one line; libraries add long hints after it."""
+    return " ".join(message.strip().split("\n\n")[0].split())
+
+
+def _check_classes(classes: list[int] | None, names: object) -> None:
+    """Reject class IDs the model does not have, which would silently match nothing."""
+    if classes is None or not isinstance(names, (dict, list, tuple)) or not names:
+        return
+    known = set(names) if isinstance(names, dict) else set(range(len(names)))
+    unknown = sorted(set(classes) - known)
+    if unknown:
+        raise _CliError(
+            f"the model has no class {', '.join(map(str, unknown))}; "
+            f"its class IDs are {min(known)} to {max(known)}",
+            2,
+        )
+
+
 def _output_key(path: Path) -> tuple[Path, str]:
     """Identify an output that may not exist yet, ignoring case and Unicode form.
 
@@ -451,6 +470,7 @@ def _run(args: argparse.Namespace) -> int:  # noqa: PLR0912, PLR0915
                         config_for_tracker = PRESETS[args.tracker](geometry=geometry)
                     tracker = Tracker(config_for_tracker, image_size=(width, height))
                     names = getattr(result, "names", None)
+                    _check_classes(args.classes, names)
                     if wants_video:
                         assert drawer_class is not None
                         drawer = drawer_class(
@@ -573,12 +593,11 @@ def main(argv: list[str] | None = None) -> int:
             return _run(args)
         parser.error(f"unknown command {args.command!r}")
     except _CliError as error:
-        print(f"tracky: {error.message}", file=sys.stderr)
+        print(f"tracky: {_one_line(error.message)}", file=sys.stderr)
         return error.code
     except KeyboardInterrupt:
         print("tracky: interrupted", file=sys.stderr)
         return 130
     except Exception as error:
-        message = str(error).replace("\n", " ")
-        print(f"tracky: {message}", file=sys.stderr)
+        print(f"tracky: {_one_line(str(error))}", file=sys.stderr)
         return 1

@@ -2,6 +2,15 @@
 
 Until 1.0, a new minor version (0.x) may change names, settings, and defaults.
 
+## Unreleased
+
+- `tracky run --classes` exits 2 when the model does not have one of the class IDs. It finished with
+  no objects, or without that class, before.
+- `tracky run` prints every run error on one line, also when Ultralytics or PyTorch gives a longer
+  message, such as for a `--device` that does not exist.
+- `tracky.cache.load_cache` and `SequenceCache.load` raise `ValueError` for an `.npy` file, not
+  `TypeError`.
+
 ## 0.1.1
 
 - `tracky run` no longer overwrites the input video when `--force` is given and the output path
