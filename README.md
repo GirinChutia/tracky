@@ -211,7 +211,7 @@ If you use tracky in your work, please cite this repository:
 
 ```bibtex
 @software{tracky,
-  author  = {{The tracky authors}},
+  author  = {Chutia, Girin},
   title   = {tracky: Multi-object tracking in Rust, with a Python API},
   year    = {2027},
   version = {0.1.0},
