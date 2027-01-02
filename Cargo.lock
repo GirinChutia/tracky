@@ -215,29 +215,29 @@ checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
 name = "tracky-camera"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "tracky-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "tracky-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tracky-core",
 ]
 
 [[package]]
 name = "tracky-eval"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tracky-core",
 ]
 
 [[package]]
 name = "tracky-py"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "numpy",
  "pyo3",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "tracky-reid"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "unicode-ident"

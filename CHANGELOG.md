@@ -2,7 +2,7 @@
 
 Until 1.0, a new minor version (0.x) may change names, settings, and defaults.
 
-## Unreleased
+## 0.1.1
 
 - `tracky run` no longer overwrites the input video when `--force` is given and the output path
   differs from it only in case, on file systems that ignore case. Two outputs in one folder whose
