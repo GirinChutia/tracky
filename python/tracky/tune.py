@@ -721,6 +721,7 @@ def tune(  # noqa: PLR0912
 
     Returns:
         A `TuneResult` with every trial, the Pareto frontier and the best trial.
+        If trials tie on ``metric``, the first in search order is the best.
 
     Raises:
         ConfigError: an unknown preset or option, a malformed config, or an
@@ -782,7 +783,8 @@ def tune(  # noqa: PLR0912
     trials_tuple = tuple(evaluated)
     pareto = _pareto_frontier(trials_tuple)
     if checked_budget is None:
-        best = max(trials_tuple, key=lambda trial: (trial.objective, -trial.ms_per_frame))
+        # `max` keeps the first of equal trials. Time must not break ties: it varies.
+        best = max(trials_tuple, key=lambda trial: trial.objective)
     else:
         within = [trial for trial in trials_tuple if trial.ms_per_frame <= checked_budget]
         if not within:
@@ -790,5 +792,5 @@ def tune(  # noqa: PLR0912
                 f"no trial meets max_ms_per_frame={checked_budget:g}; "
                 "raise the budget or speed up the config"
             )
-        best = max(within, key=lambda trial: (trial.objective, -trial.ms_per_frame))
+        best = max(within, key=lambda trial: trial.objective)
     return TuneResult(best=best, trials=trials_tuple, pareto=pareto, metric=metric)

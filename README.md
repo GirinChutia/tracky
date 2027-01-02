@@ -100,7 +100,7 @@ for (i, image) in (0..).zip(&images) {
 </td></tr>
 </table>
 
-`tracks.ids` has one ID for each box in `tracks.boxes`. A new object gets its ID on its second detection, so a false detection in a single frame gets none.
+`tracks.ids` has one ID for each box in `tracks.boxes`. With the default `tracky` preset, a new object gets its ID on its second detection, so a false detection in a single frame gets none. Some presets differ: `cbiou` and `sfsort` give an ID on the first detection, and `boosttrack` on the third. To change this, set `confirm_hits`.
 
 For other detectors, `update_from` reads results from supervision, torchvision, and Hugging Face. You can also call `tracker.update(boxes)` with one row per box: `x1, y1, x2, y2, score, class`. The [quickstart](https://github.com/GirinChutia/tracky/blob/main/docs/quickstart.md) covers both input paths, and [Use tracky in an application](https://github.com/GirinChutia/tracky/blob/main/docs/deployment.md) covers live cameras.
 
@@ -204,3 +204,20 @@ tracky is written from papers, without code from other trackers, and checked wit
 ## License
 
 [Apache-2.0](https://github.com/GirinChutia/tracky/blob/main/LICENSE)
+
+## Citation
+
+If you use tracky in your work, please cite this repository:
+
+```bibtex
+@software{tracky,
+  author  = {Girin, C.},
+  title   = {tracky: Multi-object tracking in Rust, with a Python API},
+  year    = {2027},
+  version = {0.1.0},
+  license = {Apache-2.0},
+  url     = {https://github.com/GirinChutia/tracky}
+}
+```
+
+Replace `version` with the one you used. GitHub's **Cite this repository** button gives the same reference from [CITATION.cff](https://github.com/GirinChutia/tracky/blob/main/CITATION.cff).

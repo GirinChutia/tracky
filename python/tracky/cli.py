@@ -12,6 +12,7 @@ import platform
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
@@ -170,6 +171,16 @@ def _resolve_tracker(value: str) -> tuple[Config, bool]:
     return PRESETS[value](), False
 
 
+def _output_key(path: Path) -> tuple[Path, str]:
+    """Identify an output that may not exist yet, ignoring case and Unicode form.
+
+    Some file systems treat such names as one file, so they count as equal everywhere.
+    """
+    resolved = path.resolve()
+    name = unicodedata.normalize("NFC", resolved.name).casefold()
+    return resolved.parent, unicodedata.normalize("NFC", name)
+
+
 def _validate(args: argparse.Namespace) -> None:  # noqa: PLR0912
     if not math.isfinite(args.conf) or not 0.0 <= args.conf <= 1.0:
         raise _CliError(f"conf must be between 0 and 1, got {args.conf!r}", 2)
@@ -192,15 +203,19 @@ def _validate(args: argparse.Namespace) -> None:  # noqa: PLR0912
         outputs.append(("--export", path))
     if not outputs:
         raise _CliError("give --save or at least one --export", 2)
-    resolved_video = video.resolve()
-    seen: set[Path] = set()
+    seen: list[tuple[Path, str]] = []
     for option, output in outputs:
-        resolved = output.resolve()
-        if resolved == resolved_video:
+        # Compare the files, not the paths: a file system can ignore case.
+        if output.exists() and output.samefile(video):
             raise _CliError(f"{option} must not be the same file as VIDEO", 1)
-        if resolved in seen:
+        folder, name = _output_key(output)
+        if any(
+            name == other_name
+            and (folder == other or (folder.exists() and other.exists() and folder.samefile(other)))
+            for other, other_name in seen
+        ):
             raise _CliError(f"outputs must not be the same file: {output}", 1)
-        seen.add(resolved)
+        seen.append((folder, name))
         if output.exists() and not args.force:
             raise _CliError(f"output already exists: {output}; pass --force to overwrite", 1)
         if not output.parent.exists():
