@@ -400,9 +400,16 @@ class StreamPool:
 
         Raises:
             KeyError: `stream_id` is not in the pool.
-            RuntimeError: the pool is closed.
+            RuntimeError: the pool is closed, or this was called from a worker thread
+                of the pool, where waiting could deadlock.
             ValueError: the frame or time was rejected.
         """
+        with self._condition:
+            if get_ident() in self._worker_threads:
+                raise RuntimeError(
+                    "cannot call StreamPool.update from a worker thread: waiting for the "
+                    "frame could deadlock; use submit() instead"
+                )
         return self.submit(
             stream_id,
             detections,

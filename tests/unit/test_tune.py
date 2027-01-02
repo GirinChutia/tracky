@@ -551,3 +551,20 @@ def test_preset_base_and_preset_options() -> None:
     assert len(result.trials) == 2
     assert result.config.lifecycle.confirm_hits in (1, 2)
     assert result.config.stages[0].min_similarity == 0.25
+
+
+@pytest.mark.parametrize("budget", [None, 1e9])
+def test_ties_go_to_the_first_trial_not_the_fastest(
+    budget: float | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = make_cache(frames=4, gap=None, extra_fp=False)
+    # The second trial is faster, and both score the same.
+    times = iter([0.0, 0.006, 0.006, 0.008])
+    fake_time = types.SimpleNamespace(perf_counter=lambda: next(times))
+    monkeypatch.setattr(tracky.tune, "time", fake_time)
+    space = {"lifecycle.max_unseen_s": [0.5, 1.0]}
+    result = tune(base_config(), cache, space, max_ms_per_frame=budget)
+    first, second = result.trials
+    assert first.objective == second.objective
+    assert second.ms_per_frame < first.ms_per_frame
+    assert result.best is first

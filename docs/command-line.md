@@ -68,7 +68,7 @@ rotated boxes.
 The command writes each output under a temporary name and renames it into place after the tracking
 loop succeeds, so an interrupted run does not leave truncated files. It does not replace existing
 files without `--force`, and it rejects an output path that equals the input video or another
-output.
+output. Two outputs in one folder whose names differ only in case count as equal.
 
 The command line has no appearance input. It exits with status 2 for any config that uses
 appearance, including `deepocsort`, `appearance=True`, or `reid=True`, and for a config whose

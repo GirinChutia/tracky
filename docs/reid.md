@@ -44,6 +44,11 @@ for frame in video:  # uint8 [height, width, 3], RGB
     tracks = tracker.update(dets, image=frame, embedder=embedder)
 ```
 
+`reid=True` finds lost objects again. It does not change how tracky chooses between objects that
+overlap. If IDs swap when objects meet, add `appearance=True`; you can use both options together. It
+helps most while the detector still finds both objects. If they disappear for a few frames where they
+meet, IDs can still swap.
+
 Replace `video` and `detect` with your own code. `OnnxEmbedder` needs the `onnxruntime` package,
 which comes with `pip install "tracky[onnx]"`.
 

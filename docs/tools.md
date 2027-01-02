@@ -261,7 +261,8 @@ True
 
 Each `Trial` has `params`, `config`, `metrics` (an `EvalResult`), `ms_per_frame` and
 `objective`. `metric` is one of `"hota"`, `"mota"`, `"idf1"`, `"deta"` or `"assa"`,
-default `"hota"`. `max_ms_per_frame` must be finite and at least 0; it limits `best`
+default `"hota"`. When trials tie on the metric, `best` is the first one in search order.
+`max_ms_per_frame` must be finite and at least 0; it limits `best`
 to trials within that time per frame and raises `ValueError` when no trial meets the
 budget.
 

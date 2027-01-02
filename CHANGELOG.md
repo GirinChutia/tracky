@@ -2,6 +2,16 @@
 
 Until 1.0, a new minor version (0.x) may change names, settings, and defaults.
 
+## Unreleased
+
+- `tracky run` no longer overwrites the input video when `--force` is given and the output path
+  differs from it only in case, on file systems that ignore case. Two outputs in one folder whose
+  names differ only in case are now rejected.
+- `tracky.tune.tune` returns the first trial in search order when trials tie on the metric. It used
+  the measured time before, so equal runs could give different results.
+- `StreamPool.update` raises `RuntimeError` when called from a worker thread of the pool, such as in
+  a completion callback. It could wait forever before.
+
 ## 0.1.0
 
 First public release.

@@ -1429,3 +1429,64 @@ def test_saved_video_and_exports_get_normal_and_overwritten_permissions(
     assert output.stat().st_mode & 0o777 == 0o600
     assert csv_path.stat().st_mode & 0o777 == 0o640
     assert json_path.stat().st_mode & 0o777 == 0o644
+
+
+def ignores_case(folder: Path) -> bool:
+    probe = folder / "case_probe"
+    probe.touch()
+    try:
+        return (folder / "CASE_PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+@pytest.mark.parametrize("option", ["--save", "--export"])
+def test_force_never_replaces_the_video_under_another_case(
+    option: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not ignores_case(tmp_path):
+        pytest.skip("the file system is case-sensitive")
+    suffix = ".mp4" if option == "--save" else ".csv"
+    encoded = tmp_path / "source.mp4"
+    write_video(encoded, count=2)
+    video = encoded.rename(tmp_path / f"clip{suffix}")
+    before = video.read_bytes()
+    install_detector(monkeypatch, Recorder())
+    output = str(tmp_path / f"CLIP{suffix}")
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", option, output, "--force")
+    assert code == 1
+    assert "same file as VIDEO" in stderr
+    assert video.read_bytes() == before
+
+
+def test_force_never_replaces_the_video_through_a_hard_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    link = tmp_path / "link.mp4"
+    link.hardlink_to(video)
+    install_detector(monkeypatch, Recorder())
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", "--save", str(link), "--force")
+    assert code == 1
+    assert "same file as VIDEO" in stderr
+
+
+@pytest.mark.parametrize("names", [("t.csv", "T.csv"), ("caf\u00e9.csv", "cafe\u0301.csv")])
+def test_outputs_may_not_differ_only_in_case_or_unicode_form(
+    names: tuple[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    video = tmp_path / "clip.mp4"
+    write_video(video, count=2)
+    install_detector(monkeypatch, Recorder())
+    exports = [part for name in names for part in ("--export", str(tmp_path / name))]
+    code, _, stderr = run(capsys, str(video), "--model", "fake.pt", *exports, "--force")
+    assert code == 1
+    assert "outputs must not be the same file" in stderr
+    assert_no_temp_files(tmp_path, {"clip.mp4"})

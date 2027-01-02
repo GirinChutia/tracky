@@ -76,7 +76,7 @@ with tracky.StreamPool("tracky", workers=2, fps=30) as pool:
 | `StreamPool(config=None, *, workers=None, ...)` | Makes the pool. `config` is the default `Config` or preset name. `workers` defaults to the number of processors. `fps`, `invalid`, `on_bad_time`, `include` and `image_size` match `Tracker` and apply to every stream. Extra keyword options are preset options and need a preset name as `config` |
 | `add(stream_id, config=None, **overrides)` | Adds a stream with a `Config`, preset name, `Tracker` or the pool's default. `overrides` are preset options and need a preset name: they raise `ConfigError` with a `Config` and `ValueError` with a `Tracker` |
 | `submit(stream_id, dets, ...)` | Queues a frame and returns a `concurrent.futures.Future` at once. Takes the same arguments as `Tracker.update`; `future.result()` returns its tracks or raises its error. A missing stream raises `KeyError`, and a closed pool raises `RuntimeError` |
-| `update(stream_id, dets, ...)` | Submits a frame and waits for its tracks; the same errors as `submit` apply |
+| `update(stream_id, dets, ...)` | Submits a frame and waits for its tracks; the same errors as `submit` apply. From a worker thread, such as in a completion callback, it raises `RuntimeError`; use `submit` there |
 | `as_completed(futures)` | Gives the futures in the order they finish |
 | `tracker(stream_id)` | Returns the stream's `Tracker`; an unknown stream raises `KeyError` |
 | `remove(stream_id)` | Waits for the stream's frames, removes it and returns its `Tracker`. An unknown stream raises `KeyError`. From a worker thread it never waits and raises `RuntimeError` when the stream is busy, unless it is this thread's own completion callback with no queued frames |

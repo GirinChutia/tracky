@@ -728,6 +728,48 @@ def test_callback_cannot_close_pool_with_wait() -> None:
     )
 
 
+@pytest.mark.parametrize("target", ["a", "b"])
+def test_callback_cannot_update_and_wait(target: str) -> None:
+    run_script(
+        f"""
+        from threading import Event
+        from tracky import StreamPool, Tracker
+
+        gate = Event()
+
+        class Slow(Tracker):
+            def update(self, *a, **kw):
+                gate.wait(timeout=5.0)
+                return super().update(*a, **kw)
+
+        box = [[0, 0, 10, 10, 0.9, 0]]
+        p = StreamPool(workers=1)
+        p.add("a", Slow("sort", fps=30))
+        p.add("b", "sort")
+        f = p.submit("a", box)
+        errors = []
+        returned = Event()
+
+        def done(_):
+            try:
+                p.update({target!r}, box)
+            except RuntimeError as error:
+                errors.append(str(error))
+            finally:
+                returned.set()
+
+        f.add_done_callback(done)
+        gate.set()
+        assert returned.wait(timeout=2.0), "update() in a completion callback did not return"
+        assert errors and "deadlock" in errors[0].lower(), errors
+        assert p.tracker("b").stats.frames == 0
+        p.update("a", box)
+        assert p.tracker("a").stats.frames == 2
+        p.close()
+        """
+    )
+
+
 def test_remove_pops_stream_before_waiting() -> None:
     gate = threading.Event()
 

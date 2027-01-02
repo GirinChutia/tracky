@@ -203,7 +203,8 @@ print(tracks.ids, tracks.age_s.round(2))
 [1 2] [0.2 0.2]
 ```
 
-Only the differences between timestamps matter, but each one must be later than the one before.
+Timestamps must be in seconds. tracky cannot detect milliseconds: they also increase, but objects then
+get new IDs after short gaps. Only the differences between timestamps matter, but each one must be later than the one before.
 Otherwise `update` raises `ValueError`. With `Tracker(..., on_bad_time="skip")` it skips that frame,
 returns an empty `Tracks` and increments `stats.skipped_frames`.
 
@@ -350,7 +351,7 @@ If tracks are missing or IDs look wrong, check these counts first:
 | Count | Meaning | What to check |
 |---|---|---|
 | `frames` | frames processed, without skipped or rejected frames | If it is lower than your frame count, some frames do not reach the tracker |
-| `skipped_frames` | frames whose time did not move forward | Your timestamps: repeated, out of order, or in the wrong unit |
+| `skipped_frames` | frames whose time did not move forward | Your timestamps: repeated or out of order. Timestamps in the wrong unit, such as milliseconds, are not counted here |
 | `invalid_boxes` | bad rows dropped with `invalid="drop"` | Your box format, for example `x, y, w, h` passed as corners |
 | `ignored_boxes` | boxes with scores at or below the weak level (0.1 in `tracky`, 0.5 in `sort`) | The score column and the score settings |
 | `tracks_started` | new tracks, confirmed or not | If it is far above the number of objects, IDs keep changing or there are false detections |
