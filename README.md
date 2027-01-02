@@ -214,7 +214,7 @@ If you use tracky in your work, please cite this repository:
   author  = {{Girin C.}},
   title   = {tracky: Multi-object tracking in Rust, with a Python API},
   year    = {2027},
-  version = {0.1.0},
+  version = {0.1.1},
   license = {Apache-2.0},
   url     = {https://github.com/GirinChutia/tracky}
 }
