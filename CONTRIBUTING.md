@@ -46,6 +46,10 @@ The `testing` feature gives the Python tests direct access to the Rust core. It
 is off by default, so released wheels never contain it, and the default ABI
 features stay on when it is added.
 
+`mypy` checks the code for Python 3.11, as CI does. NumPy 2.5 and later has type stubs that need Python
+3.12, so on Python 3.12 or later `mypy` reports errors that are not real. Run
+`uv pip install "numpy<2.5"` before `mypy` there.
+
 The Rust bindings need a Python 3.11 or newer interpreter at build time. Activate
 the virtual environment first, or set `PYO3_PYTHON`.
 

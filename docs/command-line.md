@@ -48,7 +48,7 @@ Pass `--save`, `--export`, or both.
 | `--tracker NAME` | `tracky` | A [preset](presets.md), or a `.toml` or `.json` [config file](config.md#save-and-load) |
 | `--imgsz N` | the model's own | Size at which the model sees each frame, 32 or more. Larger finds smaller objects, but runs slower |
 | `--conf SCORE` | 0.1 | Lowest detection score to keep. tracky uses weak detections, so keep this low |
-| `--classes ID ...` | all | Class IDs to keep |
+| `--classes ID ...` | all | Class IDs to keep. An ID that the model does not have is an error |
 | `--device DEVICE` | chosen by Ultralytics | For example `cpu` or `cuda:0` |
 | `--no-trails`, `--no-labels` | | Leaves out trails or labels |
 | `--force` | | Replaces output files that exist |

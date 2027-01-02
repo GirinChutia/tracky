@@ -741,8 +741,13 @@ class SequenceCache:
             FileNotFoundError: the file does not exist.
         """
         try:
-            with Path(path).open("rb") as handle, np.load(handle, allow_pickle=False) as data:
-                raw = {name: np.asarray(data[name]) for name in data.files}
+            with Path(path).open("rb") as handle:
+                data = np.load(handle, allow_pickle=False)
+                # `np.load` returns a plain array for an .npy file.
+                if not isinstance(data, np.lib.npyio.NpzFile):
+                    raise ValueError("not an .npz archive")
+                with data:
+                    raw = {name: np.asarray(data[name]) for name in data.files}
         except FileNotFoundError:
             raise
         except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile) as error:

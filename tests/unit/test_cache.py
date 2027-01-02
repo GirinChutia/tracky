@@ -723,3 +723,10 @@ def test_saved_cache_rejects_pickled_meta(tmp_path: Path) -> None:
     rewrite_npz(path, {"meta": np.array([{"a": 1}], dtype=object)})
     with pytest.raises(ValueError, match="cannot read cache"):
         load_cache(path)
+
+
+def test_loading_an_npy_file_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    np.save(path, np.zeros(3))
+    with pytest.raises(ValueError, match=r"cannot read cache .*not an \.npz archive"):
+        load_cache(path)
